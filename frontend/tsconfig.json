@@ -10,6 +10,7 @@
 		"vitest.config.ts"
 	],
 	"exclude": [
+		"src/service-worker",
 		"src/lib/pkg/**/*.js"
 	]
 }

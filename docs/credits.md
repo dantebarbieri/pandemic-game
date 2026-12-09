@@ -18,6 +18,7 @@ Only the Latin subset of each family is bundled (about 57 KB of woff2 in total) 
 Everything below was drawn or generated for this project (SVG paths, CSS gradients and small TypeScript helpers) and is covered by the repository license.
 
 - Wordmark, logo and favicon (`frontend/static/logo.svg`, `favicon.svg`) and the social preview image (`frontend/static/og.png`).
+- App icons (`frontend/static/icons/*.png`: 192, 512, maskable 512, Apple touch 180, favicon sizes). Rasterized from the same original logo motif by `frontend/scripts/build-icons.mjs` (headless Chromium, no third-party art or tools beyond the existing Playwright dependency).
 - City card faces: a skyline motif per disease color, generated from this project's own city data by `frontend/src/lib/art/skyline.ts`.
 - The five event illustrations, the epidemic card design and the seven role emblems (`frontend/src/lib/components/cards/`, `frontend/src/lib/components/ui/`).
 - The icon set (`frontend/src/lib/art/icons.ts`), the cure vials, cube pips and track markers.

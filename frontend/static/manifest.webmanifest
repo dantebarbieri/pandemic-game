@@ -1,0 +1,38 @@
+{
+	"id": "/",
+	"name": "Pandemic, the web edition",
+	"short_name": "Pandemic",
+	"description": "An unofficial, fan-made online version of the cooperative disease-fighting board game. Play online or pass-and-play, even offline.",
+	"lang": "en",
+	"dir": "ltr",
+	"start_url": "/play?source=pwa",
+	"scope": "/",
+	"display": "standalone",
+	"display_override": ["standalone", "minimal-ui"],
+	"orientation": "any",
+	"background_color": "#0f1823",
+	"theme_color": "#0f1823",
+	"categories": ["games", "entertainment"],
+	"icons": [
+		{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+		{ "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+		{ "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+		{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+	],
+	"shortcuts": [
+		{
+			"name": "Local pass-and-play",
+			"short_name": "Local game",
+			"description": "Start or resume a game on this device, works offline",
+			"url": "/play?mode=local",
+			"icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+		},
+		{
+			"name": "Play online",
+			"short_name": "Online",
+			"description": "Create or join a room",
+			"url": "/play",
+			"icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+		}
+	]
+}

@@ -46,9 +46,14 @@
 		toolbar?: Snippet;
 		/** Buttons shown inside the game-over panel. */
 		gameOver?: Snippet;
+		/** The connection is down: the view is the last known state, so nothing can be acted on. */
+		stale?: boolean;
 	}
 
-	let { view, cities, names, batches, lastEvents, onaction, toolbar, gameOver }: Props = $props();
+	let { view: liveView, cities, names, batches, lastEvents, onaction, toolbar, gameOver, stale = false }: Props = $props();
+
+	// While stale, no action is legal, so every control that derives from `legal` disables itself.
+	const view = $derived<PlayerView>(stale ? { ...liveView, legal: [], event_offers: [] } : liveView);
 
 	type Dialog =
 		| { kind: DialogKind }
@@ -58,6 +63,8 @@
 	let dialog = $state<Dialog | null>(null);
 	let chosenPawn = $state<number | null>(null);
 	let hovered = $state<CityId | null>(null);
+	/** The event log is long, so phones keep it folded away until asked for. */
+	let logOpen = $state(false);
 
 	const ctx: LogContext = $derived({
 		city: (id) => cities[id]?.name ?? `city ${id}`,
@@ -175,7 +182,7 @@
 	}
 </script>
 
-<div class="game">
+<div class="game" class:stale data-stale={stale ? 'true' : undefined}>
 	<header class="turnbar" class:over={view.waiting.type === 'Finished'} aria-label="Turn">
 		{#if view.waiting.type !== 'Finished'}
 			<RoleBadge role={turnPlayer.role} size={42} seat={view.turn + 1} />
@@ -207,6 +214,11 @@
 			<span class="chip you">You: {seatName(names, view.viewer)}</span>
 		{/if}
 		{#if toolbar}<span class="tools">{@render toolbar()}</span>{/if}
+		{#if stale}
+			<p class="stale-label" data-testid="stale-label">
+				<Icon name="clock" size={14} /> Last known state. Actions are paused until the connection returns.
+			</p>
+		{/if}
 	</header>
 
 	<div class="main">
@@ -264,8 +276,19 @@
 		<div class="status">
 			<StatusPanel {view} {cities} {names} />
 		</div>
-		<div class="log">
-			<EventLog {batches} {cities} {names} />
+		<div class="log" class:folded={!logOpen}>
+			<button
+				type="button"
+				class="btn small log-toggle"
+				aria-expanded={logOpen}
+				aria-controls="event-log-panel"
+				onclick={() => (logOpen = !logOpen)}
+			>
+				{logOpen ? 'Hide the log' : 'Show the log'}
+			</button>
+			<div id="event-log-panel" class="log-body">
+				<EventLog {batches} {cities} {names} />
+			</div>
 		</div>
 	</div>
 </div>
@@ -344,6 +367,20 @@
 {/if}
 
 <style>
+	.stale-label {
+		flex: 1 0 100%;
+		margin: 0;
+		font-size: 0.86rem;
+		font-weight: 700;
+		color: var(--warn);
+	}
+
+	.game.stale .board,
+	.game.stale .side,
+	.game.stale .players {
+		filter: grayscale(0.55) brightness(0.82);
+	}
+
 	.game {
 		display: grid;
 		gap: 0.8rem;
@@ -475,6 +512,30 @@
 		grid-area: log;
 	}
 
+	.log-toggle {
+		width: 100%;
+		justify-content: center;
+	}
+
+	.log.folded .log-body {
+		display: none;
+	}
+
+	.log-body {
+		margin-top: 0.6rem;
+	}
+
+	@media (max-width: 639px) {
+		.turnbar {
+			padding: 0.5rem 0.7rem;
+			gap: 0.35rem 0.6rem;
+		}
+
+		.tools {
+			flex: 1 1 100%;
+		}
+	}
+
 	.pawns {
 		display: flex;
 		flex-wrap: wrap;
@@ -510,6 +571,18 @@
 		.players,
 		.log {
 			grid-area: auto;
+		}
+
+		.log-toggle {
+			display: none;
+		}
+
+		.log.folded .log-body {
+			display: block;
+		}
+
+		.log-body {
+			margin-top: 0;
 		}
 	}
 </style>

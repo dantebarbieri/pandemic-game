@@ -26,6 +26,7 @@
 		type LocalSetup as LocalSetupValues,
 		type OnlineSession
 	} from '#lib/play/session.ts';
+	import { connectivity } from '#lib/play/connectivity.svelte.ts';
 	import { toasts } from '#lib/play/toasts.svelte.ts';
 	import GameScreen from '#lib/components/GameScreen.svelte';
 	import Handoff from '#lib/components/Handoff.svelte';
@@ -274,6 +275,13 @@
 				page and rejoin the same seat.
 			</p>
 
+			{#if !connectivity.online}
+				<p class="offline-note" role="status" data-testid="entry-offline">
+					<Icon name="warn" size={16} />
+					<span>You're offline. Online rooms need a connection. The local game works offline.</span>
+				</p>
+			{/if}
+
 			{#if resumable}
 				<div class="resume" role="status">
 					<span>You are still seated in room <strong>{resumable.code}</strong> as {resumable.name}.</span>
@@ -292,7 +300,7 @@
 						bind:value={name}
 					/>
 				</label>
-				<button type="submit" class="btn primary big" disabled={busy}>
+				<button type="submit" class="btn primary big" disabled={busy || !connectivity.online}>
 					<Icon name="plus" size={18} /> Create a room
 				</button>
 			</form>
@@ -326,13 +334,13 @@
 					<p class="small bad" role="status">{infoError}</p>
 				{/if}
 				<div class="row">
-					<button type="submit" class="btn primary" disabled={busy || normalizedCode.length !== 4}>
+					<button type="submit" class="btn primary" disabled={busy || !connectivity.online || normalizedCode.length !== 4}>
 						<Icon name="users" size={16} /> Join as a player
 					</button>
 					<button
 						type="button"
 						class="btn"
-						disabled={busy || normalizedCode.length !== 4}
+						disabled={busy || !connectivity.online || normalizedCode.length !== 4}
 						onclick={() => join(true)}><Icon name="eye" size={16} /> Watch as a spectator</button
 					>
 				</div>
@@ -356,17 +364,26 @@
 	{@const ctrl = online}
 	{@const lobby = ctrl.lobby}
 	{#snippet banner()}
-		{#if ctrl.status === 'connecting'}
+		{#if ctrl.status === 'connecting' && connectivity.online}
 			<p class="banner" role="status"><Icon name="globe" size={16} /> Connecting to the room…</p>
-		{:else if ctrl.status === 'reconnecting'}
-			<p class="banner warn" role="status"><Icon name="warn" size={16} /> Connection lost. Trying to reconnect…</p>
+		{:else if !ctrl.connected}
+			<div class="banner warn" role="alert" data-testid="disconnected-banner">
+				<Icon name="warn" size={16} />
+				<span>
+					<strong>Disconnected.</strong>
+					{connectivity.online
+						? 'Reconnecting to the room. What you see is the last known state.'
+						: "You're offline. What you see is the last known state."}
+				</span>
+				<button type="button" class="btn small" onclick={() => ctrl.retryNow()}>Retry now</button>
+			</div>
 		{/if}
 	{/snippet}
 
 	{#if ctrl.ended}
 		<section class="panel ended" role="alert">
 			<span class="badge alt"><Icon name="warn" size={20} /></span>
-			<h1>Disconnected</h1>
+			<h1>Connection lost</h1>
 			<p>{ctrl.ended}</p>
 			<button type="button" class="btn primary" onclick={back}>Back to play</button>
 		</section>
@@ -398,9 +415,9 @@
 		{@const view = ctrl.view}
 		{#snippet tools()}
 			<span class="chip code-chip" title="Room code">Room <strong>{ctrl.code}</strong></span>
-			{#if ctrl.status !== 'open'}
-				<span class="chip warnchip" role="status">
-					{ctrl.status === 'connecting' ? 'Connecting…' : 'Reconnecting…'}
+			{#if !ctrl.connected}
+				<span class="chip warnchip">
+					{ctrl.status === 'connecting' ? 'Connecting…' : 'Disconnected'}
 				</span>
 			{/if}
 			<button type="button" class="btn small ghost" onclick={() => copyLink(ctrl.code)}>
@@ -410,6 +427,7 @@
 				<button
 					type="button"
 					class="btn small ghost"
+					disabled={!ctrl.connected}
 					onclick={() =>
 						ask({
 							title: 'End the game?',
@@ -436,8 +454,8 @@
 		{/snippet}
 		{#snippet over()}
 			{#if ctrl.isHost}
-				<button type="button" class="btn primary" onclick={() => ctrl.playAgain()}>Play again</button>
-				<button type="button" class="btn" onclick={() => ctrl.returnToLobby()}>Return to lobby</button>
+				<button type="button" class="btn primary" disabled={!ctrl.connected} onclick={() => ctrl.playAgain()}>Play again</button>
+				<button type="button" class="btn" disabled={!ctrl.connected} onclick={() => ctrl.returnToLobby()}>Return to lobby</button>
 			{:else}
 				<span class="muted">Waiting for the host to start another game.</span>
 			{/if}
@@ -452,6 +470,7 @@
 			onaction={(a) => ctrl.submit(a)}
 			toolbar={tools}
 			gameOver={over}
+			stale={!ctrl.connected}
 		/>
 	{/if}
 {:else if screen === 'local' && local}
@@ -743,7 +762,26 @@
 
 	.banner.warn {
 		border-color: var(--warn);
+		color: var(--fg-strong);
+		background: color-mix(in srgb, var(--warn) 16%, var(--panel-2));
+		flex-wrap: wrap;
+	}
+
+	.banner.warn :global(svg) {
 		color: var(--warn);
+	}
+
+	.offline-note {
+		display: flex;
+		gap: 0.5rem;
+		align-items: flex-start;
+		margin: 0.6rem 0 0;
+		padding: 0.55rem 0.75rem;
+		border-radius: var(--radius);
+		border: 1px solid var(--warn);
+		background: color-mix(in srgb, var(--warn) 14%, transparent);
+		font-size: 0.92rem;
+		line-height: 1.4;
 	}
 
 	.warnchip {
@@ -758,6 +796,7 @@
 	}
 
 	.seat {
+		flex: 1 1 14rem;
 		display: inline-flex;
 		align-items: center;
 		gap: 0.4rem;
@@ -765,6 +804,14 @@
 	}
 
 	.seat select {
+		flex: 1;
+		min-width: 0;
 		min-height: 2rem;
+	}
+
+	@media (pointer: coarse) {
+		.seat select {
+			min-height: 2.75rem;
+		}
 	}
 </style>

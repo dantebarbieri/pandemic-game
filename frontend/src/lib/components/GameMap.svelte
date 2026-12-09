@@ -737,6 +737,14 @@
 			color 0.15s;
 	}
 
+	@media (pointer: coarse) {
+		.seg-btn {
+			min-height: 2.5rem;
+			padding-inline: 0.85rem;
+			font-size: 0.85rem;
+		}
+	}
+
 	.seg-btn:hover {
 		color: var(--fg);
 	}
@@ -800,6 +808,13 @@
 
 	.stage[data-projection='globe'].dragging {
 		cursor: grabbing;
+	}
+
+	/* The globe swallows every touch drag, so leave a strip at each side that still scrolls the page. */
+	@media (pointer: coarse) {
+		.stage[data-projection='globe'] {
+			margin-inline: 1rem;
+		}
 	}
 
 	.stage:focus-visible {

@@ -4,6 +4,7 @@ import type { GameSource } from './controller';
 import { ApiError, DEFAULT_SERVER_URL, roomInfo, wsUrl } from './rest-client';
 import { clearSession, saveSession, type OnlineSession } from './session';
 import { defaultSeatName } from './seating';
+import { connectivity } from './connectivity.svelte.ts';
 import { toasts } from './toasts.svelte.ts';
 import type { Difficulty, GameEvent, MapCity, PlayerAction, PlayerView } from './types';
 import {
@@ -36,6 +37,8 @@ export class OnlineController implements GameSource {
 	#onVisible = () => {
 		if (document.visibilityState === 'visible') this.#ws?.reconnectNow();
 	};
+
+	#onOnline = () => this.retryNow();
 
 	constructor(session: OnlineSession, baseUrl: string = DEFAULT_SERVER_URL) {
 		this.session = session;
@@ -103,6 +106,7 @@ export class OnlineController implements GameSource {
 		if (typeof document !== 'undefined') {
 			document.addEventListener('visibilitychange', this.#onVisible);
 		}
+		if (typeof window !== 'undefined') window.addEventListener('online', this.#onOnline);
 	}
 
 	disconnect() {
@@ -111,10 +115,24 @@ export class OnlineController implements GameSource {
 		if (typeof document !== 'undefined') {
 			document.removeEventListener('visibilitychange', this.#onVisible);
 		}
+		if (typeof window !== 'undefined') window.removeEventListener('online', this.#onOnline);
 	}
 
+	/** True only while the socket is live and the browser does not report being offline. */
+	get connected(): boolean {
+		return this.status === 'open' && connectivity.online;
+	}
+
+	/** Skip the reconnect backoff and try again now. */
+	retryNow() {
+		this.#ws?.reconnectNow();
+	}
+
+	/** Actions are never queued: while disconnected they are refused, not buffered. */
 	#send(msg: ClientMessage) {
-		if (!this.#ws?.send(msg)) toasts.error('Not connected to the room right now. Retrying…');
+		if (!this.connected || !this.#ws?.send(msg)) {
+			toasts.error('Not connected to the room. Nothing was sent; try again once it reconnects.');
+		}
 	}
 
 	#onStatus(status: WsStatus, attempt: number) {

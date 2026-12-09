@@ -358,6 +358,12 @@
 			color 0.14s var(--ease);
 	}
 
+	@media (pointer: coarse) {
+		.toc a {
+			min-height: 2.75rem;
+		}
+	}
+
 	.toc a:hover {
 		background: color-mix(in srgb, var(--accent) 14%, transparent);
 		color: var(--fg-strong);

@@ -124,6 +124,13 @@
 		color: var(--fg-strong);
 	}
 
+	@media (pointer: coarse) {
+		.x {
+			width: 2.75rem;
+			height: 2.75rem;
+		}
+	}
+
 	.body {
 		padding: 0.9rem 1.1rem 1rem;
 		overflow: auto;

@@ -123,10 +123,10 @@
 							</span>
 							{#if ctrl.isHost && lobby.creator !== i}
 								<span class="ops">
-									<button type="button" class="btn small ghost" onclick={() => ctrl.promoteHost(i)}>
+									<button type="button" class="btn small ghost" disabled={!ctrl.connected} onclick={() => ctrl.promoteHost(i)}>
 										Make host
 									</button>
-									<button type="button" class="btn small danger" onclick={() => ctrl.kickPlayer(i)}>
+									<button type="button" class="btn small danger" disabled={!ctrl.connected} onclick={() => ctrl.kickPlayer(i)}>
 										Remove
 									</button>
 								</span>
@@ -134,7 +134,7 @@
 						{:else}
 							<Avatar name="" seat={i} size={38} empty />
 							<span class="name muted"><span class="nm">Open seat</span><span class="num">Seat {i + 1}</span></span>
-							<button type="button" class="btn small" onclick={() => ctrl.takeSlot(i)}>
+							<button type="button" class="btn small" disabled={!ctrl.connected} onclick={() => ctrl.takeSlot(i)}>
 								{me.role === 'player' ? 'Move here' : 'Take seat'}
 							</button>
 						{/if}
@@ -142,7 +142,7 @@
 				{/each}
 			</ul>
 			{#if me.role === 'player'}
-				<button type="button" class="btn small ghost" onclick={() => ctrl.becomeSpectator()}>
+				<button type="button" class="btn small ghost" disabled={!ctrl.connected} onclick={() => ctrl.becomeSpectator()}>
 					Give up my seat and watch instead
 				</button>
 			{/if}
@@ -157,7 +157,7 @@
 								{#if !s.connected}<span class="chip away">Away</span>{/if}
 							</span>
 							{#if ctrl.isHost}
-								<button type="button" class="btn small danger" onclick={() => ctrl.kickSpectator(s.idx)}>
+								<button type="button" class="btn small danger" disabled={!ctrl.connected} onclick={() => ctrl.kickSpectator(s.idx)}>
 									Remove
 								</button>
 							{/if}
@@ -180,6 +180,7 @@
 									name="difficulty"
 									value={d}
 									checked={lobby.difficulty === d}
+									disabled={!ctrl.connected}
 									onchange={() => ctrl.setDifficulty(d)}
 								/>
 								<span class="t">{d}</span>
@@ -195,7 +196,7 @@
 				</fieldset>
 				<label class="field">
 					Hands
-					<select value={handsValue} onchange={onHands}>
+					<select value={handsValue} disabled={!ctrl.connected} onchange={onHands}>
 						<option value="default">Default (open only on Introductory)</option>
 						<option value="open">Open: everyone sees every hand</option>
 						<option value="private">Private: only you see your hand</option>
@@ -204,7 +205,7 @@
 				<p class="muted small rule">
 					House rule: each player starts with 6 minus the number of players in cards.
 				</p>
-				<button type="button" class="btn primary big" disabled={!canStart} onclick={() => ctrl.startGame()}>
+				<button type="button" class="btn primary big" disabled={!canStart || !ctrl.connected} onclick={() => ctrl.startGame()}>
 					<Icon name="cards" size={18} /> Start game
 				</button>
 				{#if !canStart}

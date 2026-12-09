@@ -20,7 +20,10 @@ export default defineConfig({
 				assets: 'build',
 				fallback: 'index.html',
 				strict: true
-			})
+			}),
+			// Registration is done by src/lib/pwa/update.svelte.ts so it can be skipped in dev
+			// and so an update waits for the player's go-ahead.
+			serviceWorker: { register: false }
 		})
 	],
 	server: {

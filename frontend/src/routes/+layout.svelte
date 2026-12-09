@@ -1,17 +1,58 @@
 <script lang="ts">
 	import '../app.css';
 	import { page } from '$app/state';
+	import { onMount } from 'svelte';
+	import { dev } from '$app/env';
+	import OfflineBanner from '#lib/components/OfflineBanner.svelte';
 	import Toasts from '#lib/components/Toasts.svelte';
+	import UpdatePrompt from '#lib/components/UpdatePrompt.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Logo from '#lib/components/ui/Logo.svelte';
 	import type { IconName } from '#lib/art/icons.ts';
 	import { motion, type MotionPref } from '#lib/motion.svelte.ts';
+	import { connectivity } from '#lib/play/connectivity.svelte.ts';
+	import { installPrompt } from '#lib/pwa/install.svelte.ts';
+	import { pwaUpdate, shouldRegister } from '#lib/pwa/update.svelte.ts';
 	import { createThemeStore, provideTheme, type ThemeMode } from '#lib/theme-context.svelte.ts';
 
 	let { children } = $props();
 
 	const theme = provideTheme(createThemeStore());
 	motion.start();
+
+	// The worker is skipped in dev (hot reload and a cache do not mix) unless asked for with
+	// localStorage['pandemic:sw'] = 'dev'.
+	onMount(() => {
+		const stopConnectivity = connectivity.start();
+		installPrompt.start();
+		let devOptIn = false;
+		try {
+			devOptIn = localStorage.getItem('pandemic:sw') === 'dev';
+		} catch {
+			/* storage blocked */
+		}
+		if (
+			shouldRegister({
+				dev,
+				secure: window.isSecureContext,
+				hasWorker: 'serviceWorker' in navigator,
+				devOptIn
+			})
+		) {
+			void pwaUpdate.start();
+			const recheck = () => {
+				if (document.visibilityState === 'visible') void pwaUpdate.check();
+			};
+			document.addEventListener('visibilitychange', recheck);
+			const timer = setInterval(recheck, 60 * 60 * 1000);
+			return () => {
+				stopConnectivity();
+				document.removeEventListener('visibilitychange', recheck);
+				clearInterval(timer);
+			};
+		}
+		return stopConnectivity;
+	});
 
 	$effect(() => {
 		document.documentElement.dataset.theme = theme.resolved;
@@ -77,6 +118,7 @@
 			</select>
 		</span>
 	</header>
+	<OfflineBanner />
 
 	<main id="main" class:wide={inPlay}>
 		{@render children()}
@@ -93,6 +135,7 @@
 		</footer>
 	{/if}
 	<Toasts />
+	<UpdatePrompt />
 </div>
 
 <style>
@@ -130,7 +173,8 @@
 			'nav . motion';
 		align-items: center;
 		gap: 0.3rem 0.8rem;
-		padding: 0.5rem 0.9rem;
+		padding: calc(0.5rem + env(safe-area-inset-top, 0px)) calc(0.9rem + env(safe-area-inset-right, 0px))
+			0.5rem calc(0.9rem + env(safe-area-inset-left, 0px));
 		background: color-mix(in srgb, var(--bg-elev) 86%, transparent);
 		-webkit-backdrop-filter: blur(14px) saturate(1.3);
 		backdrop-filter: blur(14px) saturate(1.3);
@@ -160,6 +204,12 @@
 		color: var(--fg-strong);
 		text-decoration: none;
 		border-radius: var(--radius-sm);
+	}
+
+	@media (pointer: coarse) {
+		.brand {
+			min-height: 2.75rem;
+		}
 	}
 
 	.word {
@@ -199,7 +249,7 @@
 
 		.nav {
 			column-gap: 0.5rem;
-			padding-inline: 0.7rem;
+			padding-inline: calc(0.7rem + env(safe-area-inset-left, 0px)) calc(0.7rem + env(safe-area-inset-right, 0px));
 		}
 
 		.word {
@@ -298,12 +348,13 @@
 		width: 100%;
 		max-width: 66rem;
 		margin: 0 auto;
-		padding: 1.4rem 1rem 2.4rem;
+		padding: 1.4rem calc(1rem + env(safe-area-inset-right, 0px)) 2.4rem calc(1rem + env(safe-area-inset-left, 0px));
 	}
 
 	main.wide {
 		max-width: none;
-		padding: 0.6rem 0.6rem 1rem;
+		padding: 0.6rem calc(0.6rem + env(safe-area-inset-right, 0px)) calc(1rem + env(safe-area-inset-bottom, 0px))
+			calc(0.6rem + env(safe-area-inset-left, 0px));
 	}
 
 	footer {
@@ -314,7 +365,7 @@
 		text-align: center;
 		color: var(--muted);
 		font-size: 0.82rem;
-		padding: 1.4rem 1rem 1.8rem;
+		padding: 1.4rem 1rem calc(1.8rem + env(safe-area-inset-bottom, 0px));
 		border-top: 1px solid var(--border);
 		background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--bg-deep) 70%, transparent));
 	}
@@ -335,12 +386,38 @@
 		color: var(--fg-strong);
 	}
 
-	@media (min-width: 760px) {
+	@media (max-width: 759px), (max-height: 520px) {
+		/* A sticky two-row header would cost a fifth of a phone screen (or more in landscape). */
+		.nav {
+			position: static;
+		}
+	}
+
+	@media (pointer: coarse) {
+		nav a {
+			display: inline-flex;
+			align-items: center;
+			min-height: 2.75rem;
+			padding-inline: 0.85rem;
+		}
+
+		.motion-select {
+			min-height: 2.75rem;
+		}
+
+		footer .fine a {
+			display: inline-block;
+			padding-block: 0.7rem;
+		}
+	}
+
+	@media (min-width: 960px) {
 		.nav {
 			grid-template-columns: auto auto 1fr auto auto;
 			grid-template-areas: 'brand nav . theme motion';
 			gap: 0.4rem 1.2rem;
-			padding: 0.55rem 1.2rem;
+			padding: calc(0.55rem + env(safe-area-inset-top, 0px)) calc(1.2rem + env(safe-area-inset-right, 0px))
+				0.55rem calc(1.2rem + env(safe-area-inset-left, 0px));
 		}
 
 		.lbl {

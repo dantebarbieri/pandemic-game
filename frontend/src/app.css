@@ -391,6 +391,31 @@ button {
 	border-radius: 12px;
 }
 
+/* Touch screens: no 300 ms tap delay or double-tap zoom, and finger-sized targets. */
+@media (pointer: coarse) {
+	html {
+		touch-action: manipulation;
+	}
+
+	.btn,
+	.btn.small {
+		min-height: 2.75rem;
+	}
+
+	.btn.small {
+		padding-inline: 0.9rem;
+	}
+
+	.seg button {
+		min-height: 2.5rem;
+		padding-inline: 0.85rem;
+	}
+
+	select {
+		min-height: 2.75rem;
+	}
+}
+
 .btn[aria-pressed='true'],
 .btn.on {
 	border-color: var(--accent);
@@ -762,4 +787,15 @@ dialog.modal[open]::backdrop {
 
 :root[data-motion='reduced'] dialog.modal::backdrop {
 	animation: none !important;
+}
+
+@media (pointer: coarse) {
+	.seg button {
+		min-height: 2.5rem;
+		padding-inline: 0.85rem;
+	}
+
+	select {
+		min-height: 2.75rem;
+	}
 }

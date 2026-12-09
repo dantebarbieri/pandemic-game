@@ -1,6 +1,10 @@
 import { defineConfig } from '@playwright/test';
 import { DESKTOP, MOBILE } from './e2e/devices';
 
+// Specs with their own project or config: captures, the phone-size guards, and the PWA flow
+// (which needs a production build; see playwright.pwa.config.ts).
+const SPECIAL = /(capture|mobile|pwa)\.spec\.ts/;
+
 const PORT = 5183;
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 
@@ -36,8 +40,10 @@ export default defineConfig({
 		stderr: 'pipe'
 	},
 	projects: [
-		{ name: 'desktop', use: DESKTOP, testIgnore: /capture\.spec\.ts/ },
-		{ name: 'mobile', use: MOBILE, testIgnore: /capture\.spec\.ts/ },
+		{ name: 'desktop', use: DESKTOP, testIgnore: SPECIAL },
+		{ name: 'mobile', use: MOBILE, testIgnore: SPECIAL },
+		// Several phone sizes with touch emulation; each describe block sets its own viewport.
+		{ name: 'phones', use: MOBILE, testMatch: /mobile\.spec\.ts/ },
 		// `pnpm capture`: screenshots and one video per device. It builds its own contexts.
 		{ name: 'capture', use: DESKTOP, testMatch: /capture\.spec\.ts/ }
 	]
