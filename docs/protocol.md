@@ -152,6 +152,8 @@ the infection deck, so it clears the history and sets a barrier; earlier steps c
 longer be undone, Reset goes back only to right after the Forecast, and the Forecast
 itself is never undone. `ForecastOrder` is not a step. Other teammate events
 (Airlift, Government Grant, One Quiet Night, Resilient Population) are ordinary steps.
+Spending, giving, discarding or playing a card is never a barrier, with open or private
+hands; the user confirmed this policy (see `docs/rules-trace.md`, "Turn planning").
 Only the Forecast player sees `view.forecast`, and `ActionApplied.action` for a
 `ForecastOrder` has its `order` emptied for every recipient except the actor. Every
 other path that sends a state (a `StaleState` resend, a reconnect, a spectator joining

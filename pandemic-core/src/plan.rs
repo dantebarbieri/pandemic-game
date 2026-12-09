@@ -24,10 +24,14 @@
 //!   Resilient Population (chosen from the public infection discard) read no deck
 //!   and consume no RNG, so they reveal nothing and are plain steps.
 //! * Cards a player spends or passes (flight discards, station cards, cure cards,
-//!   a card given by Share Knowledge, an event they play) are announced as part of
-//!   the plan, by the card's owner or with the owner's consent. That is voluntary
-//!   disclosure by a participant, not hidden game information, so it is not a
-//!   barrier, whichever seat does it (teammate events included).
+//!   a card given by Share Knowledge, a hand-limit discard after receiving one,
+//!   an event they play) are announced as part of the plan, by the card's owner
+//!   or with the owner's consent. That is voluntary disclosure by a participant,
+//!   not hidden game information, so it is not a barrier, whichever seat does it
+//!   (teammate events included). The user confirmed this policy: hands count as
+//!   effectively public, so only deck reveals lock earlier steps, in either hand
+//!   mode (`docs/rules-trace.md`). Do not turn card plays into barriers without a
+//!   new decision.
 //! * Draws, epidemics and infections only happen after the commit, which is the
 //!   barrier of last resort: after `EndActions` the plan is empty and `Undo` and
 //!   `Reset` are rejected because the step is no longer the action phase.

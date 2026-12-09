@@ -46,6 +46,16 @@ The policy lives in `pandemic-core/src/config.rs` (`PlayerCountPolicy`) and is c
 - `pandemic-cli` `add_epidemic_cards` (`player_card.rs:107-123`) uses a rounded chunk size.
 - 35 of 48 populations differ between the two archived city tables. The CLI table matches the card sample (Atlanta 4,715,000) and is the base here. It has two ties (Chicago / Lima 9,121,000 and Shanghai / Taipei 13,482,000), which are broken by seat order.
 
+## Turn planning (policy confirmed by the user)
+
+During the action phase the team can Undo the newest step or Reset the turn. Steps stay undoable until the active player presses End turn, unless a Forecast locks them first (below). Only after End turn are cards drawn, epidemics resolved and cities infected. The user chose the disclosure rules explicitly:
+
+- **Playing or sharing a card can be undone.** This covers the card discarded for a flight, a station or a cure, a card given by Share Knowledge, the card the receiver discards if that puts them over the hand limit, and an event play, including a teammate's. The user treats player hands as effectively public in Pandemic, so this applies with open and with private hands. Undoing such a step puts the card back where it was, so the table may have learned it was held. Nothing else is exposed: no deck contents or order, no seed and no other card in that hand.
+- **Deck reveals lock earlier steps.** Forecast shows the top infection cards, so it clears the undo history. Earlier steps can no longer be undone, Reset goes back only to just after the Forecast, and the Forecast stays spent: a card played from a hand stays in the discard, and a Contingency Planner's stored copy stays out of the game.
+- **End turn commits.** That turn's steps can no longer be undone or reset, and draws, epidemics and infections are never taken back.
+
+The optional hand-visibility setting is unchanged. The model is in `pandemic-core/src/plan.rs`, and the wire format is in `docs/protocol.md`.
+
 ## Online-play decisions (proposals, easy to change)
 
 - **Event windows.** A manual "play event" is always available except mid-resolution. Automatic prompts go to players holding a playable event (including the Contingency Planner's stored card) before the infect step and during an epidemic's intensify step; if nobody holds one the window is skipped.

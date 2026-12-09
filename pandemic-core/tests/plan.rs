@@ -370,6 +370,21 @@ fn a_stored_forecast_is_a_barrier_too() {
     );
     assert_eq!(s.plan().len(), 0);
     assert!(s.plan().barrier().is_some());
+
+    // The stored copy leaves the game for good: a later Reset cannot bring it back.
+    let mut order = s.view(Some(0)).forecast.expect("revealed to its player");
+    order.reverse();
+    must_apply(&mut s, 0, PlayerAction::ForecastOrder { order });
+    must_apply(&mut s, 0, drive(c::ATLANTA));
+    must_apply(&mut s, 0, PlayerAction::Reset);
+    assert_eq!(
+        s.location(0),
+        c::CHICAGO,
+        "the step before the Forecast stays locked"
+    );
+    assert_eq!(s.players[0].stored_event, None);
+    assert!(s.events_removed.contains(&EventKind::Forecast));
+    assert!(!s.player_discard.contains(&event(EventKind::Forecast)));
 }
 
 // ----- Compound restoration -----------------------------------------------------
