@@ -7,10 +7,20 @@
 	import { describeAction } from '#lib/game/describe.ts';
 	import { DISEASES, EVENT_INFO, colorIndex, diseaseName } from '#lib/game/info.ts';
 	import type { LogContext } from '#lib/game/log.ts';
-	import { seatName } from '#lib/play/seating.ts';
-	import type { Color, EventOffer, MapCity, PlayerAction, PlayerView } from '#lib/play/types.ts';
+	import type { IconName } from '#lib/art/icons.ts';
+	import { seatName, waitingText } from '#lib/play/seating.ts';
+	import {
+		HAND_LIMIT,
+		type Color,
+		type EventOffer,
+		type MapCity,
+		type PlayerAction,
+		type PlayerView
+	} from '#lib/play/types.ts';
 	import CardChip from './CardChip.svelte';
 	import DiseaseMark from './DiseaseMark.svelte';
+	import ActionButton from './ui/ActionButton.svelte';
+	import Icon from './ui/Icon.svelte';
 
 	interface Props {
 		view: PlayerView;
@@ -36,6 +46,13 @@
 			groups.takeEvents.length >
 			0 || (waiting.type === 'Actions' && groups.canEndActions)
 	);
+	// Greyed-out actions (with reasons) only make sense while it is my turn and I can still act.
+	const showBlocked = $derived(
+		view.viewer !== null &&
+			waiting.type === 'Actions' &&
+			waiting.player === view.viewer &&
+			view.actions_left > 0
+	);
 
 	let discardPick = $state<number | null>(null);
 	const discardCards = $derived(groups.discards.map((d) => d.card));
@@ -43,42 +60,84 @@
 		if (discardPick !== null && discardPick >= discardCards.length) discardPick = null;
 	});
 
+	let blockedNote = $state('');
+	$effect(() => {
+		// Any change in whose turn it is, or in the legal options, clears an old explanation.
+		void view.legal;
+		blockedNote = '';
+	});
+
 	function cubesHere(color: Color): number {
 		return me ? view.cities[me.location].cubes[colorIndex(color)] : 0;
 	}
 
 	const requestText = $derived(view.pending ? describeAction(view.pending.action, ctx) : '');
+
+	const buildReason = $derived(
+		me && view.cities[me.location].station
+			? 'This city already has a research station.'
+			: 'Building here needs the card for this city in your hand.'
+	);
+	const cureReason = $derived(
+		`Discovering a cure needs a research station in your city and ${me?.role === 'Scientist' ? 'four' : 'five'} cards of one color.`
+	);
+	const note = (reason: string) => (blockedNote = reason);
 </script>
 
 {#snippet eventButtons()}
 	{#each view.event_offers as offer (offer.event + offer.source)}
-		<button type="button" class="btn event" onclick={() => onevent(offer)} title={EVENT_INFO[offer.event].short}>
-			★ Play {EVENT_INFO[offer.event].name}{offer.source === 'Stored' ? ' (set aside)' : ''}
-		</button>
+		<ActionButton
+			variant="event"
+			icon="event"
+			srPrefix="★ "
+			label="Play {EVENT_INFO[offer.event].name}{offer.source === 'Stored' ? ' (set aside)' : ''}"
+			title={EVENT_INFO[offer.event].short}
+			onclick={() => onevent(offer)}
+		/>
 	{/each}
 {/snippet}
 
-<section class="bar" aria-label="Actions">
+{#snippet banner(icon: IconName, tone: 'mine' | 'wait' | 'alert' | 'info')}
+	<span class="bn {tone}"><Icon name={icon} size={18} /></span>
+{/snippet}
+
+<section class="bar" class:mine={hasTurnActions && !!me} aria-label="Actions">
 	{#if view.viewer === null}
-		<p class="muted">You are watching this game.</p>
+		<p class="line">
+			{@render banner('eye', 'info')}
+			<span class="msg muted">You are watching this game.</span>
+		</p>
 	{:else if waiting.type === 'Finished'}
-		<p class="muted">The game is over.</p>
+		<p class="line">
+			{@render banner('end', 'info')}
+			<span class="msg muted">The game is over.</span>
+		</p>
 	{:else if groups.forecastOrder}
-		<p>Reorder the Forecast cards in the dialog to continue.</p>
+		<p class="line">
+			{@render banner('eye', 'alert')}
+			<span class="msg">Reorder the Forecast cards in the dialog to continue.</span>
+		</p>
 	{:else if view.pending && groups.canCancel}
-		<p class="status" aria-live="polite">
-			Waiting for <strong>{seatName(names, view.pending.responder)}</strong> to answer: {requestText}.
+		<p class="line" aria-live="polite">
+			{@render banner('hourglass', 'wait')}
+			<span class="msg">
+				Waiting for <strong>{seatName(names, view.pending.responder)}</strong> to answer: {requestText}.
+			</span>
 		</p>
 		<div class="buttons">
-			<button type="button" class="btn" onclick={() => onaction({ type: 'CancelRequest' })}>
-				Withdraw request
-			</button>
+			<ActionButton label="Withdraw request" icon="x" onclick={() => onaction({ type: 'CancelRequest' })} />
 		</div>
 	{:else if groups.canApprove}
-		<p class="status" aria-live="polite">Answer the approval request to continue.</p>
+		<p class="line" aria-live="polite">
+			{@render banner('shield', 'alert')}
+			<span class="msg">Answer the approval request to continue.</span>
+		</p>
 	{:else if waiting.type === 'Discard' && waiting.player === view.viewer}
-		<p class="status" aria-live="polite">
-			You hold more than seven cards. Choose one to discard, or play an event first.
+		<p class="line" aria-live="polite">
+			{@render banner('trash', 'alert')}
+			<span class="msg">
+				You hold more than {HAND_LIMIT} cards. Choose one to discard, or play an event first.
+			</span>
 		</p>
 		<div class="cards">
 			{#each discardCards as card, i (i)}
@@ -92,88 +151,118 @@
 			{/each}
 		</div>
 		<div class="buttons">
-			<button
-				type="button"
-				class="btn danger"
-				disabled={discardPick === null}
+			<ActionButton
+				variant="danger"
+				icon="trash"
+				label="Discard selected card"
+				reason={discardPick === null ? 'Pick one of the cards above first.' : null}
 				onclick={() => {
 					if (discardPick !== null) onaction({ type: 'Discard', card: discardCards[discardPick] });
 					discardPick = null;
 				}}
-			>
-				Discard selected card
-			</button>
+			/>
 			{@render eventButtons()}
 		</div>
 	{:else if waiting.type === 'Window' && groups.canPassWindow}
-		<p class="status" aria-live="polite">
-			{waiting.kind === 'EpidemicIntensify'
-				? 'An epidemic is about to intensify. You may play Resilient Population first.'
-				: 'The infection step is next. Play an event card now, or pass.'}
+		<p class="line" aria-live="polite">
+			{@render banner('hourglass', 'alert')}
+			<span class="msg">
+				{waiting.kind === 'EpidemicIntensify'
+					? 'An epidemic is about to intensify. You may play Resilient Population first.'
+					: 'The infection step is next. Play an event card now, or pass.'}
+			</span>
 		</p>
 		<div class="buttons">
 			{@render eventButtons()}
-			<button type="button" class="btn primary" onclick={() => onaction({ type: 'PassWindow' })}>Pass</button>
+			<ActionButton variant="primary" icon="check" label="Pass" onclick={() => onaction({ type: 'PassWindow' })} />
 		</div>
 	{:else if hasTurnActions}
-		<p class="status">
-			<span class="pips" role="img" aria-label="{view.actions_left} actions left">
-				{#each Array.from({ length: 4 }, (_, i) => i) as i (i)}
-					<span class="pip" class:on={i < view.actions_left}></span>
-				{/each}
-			</span>
-			{view.actions_left} action{view.actions_left === 1 ? '' : 's'} left
-		</p>
+		<div class="head">
+			<p class="left" aria-live="polite">
+				<span class="pips" role="img" aria-label="{view.actions_left} of 4 actions left">
+					{#each Array.from({ length: 4 }, (_, i) => i) as i (i)}
+						<span class="pip" class:on={i < view.actions_left}></span>
+					{/each}
+				</span>
+				<span class="n">{view.actions_left} action{view.actions_left === 1 ? '' : 's'} left</span>
+			</p>
+			{#if groups.moves.length}
+				<p class="tip muted"><Icon name="pin" size={14} /> Tip: click a highlighted city on the map to travel there.</p>
+			{/if}
+		</div>
 		<div class="buttons">
 			{#if groups.moves.length}
-				<button type="button" class="btn" onclick={() => onopen('move')}>Move…</button>
+				<ActionButton icon="move" label="Move…" onclick={() => onopen('move')} />
 			{/if}
 			{#if groups.builds.length}
-				<button
-					type="button"
-					class="btn"
+				<ActionButton
+					icon="build"
+					label="Build station"
 					onclick={() => (groups.builds.length === 1 ? onaction(groups.builds[0]) : onopen('build'))}
-				>
-					Build station
-				</button>
+				/>
+			{:else if showBlocked}
+				<ActionButton icon="build" label="Build station" reason={buildReason} onblocked={note} />
 			{/if}
 			{#each groups.treats as treat (treat.color)}
 				{@const n = cubesHere(treat.color)}
-				<button
-					type="button"
-					class="btn"
+				<ActionButton
+					label="Treat"
+					badge={n > 0 ? n : null}
+					name="Treat {diseaseName(treat.color)} ({n} cube{n === 1 ? '' : 's'} here)"
+					edge={DISEASES[treat.color].cssVar}
 					onclick={() => onaction(treat)}
-					aria-label="Treat {diseaseName(treat.color)} ({n} cube{n === 1 ? '' : 's'} here)"
-					style:border-color={DISEASES[treat.color].cssVar}
 				>
-					<DiseaseMark color={treat.color} size={16} />
-					Treat{n > 0 ? ` (${n})` : ''}
-				</button>
+					{#snippet lead()}<DiseaseMark color={treat.color} size={20} />{/snippet}
+				</ActionButton>
+			{:else}
+				{#if showBlocked}
+					<ActionButton
+						icon="treat"
+						label="Treat disease"
+						reason="There are no disease cubes in this city."
+						onblocked={note}
+					/>
+				{/if}
 			{/each}
 			{#if groups.shares.length}
-				<button type="button" class="btn" onclick={() => onopen('share')}>Share knowledge…</button>
+				<ActionButton icon="share" label="Share knowledge…" onclick={() => onopen('share')} />
+			{:else if showBlocked}
+				<ActionButton
+					icon="share"
+					label="Share knowledge…"
+					reason="Another player has to be in your city, and one of you needs that city's card."
+					onblocked={note}
+				/>
 			{/if}
 			{#if groups.cures.length}
-				<button type="button" class="btn" onclick={() => onopen('cure')}>Discover cure…</button>
+				<ActionButton icon="cure" label="Discover cure…" onclick={() => onopen('cure')} />
+			{:else if showBlocked}
+				<ActionButton icon="cure" label="Discover cure…" reason={cureReason} onblocked={note} />
 			{/if}
 			{#if groups.takeEvents.length}
-				<button type="button" class="btn" onclick={() => onopen('takeEvent')}>Set aside an event…</button>
+				<ActionButton icon="event" label="Set aside an event…" onclick={() => onopen('takeEvent')} />
 			{/if}
 			{@render eventButtons()}
 			{#if groups.canEndActions}
-				<button
-					type="button"
-					class="btn"
-					class:primary={view.actions_left === 0}
+				<ActionButton
+					variant={view.actions_left === 0 ? 'primary' : 'default'}
+					icon="end"
+					label={view.actions_left === 0 ? 'Continue to draw cards' : 'End actions early'}
 					onclick={() => onaction({ type: 'EndActions' })}
-				>
-					{view.actions_left === 0 ? 'Continue to draw cards' : 'End actions early'}
-				</button>
+				/>
 			{/if}
 		</div>
-		<p class="hint muted">Tip: click a highlighted city on the map to travel there.</p>
+		{#if blockedNote}
+			<p class="why" role="status"><Icon name="info" size={15} /> {blockedNote}</p>
+		{/if}
 	{:else}
-		<p class="muted" aria-live="polite">Nothing for you to do right now.</p>
+		<p class="line" aria-live="polite">
+			{@render banner('hourglass', 'wait')}
+			<span class="msg">
+				<strong>{waitingText(view, names)}</strong>
+				<span class="muted"> Nothing for you to do right now.</span>
+			</span>
+		</p>
 		{#if view.event_offers.length}
 			<div class="buttons">{@render eventButtons()}</div>
 		{/if}
@@ -182,54 +271,141 @@
 
 <style>
 	.bar {
-		background: var(--panel);
+		position: relative;
+		display: grid;
+		gap: 0.7rem;
+		padding: 0.8rem 0.95rem;
+		background: linear-gradient(180deg, color-mix(in srgb, white 4.5%, var(--panel)), var(--panel) 45%);
 		border: 1px solid var(--border);
 		border-radius: var(--radius);
-		padding: 0.7rem 0.9rem;
-		display: grid;
-		gap: 0.6rem;
+		box-shadow:
+			inset 0 1px 0 var(--hairline-hi),
+			var(--shadow-sm);
+	}
+
+	.bar.mine {
+		border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+		box-shadow:
+			inset 0 1px 0 var(--hairline-hi),
+			var(--shadow-sm),
+			0 0 0 1px color-mix(in srgb, var(--accent) 14%, transparent);
 	}
 
 	.bar p {
 		margin: 0;
 	}
 
-	.status {
+	.line {
+		display: flex;
+		align-items: center;
+		gap: 0.7rem;
+		font-weight: 600;
+	}
+
+	.msg {
+		line-height: 1.35;
+	}
+
+	.bn {
+		display: inline-grid;
+		place-items: center;
+		flex: none;
+		width: 2.2rem;
+		height: 2.2rem;
+		border-radius: 50%;
+		background: color-mix(in srgb, var(--muted) 16%, var(--bg-elev));
+		color: var(--muted);
+	}
+
+	.bn.alert {
+		background: color-mix(in srgb, var(--accent) 24%, var(--bg-elev));
+		color: var(--accent-text);
+		box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 50%, transparent);
+		animation: pulse-ring 2.4s ease-out infinite;
+	}
+
+	.bn.wait {
+		color: var(--link);
+		background: color-mix(in srgb, var(--link) 14%, var(--bg-elev));
+	}
+
+	.head {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.5rem;
-		font-weight: 600;
+		justify-content: space-between;
+		gap: 0.3rem 1rem;
+	}
+
+	.left {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.65rem;
+		font-weight: 750;
+	}
+
+	.n {
+		font-family: var(--font-display);
+		font-size: 1.1rem;
+	}
+
+	.pips {
+		display: inline-flex;
+		gap: 0.3rem;
+	}
+
+	.pip {
+		width: 1.05rem;
+		height: 1.05rem;
+		border-radius: 50%;
+		border: 2px solid color-mix(in srgb, var(--accent) 70%, var(--border));
+		background: transparent;
+		transition:
+			background 0.25s var(--ease),
+			box-shadow 0.25s var(--ease),
+			transform 0.25s var(--ease-spring);
+	}
+
+	.pip.on {
+		background: radial-gradient(circle at 35% 30%, var(--accent-hi), var(--accent) 70%);
+		border-color: var(--accent-hi);
+		box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 55%, transparent);
+	}
+
+	.tip {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		font-size: 0.82rem;
 	}
 
 	.buttons,
 	.cards {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.5rem;
+		gap: 0.55rem;
 	}
 
-	.event {
-		border-style: dashed;
+	.cards {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(4.4rem, 5.2rem));
+		gap: 0.6rem;
+		padding: 0.35rem 0.2rem 0.2rem;
 	}
 
-	.pips {
-		display: inline-flex;
-		gap: 0.25rem;
+	.why {
+		display: flex;
+		align-items: center;
+		gap: 0.45rem;
+		padding: 0.45rem 0.7rem;
+		border-radius: var(--radius-sm);
+		background: color-mix(in srgb, var(--warn) 12%, var(--bg-elev));
+		border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border));
+		font-size: 0.88rem;
 	}
 
-	.pip {
-		width: 0.8rem;
-		height: 0.8rem;
-		border-radius: 50%;
-		border: 2px solid var(--accent);
-	}
-
-	.pip.on {
-		background: var(--accent);
-	}
-
-	.hint {
-		font-size: 0.85rem;
+	.why :global(svg) {
+		flex: none;
+		color: var(--warn);
 	}
 </style>

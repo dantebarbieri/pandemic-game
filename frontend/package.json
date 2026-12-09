@@ -12,7 +12,10 @@
 		"check": "node scripts/ensure-wasm.mjs && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"test": "node scripts/ensure-wasm.mjs && vitest run",
-		"test:watch": "vitest"
+		"test:watch": "vitest",
+		"e2e": "playwright test --project=desktop --project=mobile",
+		"e2e:install": "playwright install chromium",
+		"capture": "playwright test --project=capture"
 	},
 	"devDependencies": {
 		"@playwright/test": "^1.65.2",
@@ -29,5 +32,9 @@
 	"packageManager": "pnpm@12.28.0",
 	"imports": {
 		"#lib/*": "./src/lib/*"
+	},
+	"dependencies": {
+		"@fontsource-variable/figtree": "^5.3.1",
+		"@fontsource-variable/fraunces": "^5.3.1"
 	}
 }

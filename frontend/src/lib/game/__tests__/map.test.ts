@@ -5,12 +5,17 @@ import {
 	MAP_HEIGHT,
 	MAP_WIDTH,
 	MIN_SEPARATION,
+	bendCurve,
 	buildEdges,
 	cubeOffsets,
 	isWrapEdge,
+	labelFont,
+	nextCity,
 	pawnOffsets,
+	placeLabels,
 	project,
-	relax
+	relax,
+	wrapCrossing
 } from '../map';
 import type { MapCity } from '#lib/play/types.ts';
 
@@ -108,5 +113,138 @@ describe('marker offsets', () => {
 		expect(cubeOffsets(0, 3)).toHaveLength(3);
 		expect(cubeOffsets(2, 9)).toHaveLength(3);
 		expect(cubeOffsets(1, 0)).toHaveLength(0);
+	});
+
+	it('keeps earlier cubes where they are as a pile grows', () => {
+		const two = cubeOffsets(3, 2);
+		expect(cubeOffsets(3, 3).slice(0, 2)).toEqual(two);
+	});
+
+	it('gives each colour its own pile', () => {
+		const firsts = [0, 1, 2, 3].map((c) => cubeOffsets(c, 1)[0]);
+		const keys = new Set(firsts.map((p) => `${p.x},${p.y}`));
+		expect(keys.size).toBe(4);
+	});
+});
+
+describe('curved routes', () => {
+	it('bows towards the top of the map in either direction', () => {
+		const a = { x: 100, y: 300 };
+		const b = { x: 400, y: 260 };
+		const fwd = bendCurve(a, b);
+		const back = bendCurve(b, a);
+		const chordY = (a.y + b.y) / 2;
+		expect(fwd.c.y).toBeLessThan(chordY);
+		expect(back.c.y).toBeCloseTo(fwd.c.y, 6);
+		expect(back.c.x).toBeCloseTo(fwd.c.x, 6);
+	});
+
+	it('caps the bend so long routes stay gentle', () => {
+		const a = { x: 0, y: 300 };
+		const b = { x: 1000, y: 300 };
+		const q = bendCurve(a, b, 0.2, 22);
+		expect(Math.abs(q.c.y - 300)).toBeCloseTo(22, 6);
+	});
+
+	it('is well defined for coincident points', () => {
+		const p = { x: 50, y: 50 };
+		const q = bendCurve(p, { ...p });
+		expect(Number.isFinite(q.c.x) && Number.isFinite(q.c.y)).toBe(true);
+	});
+
+	it('draws one curve per segment', () => {
+		const cities = [
+			city(0, 'West', 30, -120, [1, 2]),
+			city(1, 'East', 35, 140, [0]),
+			city(2, 'Near', 20, -100, [0])
+		];
+		const points = cities.map((c) => project(c.lat, c.lon));
+		for (const e of buildEdges(cities, points)) {
+			expect(e.curves).toHaveLength(e.segments.length);
+			expect(e.curves[0].a).toEqual(e.segments[0][0]);
+			expect(e.curves[0].b).toEqual(e.segments[0][1]);
+		}
+	});
+
+	it('crosses the map edge between the two heights of a wrapping route', () => {
+		const east = { x: 1500, y: 200 };
+		const west = { x: 100, y: 320 };
+		const y = wrapCrossing(east, west);
+		expect(y).toBeGreaterThan(200);
+		expect(y).toBeLessThan(320);
+	});
+});
+
+describe('label placement', () => {
+	const spread = [
+		city(0, 'Alpha', 40, -100, []),
+		city(1, 'Beta', 10, 0, []),
+		city(2, 'Gamma', -20, 100, [])
+	];
+
+	it('puts a lone label under its dot', () => {
+		const points = spread.map((c) => project(c.lat, c.lon));
+		const labels = placeLabels(spread, points);
+		for (const [i, l] of labels.entries()) {
+			expect(l.clash).toBe(false);
+			expect(l.anchor).toBe('middle');
+			expect(l.x).toBeCloseTo(points[i].x, 6);
+			expect(l.y).toBeGreaterThan(points[i].y);
+		}
+	});
+
+	it('moves a label away from a neighbouring dot instead of overlapping it', () => {
+		const pair = [city(0, 'Northtown', 10, 10, []), city(1, 'Southtown', 9, 10, [])];
+		const points = [
+			{ x: 600, y: 300 },
+			{ x: 600, y: 330 }
+		];
+		const [a, b] = placeLabels(pair, points);
+		expect(a.clash).toBe(false);
+		expect(b.clash).toBe(false);
+		const apart =
+			a.left + a.width <= b.left || b.left + b.width <= a.left || a.top + a.height <= b.top || b.top + b.height <= a.top;
+		expect(apart).toBe(true);
+		expect(a.top).toBeLessThan(points[0].y - 17);
+	});
+
+	it('flags a label that has nowhere to go', () => {
+		const crowd = Array.from({ length: 12 }, (_, i) => city(i, 'Crowded city', 0, 0, []));
+		const points = crowd.map(() => ({ x: 800, y: 300 }));
+		expect(placeLabels(crowd, points).some((l) => l.clash)).toBe(true);
+	});
+
+	it('shrinks the labels a little as the map is zoomed in, never below a fraction of the base', () => {
+		expect(labelFont(1)).toBeGreaterThan(labelFont(2));
+		expect(labelFont(2)).toBeGreaterThan(labelFont(4));
+		expect(labelFont(0.5)).toBe(labelFont(1));
+		expect(labelFont(4)).toBeGreaterThan(labelFont(1) / 4);
+	});
+});
+
+describe('arrow-key navigation', () => {
+	const points = [
+		{ x: 500, y: 300 },
+		{ x: 600, y: 310 },
+		{ x: 800, y: 300 },
+		{ x: 480, y: 200 },
+		{ x: 510, y: 420 }
+	];
+
+	it('chooses the nearest city in the pressed direction', () => {
+		expect(nextCity(points, 0, 'right')).toBe(1);
+		expect(nextCity(points, 0, 'up')).toBe(3);
+		expect(nextCity(points, 0, 'down')).toBe(4);
+		expect(nextCity(points, 1, 'left')).toBe(0);
+	});
+
+	it('returns null when nothing lies that way', () => {
+		expect(nextCity(points, 2, 'right')).toBeNull();
+		expect(nextCity(points, 0, 'left')).toBeNull();
+	});
+
+	it('can be limited to a subset', () => {
+		expect(nextCity(points, 0, 'right', [2, 4])).toBe(2);
+		expect(nextCity(points, 0, 'right', [])).toBeNull();
 	});
 });

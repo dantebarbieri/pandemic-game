@@ -4,6 +4,8 @@
 	import { awaitedSeats, seatName } from '#lib/play/seating.ts';
 	import type { CityId, MapCity, PlayerView } from '#lib/play/types.ts';
 	import CardChip from './CardChip.svelte';
+	import Icon from './ui/Icon.svelte';
+	import RoleBadge from './ui/RoleBadge.svelte';
 
 	interface Props {
 		view: PlayerView;
@@ -26,9 +28,9 @@
 	<ul>
 		{#each view.players as p, seat (seat)}
 			{@const role = ROLE_INFO[p.role]}
-			<li class:turn={seat === view.turn} class:me={seat === view.viewer}>
+			<li class:turn={seat === view.turn && view.waiting.type !== 'Finished'} class:me={seat === view.viewer} style:--role={role.fill}>
 				<div class="head">
-					<span class="pawn" style:background={role.fill} style:color={role.text} aria-hidden="true">{seat + 1}</span>
+					<RoleBadge role={p.role} size={38} seat={seat + 1} />
 					<div class="who">
 						<strong>{seatName(names, seat)}</strong>
 						<span class="role">{role.name}</span>
@@ -41,10 +43,10 @@
 				</div>
 				<p class="ability">{role.ability}</p>
 				<p class="meta">
-					At <b>{cities[p.location].name}</b>
-					· {p.hand_size} card{p.hand_size === 1 ? '' : 's'}
+					<span class="where"><Icon name="pin" size={14} /> <b>{cities[p.location].name}</b></span>
+					<span class="count"><Icon name="cards" size={14} /> {p.hand_size} card{p.hand_size === 1 ? '' : 's'}</span>
 					{#if p.stored_event}
-						· set aside: <span class="chip">★ {EVENT_INFO[p.stored_event].name}</span>
+						<span class="chip stored"><Icon name="event" size={12} /> {EVENT_INFO[p.stored_event].name} <span class="sr-only">(set aside)</span></span>
 					{/if}
 				</p>
 				{#if seat !== view.viewer}
@@ -75,42 +77,55 @@
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		display: flex;
-		flex-direction: column;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+		align-items: start;
 		gap: 0.6rem;
 	}
 
 	li {
+		position: relative;
 		border: 1px solid var(--border);
-		border-radius: 10px;
-		padding: 0.5rem 0.6rem;
-		background: var(--bg-elev);
+		border-radius: var(--radius-sm);
+		padding: 0.6rem 0.7rem 0.6rem 0.85rem;
+		background: linear-gradient(180deg, color-mix(in srgb, white 3%, var(--bg-elev)), var(--bg-elev));
+		box-shadow: inset 0 1px 0 var(--hairline);
+		transition:
+			border-color 0.2s var(--ease),
+			box-shadow 0.2s var(--ease);
+		overflow: hidden;
+	}
+
+	/* a role-colored spine on the left edge */
+	li::before {
+		content: '';
+		position: absolute;
+		inset: 0 auto 0 0;
+		width: 4px;
+		background: var(--role);
+		opacity: 0.85;
 	}
 
 	li.turn {
-		border-color: var(--accent);
+		border-color: color-mix(in srgb, var(--accent) 70%, var(--border));
+		box-shadow:
+			inset 0 1px 0 var(--hairline-hi),
+			0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent),
+			0 0 18px -6px color-mix(in srgb, var(--accent) 60%, transparent);
 	}
 
 	li.me {
-		background: color-mix(in srgb, var(--accent) 9%, var(--bg-elev));
+		background: linear-gradient(
+			180deg,
+			color-mix(in srgb, var(--accent) 11%, var(--bg-elev)),
+			color-mix(in srgb, var(--accent) 6%, var(--bg-elev))
+		);
 	}
 
 	.head {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
-	}
-
-	.pawn {
-		display: inline-grid;
-		place-items: center;
-		width: 1.7rem;
-		height: 1.7rem;
-		border-radius: 50%;
-		font-weight: 800;
-		font-size: 0.9rem;
-		border: 1px solid var(--border);
-		flex: none;
+		gap: 0.6rem;
 	}
 
 	.who {
@@ -125,10 +140,12 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+		font-size: 1rem;
 	}
 
 	.role {
-		font-size: 0.8rem;
+		font-family: var(--font-display);
+		font-size: 0.86rem;
 		color: var(--muted);
 	}
 
@@ -143,7 +160,7 @@
 		background: var(--accent);
 		color: var(--accent-ink);
 		border-color: var(--accent);
-		font-weight: 700;
+		font-weight: 750;
 	}
 
 	.wait-chip {
@@ -152,25 +169,47 @@
 	}
 
 	.ability {
-		margin: 0.35rem 0 0.2rem;
+		margin: 0.5rem 0 0.35rem;
 		font-size: 0.8rem;
+		line-height: 1.4;
 		color: var(--muted);
 	}
 
 	.meta {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.25rem 0.8rem;
 		margin: 0.2rem 0;
 		font-size: 0.86rem;
+	}
+
+	.where,
+	.count {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+	}
+
+	.where :global(svg),
+	.count :global(svg) {
+		color: var(--muted);
+	}
+
+	.stored {
+		gap: 0.25rem;
+		border-style: dashed;
 	}
 
 	.cards {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.25rem;
-		margin-top: 0.3rem;
+		gap: 0.3rem;
+		margin-top: 0.45rem;
 	}
 
 	.hidden-hand {
-		margin: 0.2rem 0 0;
+		margin: 0.3rem 0 0;
 		font-size: 0.85rem;
 	}
 </style>

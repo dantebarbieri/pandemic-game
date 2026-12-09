@@ -32,6 +32,8 @@
 	import MoveDialog from './MoveDialog.svelte';
 	import PlayersPanel from './PlayersPanel.svelte';
 	import StatusPanel from './StatusPanel.svelte';
+	import Icon from './ui/Icon.svelte';
+	import RoleBadge from './ui/RoleBadge.svelte';
 
 	interface Props {
 		view: PlayerView;
@@ -174,24 +176,40 @@
 </script>
 
 <div class="game">
-	<header class="turnbar" aria-label="Turn">
-		<span class="chip">Turn {view.turn_number}</span>
-		<strong>
-			{view.waiting.type === 'Finished'
-				? 'Game over'
-				: `${seatName(names, view.turn)} (${roleName(turnPlayer.role)})`}
-		</strong>
+	<header class="turnbar" class:over={view.waiting.type === 'Finished'} aria-label="Turn">
 		{#if view.waiting.type !== 'Finished'}
-			<span class="muted">{view.actions_left} action{view.actions_left === 1 ? '' : 's'} left</span>
-		{/if}
-		{#if view.viewer === null}
-			<span class="chip">Watching</span>
+			<RoleBadge role={turnPlayer.role} size={42} seat={view.turn + 1} />
 		{:else}
-			<span class="chip">You: {seatName(names, view.viewer)}</span>
+			<span class="over-mark" aria-hidden="true"><Icon name="end" size={20} /></span>
+		{/if}
+		<div class="who">
+			<span class="chip turn-n">Turn {view.turn_number}</span>
+			<strong>
+				{view.waiting.type === 'Finished'
+					? 'Game over'
+					: `${seatName(names, view.turn)} (${roleName(turnPlayer.role)})`}
+			</strong>
+		</div>
+		{#if view.waiting.type !== 'Finished'}
+			<span class="left muted">
+				<span class="pips" aria-hidden="true">
+					{#each Array.from({ length: 4 }, (_, i) => i) as i (i)}
+						<span class="pip" class:on={i < view.actions_left}></span>
+					{/each}
+				</span>
+				{view.actions_left} action{view.actions_left === 1 ? '' : 's'} left
+			</span>
+		{/if}
+		<span class="spacer"></span>
+		{#if view.viewer === null}
+			<span class="chip"><Icon name="eye" size={13} /> Watching</span>
+		{:else}
+			<span class="chip you">You: {seatName(names, view.viewer)}</span>
 		{/if}
 		{#if toolbar}<span class="tools">{@render toolbar()}</span>{/if}
 	</header>
 
+	<div class="main">
 	<div class="board">
 		{#if view.outcome}
 			<GameOver outcome={view.outcome} {view}>
@@ -219,6 +237,7 @@
 			onpick={pickCity}
 			{highlights}
 			emphasis={hovered}
+			{lastEvents}
 		/>
 
 		<ActionBar
@@ -233,17 +252,21 @@
 		/>
 	</div>
 
-	<div class="hand">
-		<HandPanel {view} {cities} onhover={(c) => (hovered = c)} />
-	</div>
-	<div class="status">
-		<StatusPanel {view} {cities} {names} />
-	</div>
 	<div class="players">
 		<PlayersPanel {view} {cities} {names} onhover={(c) => (hovered = c)} />
 	</div>
-	<div class="log">
-		<EventLog {batches} {cities} {names} />
+	</div>
+
+	<div class="side">
+		<div class="hand">
+			<HandPanel {view} {cities} onhover={(c) => (hovered = c)} />
+		</div>
+		<div class="status">
+			<StatusPanel {view} {cities} {names} />
+		</div>
+		<div class="log">
+			<EventLog {batches} {cities} {names} />
+		</div>
 	</div>
 </div>
 
@@ -282,6 +305,7 @@
 	{:else if activeDialog.kind === 'build'}
 		<ChoiceDialog
 			title="Build a research station"
+			icon="build"
 			choices={buildList}
 			onpick={submit}
 			onclose={() => (dialog = null)}
@@ -289,6 +313,7 @@
 	{:else if activeDialog.kind === 'share'}
 		<ChoiceDialog
 			title="Share knowledge"
+			icon="share"
 			intro="Exchange a city card with a player who is in the same city."
 			choices={shareList}
 			onpick={submit}
@@ -297,6 +322,7 @@
 	{:else if activeDialog.kind === 'takeEvent'}
 		<ChoiceDialog
 			title="Set aside an event"
+			icon="event"
 			intro="Take an event card out of the player discard pile. It leaves the game once you play it."
 			choices={takeList}
 			onpick={submit}
@@ -338,18 +364,87 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.4rem 0.8rem;
-		padding: 0.5rem 0.8rem;
-		background: var(--panel);
+		padding: 0.55rem 0.9rem;
+		background: linear-gradient(180deg, color-mix(in srgb, white 5%, var(--panel)), var(--panel));
 		border: 1px solid var(--border);
 		border-radius: var(--radius);
+		box-shadow:
+			inset 0 1px 0 var(--hairline-hi),
+			var(--shadow-sm);
+	}
+
+	.who {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 0.15rem;
+		min-width: 0;
+	}
+
+	.who strong {
+		font-family: var(--font-display);
+		font-size: 1.12rem;
+		font-weight: 650;
+		line-height: 1.15;
+	}
+
+	.turn-n {
+		font-size: 0.72rem;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		padding: 0.05rem 0.5rem;
+	}
+
+	.left {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		font-size: 0.88rem;
+	}
+
+	.pips {
+		display: inline-flex;
+		gap: 0.2rem;
+	}
+
+	.pip {
+		width: 0.7rem;
+		height: 0.7rem;
+		border-radius: 50%;
+		border: 1.5px solid color-mix(in srgb, var(--accent) 70%, var(--border));
+		transition: background 0.2s var(--ease);
+	}
+
+	.pip.on {
+		background: var(--accent);
+		border-color: var(--accent-hi);
+	}
+
+	.spacer {
+		flex: 1 1 0;
+	}
+
+	.over-mark {
+		display: inline-grid;
+		place-items: center;
+		width: 2.6rem;
+		height: 2.6rem;
+		border-radius: 50%;
+		background: var(--bg-elev);
+		border: 1px solid var(--border-strong);
+		color: var(--muted);
 	}
 
 	.tools {
-		margin-left: auto;
 		display: inline-flex;
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.5rem;
+	}
+
+	.main,
+	.side {
+		display: contents;
 	}
 
 	.board {
@@ -392,15 +487,29 @@
 			grid-template-columns: minmax(0, 1fr) 22rem;
 			grid-template-areas:
 				'turn turn'
-				'board hand'
-				'board status'
-				'board players'
-				'board log';
+				'main side';
 		}
 
+		.main,
+		.side {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr);
+			gap: 0.8rem;
+			align-content: start;
+			grid-area: main;
+			min-width: 0;
+		}
+
+		.side {
+			grid-area: side;
+		}
+
+		.board,
+		.hand,
+		.status,
+		.players,
 		.log {
-			max-height: 28rem;
-			overflow: auto;
+			grid-area: auto;
 		}
 	}
 </style>

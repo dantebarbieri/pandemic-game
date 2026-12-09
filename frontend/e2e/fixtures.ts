@@ -1,0 +1,33 @@
+import { expect, test as base } from '@playwright/test';
+
+// Dev-server hot-reload noise while source files are being edited: not an app error. The
+// assertions on the rendered page still fail if a reload really left the app broken.
+const HMR_NOISE = [/^\[vite\]/, /dynamically imported module: .*\.svelte-kit\/generated\/dev\//];
+const isHmrRequest = (url: string) => /[?&]t=\d+/.test(url) || url.includes('/.svelte-kit/generated/dev/');
+
+/**
+ * Every spec fails on a page error or a `console.error`, so a broken scene or an unexpected
+ * network failure cannot pass unnoticed.
+ */
+export const test = base.extend<{ browserErrors: string[] }>({
+	browserErrors: [
+		async ({ page }, use) => {
+			const errors: string[] = [];
+			page.on('pageerror', (e) => {
+				if (!HMR_NOISE.some((re) => re.test(e.message))) errors.push(`pageerror: ${e.message}`);
+			});
+			page.on('console', (m) => {
+				if (m.type() !== 'error') return;
+				const text = m.text();
+				if (HMR_NOISE.some((re) => re.test(text))) return;
+				if (text.startsWith('Failed to load resource') && isHmrRequest(m.location().url)) return;
+				errors.push(`console.error: ${text}`);
+			});
+			await use(errors);
+			expect(errors, 'errors reported by the browser').toEqual([]);
+		},
+		{ auto: true }
+	]
+});
+
+export { expect };

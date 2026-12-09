@@ -53,7 +53,10 @@
 </script>
 
 <Modal title={info.name} {onclose}>
-	<p class="muted">{info.short}</p>
+	<div class="hero">
+		<div class="art"><CardChip card={{ type: 'Event', value: offer.event }} {cities} /></div>
+		<p class="muted">{info.short}</p>
+	</div>
 
 	{#if offer.event === 'Airlift'}
 		<label class="field">
@@ -137,6 +140,24 @@
 </Modal>
 
 <style>
+	.hero {
+		display: flex;
+		align-items: center;
+		gap: 1rem;
+		margin-bottom: 0.9rem;
+	}
+
+	.hero p {
+		margin: 0;
+		font-size: 1.02rem;
+	}
+
+	.art {
+		flex: none;
+		width: 5.6rem;
+		rotate: -3deg;
+	}
+
 	label.field {
 		margin-bottom: 0.7rem;
 	}
@@ -148,8 +169,9 @@
 	}
 
 	.cards {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.4rem;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(5rem, 1fr));
+		gap: 0.8rem 0.6rem;
+		padding: 0.4rem 0.3rem 0.3rem;
 	}
 </style>

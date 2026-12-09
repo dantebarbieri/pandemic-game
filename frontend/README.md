@@ -50,6 +50,46 @@ The app always calls same-origin `/api/...` (REST) and `/api/rooms/<code>/ws` (W
 - `/play/<CODE>` deep link to a room (the static build falls back to `index.html`, so the server
   must serve it for unknown paths).
 - `/rules` plain-language rules for this implementation.
+- `/lab` hidden, unlinked, `noindex` visual lab (see below).
+
+## Visual lab & e2e
+
+`/lab?scene=<name>` renders the real game UI in a fixed state, without playing a game. Scenes are
+built from real WASM views (fixed seeds, real legal actions, a few edited counters) by
+`src/lib/lab/scenes.ts` and served through a `ScriptedController`.
+
+| Scene | Shows |
+| --- | --- |
+| `lobby`, `local-setup` | The online room lobby (a few seats taken) and the local game setup form. |
+| `board` | Mid-game, four players, cubes, stations and pawns spread out. |
+| `hand` | A viewer holding seven cards, including an event card. |
+| `discard` | A hand-limit discard prompt (extra scene). |
+| `outbreak` | An outbreak chain, outbreak track at 6. |
+| `epidemic` | Draw, increase, infect, intensify. |
+| `cure`, `eradicated` | A cure discovered / a disease eradicated. |
+| `won`, `lost-outbreaks`, `lost-cubes`, `lost-deck` | The four end-of-game outcomes. |
+
+Query parameters: `autoplay=1` shows the "before" state and feeds the event batch in after
+about half a second, so effects play live; `clean=1` hides the lab toolbar. Event scenes have a
+`Replay scene` button (also `window.__lab.replay()`); the root element exposes `data-lab-scene`,
+`data-lab-ready`, `data-lab-phase` and `data-lab-plays` for tests. `/lab` without a scene lists them.
+
+Playwright (Chromium only; projects `desktop` 1440x900 and `mobile` 412x915 touch):
+
+```sh
+pnpm e2e:install   # once: downloads Chromium
+pnpm e2e           # smoke, local game, every lab scene, reduced motion, keyboard
+pnpm capture       # screenshots + one video per device, into .captures/ (or $VISUALS_DIR)
+```
+
+The config starts `vite dev` on `127.0.0.1:5183` (with `--bypass-lock`, so it can run next to
+another dev server) and reuses a server that is already listening there; nothing needs a build.
+`pnpm capture` writes `<device>-<NN>-<name>.png` (01 lobby through 12 lost-deck, 13
+board-light, 14 board-reduced-motion, 15 landing) and `<device>-turn.webm`, a scripted real local turn. A fixed
+game seed is injected by stubbing the two-word `crypto.getRandomValues` draw that `randomSeed()` makes.
+`.captures/` and `test-results/` are git-ignored. Playwright's output must stay in `test-results/`: Vite's
+watcher skips that folder, while trace snapshots (`.html`) anywhere else under the project would
+trigger full page reloads in every open page.
 
 ## Layout
 

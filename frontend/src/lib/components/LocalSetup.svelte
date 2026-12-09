@@ -3,6 +3,8 @@
 	import { defaultSeatName } from '#lib/play/seating.ts';
 	import { MAX_NAME_LENGTH, type LocalSetup } from '#lib/play/session.ts';
 	import { DIFFICULTIES, type Difficulty } from '#lib/play/types.ts';
+	import Avatar from './ui/Avatar.svelte';
+	import Icon from './ui/Icon.svelte';
 
 	interface Props {
 		initial: LocalSetup;
@@ -21,6 +23,20 @@
 	const counts = [2, 3, 4, 5, 6];
 	const handSize = $derived(6 - players);
 
+	const levels: Record<Difficulty, { epidemics: number; text: string }> = {
+		Introductory: { epidemics: 4, text: 'Four epidemics. A gentle first game; hands are open by default.' },
+		Standard: { epidemics: 5, text: 'Five epidemics. A fair fight with room to recover.' },
+		Heroic: { epidemics: 6, text: 'Six epidemics. Every mistake is expensive.' }
+	};
+
+	const handsHelp = $derived(
+		hands === 'open'
+			? 'Every hand is visible, so the whole table can plan together.'
+			: hands === 'private'
+				? 'A hand-over screen hides each hand until its owner takes the device.'
+				: 'Open on Introductory, private otherwise.'
+	);
+
 	function submit(e: Event) {
 		e.preventDefault();
 		onstart({
@@ -33,19 +49,23 @@
 </script>
 
 <form class="setup panel" onsubmit={submit}>
-	<h1>Pass-and-play</h1>
-	<p class="muted">
-		One device, everyone takes turns. The rules engine runs in this browser, so nothing is sent
-		anywhere.
-	</p>
+	<header>
+		<span class="badge"><Icon name="cards" size={22} /></span>
+		<p class="eyebrow">New local game</p>
+		<h1>Pass-and-play</h1>
+		<p class="muted lead">
+			One device, everyone takes turns. The rules engine runs in this browser, so nothing is sent
+			anywhere.
+		</p>
+	</header>
 
 	<fieldset>
-		<legend>Players</legend>
+		<legend><span class="step">1</span> Players</legend>
 		<div class="counts" role="radiogroup" aria-label="Number of players">
 			{#each counts as n (n)}
 				<button
 					type="button"
-					class="btn"
+					class="count"
 					class:on={players === n}
 					role="radio"
 					aria-checked={players === n}
@@ -53,60 +73,119 @@
 				>
 			{/each}
 		</div>
-		<p class="muted small">Each player starts with {handSize} card{handSize === 1 ? '' : 's'} ({players} players: 6 minus {players}).</p>
+		<div class="deal">
+			<span class="fan" aria-hidden="true">
+				{#each Array.from({ length: Math.min(handSize, 4) }, (_, i) => i) as i (i)}
+					<i style:--i={i} style:--n={Math.min(handSize, 4)}></i>
+				{/each}
+				{#if handSize === 0}<i class="none"></i>{/if}
+			</span>
+			<p class="small">
+				<strong>House rule:</strong> each player starts with {handSize} card{handSize === 1 ? '' : 's'}
+				(6 minus {players} players).
+			</p>
+		</div>
 		<div class="names">
 			{#each Array.from({ length: players }, (_, i) => i) as i (i)}
-				<label class="field">
-					Name for seat {i + 1}
-					<input
-						type="text"
-						maxlength={MAX_NAME_LENGTH}
-						placeholder={defaultSeatName(i)}
-						bind:value={names[i]}
-					/>
+				<div class="seat">
+					<Avatar name={names[i].trim() || String(i + 1)} seat={i} size={38} />
+					<label class="field">
+						Name for seat {i + 1}
+						<input
+							type="text"
+							maxlength={MAX_NAME_LENGTH}
+							placeholder={defaultSeatName(i)}
+							bind:value={names[i]}
+						/>
+					</label>
+				</div>
+			{/each}
+		</div>
+	</fieldset>
+
+	<fieldset>
+		<legend><span class="step">2</span> Difficulty</legend>
+		<div class="levels">
+			{#each DIFFICULTIES as d (d)}
+				<label class="level" class:on={difficulty === d}>
+					<input type="radio" name="difficulty" value={d} bind:group={difficulty} />
+					<span class="t">{d}</span>
+					<span class="pips" aria-hidden="true">
+						{#each Array.from({ length: 6 }, (_, i) => i) as i (i)}
+							<i class:lit={i < levels[d].epidemics}></i>
+						{/each}
+					</span>
+					<span class="d">{levels[d].text}</span>
 				</label>
 			{/each}
 		</div>
 	</fieldset>
 
 	<fieldset>
-		<legend>Difficulty</legend>
-		{#each DIFFICULTIES as d (d)}
-			<label class="opt">
-				<input type="radio" name="difficulty" value={d} bind:group={difficulty} />
-				<span>
-					<strong>{d}</strong>
-					<span class="muted">
-						{d === 'Introductory' ? 'Four epidemics' : d === 'Standard' ? 'Five epidemics' : 'Six epidemics'}
-					</span>
-				</span>
-			</label>
-		{/each}
+		<legend><span class="step">3</span> Table</legend>
+		<label class="field">
+			Hands
+			<select bind:value={hands}>
+				<option value="default">Default (open only on Introductory)</option>
+				<option value="open">Open: every hand is visible</option>
+				<option value="private">Private: a hand-over screen hides each hand</option>
+			</select>
+		</label>
+		<p class="small muted">{handsHelp}</p>
 	</fieldset>
 
-	<label class="field">
-		Hands
-		<select bind:value={hands}>
-			<option value="default">Default (open only on Introductory)</option>
-			<option value="open">Open: every hand is visible</option>
-			<option value="private">Private: a hand-over screen hides each hand</option>
-		</select>
-	</label>
-
-	<button type="submit" class="btn primary big">Deal the cards</button>
+	<button type="submit" class="btn primary big deal-btn">
+		<Icon name="cards" size={18} /> Deal the cards
+	</button>
 </form>
 
 <style>
 	.setup {
-		max-width: 36rem;
-		margin: 1rem auto;
+		max-width: 40rem;
+		margin: 0.6rem auto;
 		display: grid;
-		gap: 0.9rem;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 1.3rem;
+		padding: 1.5rem 1.4rem 1.6rem;
+		border-radius: var(--radius-lg);
+	}
+
+	header {
+		display: grid;
+		justify-items: center;
+		text-align: center;
+	}
+
+	.badge {
+		display: inline-grid;
+		place-items: center;
+		width: 3rem;
+		height: 3rem;
+		border-radius: 14px;
+		background: color-mix(in srgb, var(--accent) 16%, var(--panel-2));
+		color: var(--accent-text);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent);
+		margin-bottom: 0.6rem;
+	}
+
+	.eyebrow {
+		margin: 0 0 0.2rem;
+		font-size: 0.74rem;
+		font-weight: 800;
+		letter-spacing: 0.18em;
+		text-transform: uppercase;
+		color: var(--accent-text);
 	}
 
 	h1 {
-		font-size: 1.6rem;
+		margin: 0 0 0.35rem;
+		font-size: 2rem;
+	}
+
+	.lead {
 		margin: 0;
+		max-width: 28rem;
+		line-height: 1.5;
 	}
 
 	p {
@@ -114,42 +193,232 @@
 	}
 
 	.small {
-		font-size: 0.85rem;
+		font-size: 0.88rem;
+		line-height: 1.45;
 	}
 
 	fieldset {
-		border: 1px solid var(--border);
-		border-radius: 8px;
+		border: 0;
+		background: none;
 		margin: 0;
-		padding: 0.6rem 0.9rem 0.8rem;
+		padding: 0;
+		min-width: 0;
 		display: grid;
-		gap: 0.5rem;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0.8rem;
 	}
 
 	legend {
-		padding: 0 0.3rem;
-		color: var(--muted);
+		display: flex;
+		align-items: center;
+		gap: 0.55rem;
+		padding: 0;
+		margin-bottom: 0.7rem;
+		font-family: var(--font-display);
+		font-size: 1.2rem;
+		font-weight: 650;
+		letter-spacing: 0;
+		text-transform: none;
+		color: var(--fg-strong);
+	}
+
+	.step {
+		display: inline-grid;
+		place-items: center;
+		width: 1.55rem;
+		height: 1.55rem;
+		border-radius: 50%;
+		font-family: var(--font);
+		font-size: 0.8rem;
+		font-weight: 800;
+		background: var(--accent);
+		color: var(--accent-ink);
 	}
 
 	.counts {
-		display: flex;
-		gap: 0.4rem;
+		display: grid;
+		grid-template-columns: repeat(5, minmax(0, 1fr));
+		gap: 0.5rem;
 	}
 
-	.counts .btn {
-		min-width: 2.8rem;
+	.count {
+		min-height: 3.4rem;
+		border-radius: var(--radius);
+		border: 1px solid var(--border-strong);
+		background: linear-gradient(180deg, color-mix(in srgb, white 5%, var(--panel-2)), var(--panel-2));
+		font-family: var(--font-display);
+		font-size: 1.6rem;
+		font-weight: 700;
+		color: var(--fg);
+		cursor: pointer;
+		transition:
+			transform 0.14s var(--ease),
+			border-color 0.14s var(--ease),
+			background 0.14s var(--ease),
+			box-shadow 0.14s var(--ease);
+	}
+
+	.count:hover {
+		transform: translateY(-2px);
+		border-color: var(--accent);
+	}
+
+	.count.on {
+		background: linear-gradient(180deg, var(--accent-hi), var(--accent));
+		border-color: var(--accent-lo);
+		color: var(--accent-ink);
+		box-shadow: var(--shadow-sm), 0 0 18px -4px color-mix(in srgb, var(--accent) 60%, transparent);
+	}
+
+	.deal {
+		display: flex;
+		align-items: center;
+		gap: 0.9rem;
+		padding: 0.65rem 0.9rem;
+		border-radius: var(--radius);
+		border: 1px dashed var(--border-strong);
+		background: color-mix(in srgb, var(--bg-elev) 60%, transparent);
+	}
+
+	.fan {
+		position: relative;
+		flex: none;
+		width: 4.6rem;
+		height: 3rem;
+	}
+
+	.fan i {
+		position: absolute;
+		left: 50%;
+		bottom: 0;
+		width: 1.7rem;
+		height: 2.4rem;
+		margin-left: -0.85rem;
+		border-radius: 5px;
+		border: 1px solid color-mix(in srgb, black 35%, var(--accent));
+		background:
+			radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--accent) 80%, transparent) 0 0.2rem, transparent 0.22rem),
+			linear-gradient(160deg, var(--panel-3), var(--bg-elev));
+		box-shadow: 0 2px 5px rgba(0, 0, 0, 0.4);
+		transform-origin: 50% 120%;
+		rotate: calc((var(--i) - (var(--n) - 1) / 2) * 15deg);
+		transition: rotate 0.2s var(--ease);
+	}
+
+	.fan .none {
+		rotate: 0deg;
+		border-style: dashed;
+		background: transparent;
+		box-shadow: none;
+		opacity: 0.6;
 	}
 
 	.names {
 		display: grid;
-		gap: 0.5rem;
-		grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+		gap: 0.6rem 0.9rem;
+		grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
 	}
 
-	.opt {
+	.seat {
 		display: flex;
-		gap: 0.5rem;
-		align-items: flex-start;
+		align-items: flex-end;
+		gap: 0.6rem;
+	}
+
+	.seat :global(.avatar) {
+		margin-bottom: 0.3rem;
+	}
+
+	.seat .field {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.levels {
+		display: grid;
+		gap: 0.6rem;
+		grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+	}
+
+	.level {
+		position: relative;
+		display: grid;
+		align-content: start;
+		gap: 0.35rem;
+		padding: 0.85rem 0.9rem 0.95rem;
+		border-radius: var(--radius);
+		border: 1px solid var(--border-strong);
+		background: linear-gradient(180deg, color-mix(in srgb, white 4%, var(--panel-2)), var(--panel-2));
 		cursor: pointer;
+		transition:
+			transform 0.16s var(--ease),
+			border-color 0.16s var(--ease),
+			box-shadow 0.16s var(--ease);
+	}
+
+	.level:hover {
+		transform: translateY(-2px);
+		border-color: var(--accent);
+	}
+
+	.level.on {
+		border-color: var(--accent);
+		background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 16%, var(--panel-2)), var(--panel-2));
+		box-shadow:
+			inset 0 0 0 1px var(--accent),
+			0 0 22px -8px color-mix(in srgb, var(--accent) 55%, transparent);
+	}
+
+	.level:has(input:focus-visible) {
+		outline: 2px solid var(--focus);
+		outline-offset: 2px;
+	}
+
+	.level input {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		margin: 0;
+		opacity: 0;
+		cursor: pointer;
+	}
+
+	.t {
+		font-family: var(--font-display);
+		font-size: 1.2rem;
+		font-weight: 700;
+		color: var(--fg-strong);
+	}
+
+	.pips {
+		display: inline-flex;
+		gap: 0.25rem;
+	}
+
+	.pips i {
+		width: 0.62rem;
+		height: 0.62rem;
+		border-radius: 50%;
+		border: 1px solid var(--border-strong);
+		background: transparent;
+	}
+
+	.pips i.lit {
+		background: var(--disease-red);
+		border-color: color-mix(in srgb, black 30%, var(--disease-red));
+		box-shadow: 0 0 6px color-mix(in srgb, var(--disease-red) 55%, transparent);
+	}
+
+	.d {
+		font-size: 0.86rem;
+		line-height: 1.4;
+		color: var(--muted);
+	}
+
+	.deal-btn {
+		width: 100%;
+		min-height: 3.2rem;
+		font-size: 1.1rem;
 	}
 </style>

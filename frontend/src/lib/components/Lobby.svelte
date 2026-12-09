@@ -3,6 +3,8 @@
 	import type { OnlineController } from '#lib/play/online-controller.svelte.ts';
 	import { lossText } from '#lib/game/info.ts';
 	import { toasts } from '#lib/play/toasts.svelte.ts';
+	import Avatar from './ui/Avatar.svelte';
+	import Icon from './ui/Icon.svelte';
 
 	interface Props {
 		ctrl: OnlineController;
@@ -22,22 +24,37 @@
 		typeof window === 'undefined' ? '' : `${window.location.origin}/play/${ctrl.code}`
 	);
 
-	const difficultyText: Record<Difficulty, string> = {
-		Introductory: 'Four epidemics. Hands are open by default.',
-		Standard: 'Five epidemics.',
-		Heroic: 'Six epidemics.'
+	const difficultyInfo: Record<Difficulty, { epidemics: number; text: string }> = {
+		Introductory: { epidemics: 4, text: 'Four epidemics. Hands are open by default.' },
+		Standard: { epidemics: 5, text: 'Five epidemics.' },
+		Heroic: { epidemics: 6, text: 'Six epidemics.' }
 	};
 
 	const handsValue = $derived(
 		lobby?.open_hands === null || lobby === null ? 'default' : lobby.open_hands ? 'open' : 'private'
 	);
 
-	async function copy(text: string, what: string) {
+	const connection = $derived(
+		ctrl.status === 'open'
+			? { text: 'Connected', cls: 'ok' }
+			: ctrl.status === 'ended'
+				? { text: 'Disconnected', cls: 'bad' }
+				: { text: ctrl.status === 'reconnecting' ? 'Reconnecting' : 'Connecting', cls: 'warn' }
+	);
+
+	let copied = $state<'link' | 'code' | null>(null);
+	let copyTimer: ReturnType<typeof setTimeout> | undefined;
+
+	async function copy(text: string, what: 'link' | 'code') {
+		const label = what === 'link' ? 'Link' : 'Code';
 		try {
 			await navigator.clipboard.writeText(text);
-			toasts.info(`${what} copied.`);
+			toasts.info(`${label} copied.`);
+			copied = what;
+			clearTimeout(copyTimer);
+			copyTimer = setTimeout(() => (copied = null), 1800);
 		} catch {
-			toasts.error(`Could not copy automatically. ${what}: ${text}`);
+			toasts.error(`Could not copy automatically. ${label}: ${text}`);
 		}
 	}
 
@@ -56,32 +73,48 @@
 {#if lobby}
 	<div class="lobby">
 		<section class="panel share" aria-label="Invite">
-			<h2>Room</h2>
-			<p class="code" aria-label="Room code {ctrl.code.split('').join(' ')}">{ctrl.code}</p>
+			<div class="head">
+				<h2>Room</h2>
+				<span class="conn {connection.cls}" role="status">
+					<i aria-hidden="true"></i>{connection.text}
+				</span>
+			</div>
+			<div class="codebox">
+				<p class="code" aria-label="Room code {ctrl.code.split('').join(' ')}">{ctrl.code}</p>
+				<button type="button" class="btn" onclick={() => copy(ctrl.code, 'code')}>
+					<Icon name={copied === 'code' ? 'check' : 'copy'} size={16} />
+					{copied === 'code' ? 'Copied' : 'Copy code'}
+				</button>
+			</div>
 			<p class="muted small">Friends can join with this code or the link below.</p>
 			<div class="row">
-				<input type="text" readonly value={link} aria-label="Join link" onfocus={(e) => e.currentTarget.select()} />
-				<button type="button" class="btn" onclick={() => copy(link, 'Link')}>Copy link</button>
-				<button type="button" class="btn ghost" onclick={() => copy(ctrl.code, 'Code')}>Copy code</button>
+				<span class="linkfield">
+					<Icon name="link" size={16} />
+					<input type="text" readonly value={link} aria-label="Join link" onfocus={(e) => e.currentTarget.select()} />
+				</span>
+				<button type="button" class="btn primary" onclick={() => copy(link, 'link')}>
+					<Icon name={copied === 'link' ? 'check' : 'copy'} size={16} />
+					{copied === 'link' ? 'Copied' : 'Copy link'}
+				</button>
 			</div>
 			<p class="muted small">
 				Rooms live only in server memory: they disappear when the server restarts or after sitting idle
 				{#if lobby.idle_timeout_secs}(about {Math.max(1, Math.round(lobby.idle_timeout_secs / 60))} minutes){/if}.
 			</p>
-			{#if outcomeText()}<p class="small">{outcomeText()}</p>{/if}
+			{#if outcomeText()}<p class="small outcome">{outcomeText()}</p>{/if}
 		</section>
 
 		<section class="panel" aria-label="Players">
 			<h2>Players ({seated} of {lobby.max_players})</h2>
 			<ul class="slots">
 				{#each slots as player, i (i)}
-					<li class:mine={me.role === 'player' && me.index === i}>
-						<span class="num" aria-hidden="true">{i + 1}</span>
+					<li class:mine={me.role === 'player' && me.index === i} class:open={!player}>
 						{#if player}
+							<Avatar name={player.name} seat={i} size={38} online={player.connected} />
 							<span class="name">
-								{player.name}
+								<span class="nm">{player.name}</span>
 								{#if lobby.creator === i}<span class="chip">Host</span>{/if}
-								{#if me.role === 'player' && me.index === i}<span class="chip">You</span>{/if}
+								{#if me.role === 'player' && me.index === i}<span class="chip you">You</span>{/if}
 								{#if !player.connected}
 									<span class="chip away">
 										Away{player.disconnect_secs !== null ? ` ${player.disconnect_secs}s` : ''}
@@ -99,7 +132,8 @@
 								</span>
 							{/if}
 						{:else}
-							<span class="name muted">Open seat</span>
+							<Avatar name="" seat={i} size={38} empty />
+							<span class="name muted"><span class="nm">Open seat</span><span class="num">Seat {i + 1}</span></span>
 							<button type="button" class="btn small" onclick={() => ctrl.takeSlot(i)}>
 								{me.role === 'player' ? 'Move here' : 'Take seat'}
 							</button>
@@ -113,13 +147,13 @@
 				</button>
 			{/if}
 			{#if lobby.spectators.length}
-				<h3>Watching</h3>
+				<h3><Icon name="eye" size={15} /> Watching</h3>
 				<ul class="spectators">
 					{#each lobby.spectators as s (s.idx)}
 						<li>
-							<span>
-								{s.name}
-								{#if me.role === 'spectator' && me.index === s.idx}<span class="chip">You</span>{/if}
+							<span class="name">
+								<span class="nm">{s.name}</span>
+								{#if me.role === 'spectator' && me.index === s.idx}<span class="chip you">You</span>{/if}
 								{#if !s.connected}<span class="chip away">Away</span>{/if}
 							</span>
 							{#if ctrl.isHost}
@@ -138,18 +172,26 @@
 			{#if ctrl.isHost}
 				<fieldset>
 					<legend>Difficulty</legend>
-					{#each DIFFICULTIES as d (d)}
-						<label class="opt">
-							<input
-								type="radio"
-								name="difficulty"
-								value={d}
-								checked={lobby.difficulty === d}
-								onchange={() => ctrl.setDifficulty(d)}
-							/>
-							<span><strong>{d}</strong> <span class="muted">{difficultyText[d]}</span></span>
-						</label>
-					{/each}
+					<div class="levels">
+						{#each DIFFICULTIES as d (d)}
+							<label class="level" class:on={lobby.difficulty === d}>
+								<input
+									type="radio"
+									name="difficulty"
+									value={d}
+									checked={lobby.difficulty === d}
+									onchange={() => ctrl.setDifficulty(d)}
+								/>
+								<span class="t">{d}</span>
+								<span class="pips" aria-hidden="true">
+									{#each Array.from({ length: 6 }, (_, k) => k) as k (k)}
+										<i class:lit={k < difficultyInfo[d].epidemics}></i>
+									{/each}
+								</span>
+								<span class="d">{difficultyInfo[d].text}</span>
+							</label>
+						{/each}
+					</div>
 				</fieldset>
 				<label class="field">
 					Hands
@@ -159,8 +201,11 @@
 						<option value="private">Private: only you see your hand</option>
 					</select>
 				</label>
+				<p class="muted small rule">
+					House rule: each player starts with 6 minus the number of players in cards.
+				</p>
 				<button type="button" class="btn primary big" disabled={!canStart} onclick={() => ctrl.startGame()}>
-					Start game
+					<Icon name="cards" size={18} /> Start game
 				</button>
 				{#if !canStart}
 					<p class="muted small">At least {lobby.min_players} seated players are needed.</p>
@@ -178,7 +223,7 @@
 								: 'Private'}
 					</dd>
 				</dl>
-				<p class="muted">Waiting for the host to start the game.</p>
+				<p class="waiting"><Icon name="hourglass" size={18} /> Waiting for the host to start the game.</p>
 			{/if}
 		</section>
 	</div>
@@ -187,7 +232,7 @@
 <style>
 	.lobby {
 		display: grid;
-		gap: 0.9rem;
+		gap: 1rem;
 		grid-template-columns: minmax(0, 1fr);
 		max-width: 62rem;
 		margin: 0 auto;
@@ -203,13 +248,75 @@
 		}
 	}
 
+	.head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.6rem;
+		margin-bottom: 0.5rem;
+	}
+
+	.head h2 {
+		margin: 0;
+	}
+
+	.conn {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0.2rem 0.65rem;
+		border-radius: 999px;
+		font-size: 0.78rem;
+		font-weight: 700;
+		border: 1px solid currentColor;
+		color: var(--warn);
+	}
+
+	.conn i {
+		width: 0.5rem;
+		height: 0.5rem;
+		border-radius: 50%;
+		background: currentColor;
+	}
+
+	.conn.ok {
+		color: var(--good);
+	}
+
+	.conn.warn i {
+		animation: pulse-ring 1.4s ease-out infinite;
+	}
+
+	.conn.bad {
+		color: var(--bad);
+	}
+
+	.codebox {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.8rem;
+		padding: 0.7rem 1rem;
+		margin-bottom: 0.7rem;
+		border-radius: var(--radius);
+		border: 1px solid var(--border-strong);
+		background:
+			radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 60%),
+			var(--bg-elev);
+		box-shadow: inset 0 1px 0 var(--hairline-hi);
+	}
+
 	.code {
+		margin: 0;
 		font-family: var(--mono);
-		font-size: 2.4rem;
+		font-size: clamp(2rem, 9vw, 3rem);
 		font-weight: 800;
-		letter-spacing: 0.35em;
-		margin: 0 0 0.2rem;
-		color: var(--accent);
+		letter-spacing: 0.3em;
+		padding-left: 0.15em;
+		line-height: 1.1;
+		color: var(--accent-text);
+		text-shadow: 0 0 22px color-mix(in srgb, var(--accent) 35%, transparent);
 	}
 
 	.row {
@@ -217,16 +324,51 @@
 		flex-wrap: wrap;
 		gap: 0.5rem;
 		align-items: center;
-		margin-bottom: 0.6rem;
+		margin: 0.5rem 0 0.7rem;
 	}
 
-	.row input {
+	.linkfield {
 		flex: 1 1 14rem;
 		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		padding-left: 0.75rem;
+		border: 1px solid var(--border-strong);
+		border-radius: var(--radius-sm);
+		background: var(--bg-elev);
+		color: var(--muted);
+	}
+
+	.linkfield:focus-within {
+		border-color: var(--focus);
+		outline: 2px solid var(--focus);
+		outline-offset: 1px;
+	}
+
+	.linkfield input {
+		flex: 1;
+		min-width: 0;
+		border: 0;
+		background: transparent;
+		box-shadow: none;
+		outline: none;
+		padding-left: 0;
+		font-size: 0.9rem;
 	}
 
 	.small {
 		font-size: 0.85rem;
+		line-height: 1.45;
+	}
+
+	p {
+		margin-top: 0;
+	}
+
+	.outcome {
+		margin-bottom: 0;
+		color: var(--fg-strong);
 	}
 
 	.slots,
@@ -235,18 +377,24 @@
 		margin: 0 0 0.8rem;
 		padding: 0;
 		display: grid;
-		gap: 0.4rem;
+		gap: 0.45rem;
 	}
 
 	.slots li,
 	.spectators li {
 		display: flex;
 		align-items: center;
-		gap: 0.6rem;
-		padding: 0.4rem 0.6rem;
+		gap: 0.7rem;
+		padding: 0.5rem 0.65rem;
 		border: 1px solid var(--border);
-		border-radius: 8px;
-		background: var(--panel-2);
+		border-radius: var(--radius);
+		background: linear-gradient(180deg, color-mix(in srgb, white 4%, var(--panel-2)), var(--panel-2));
+		transition: border-color 0.15s var(--ease);
+	}
+
+	.slots li.open {
+		background: transparent;
+		border-style: dashed;
 	}
 
 	.spectators li {
@@ -255,17 +403,7 @@
 
 	.slots li.mine {
 		border-color: var(--accent);
-	}
-
-	.num {
-		width: 1.6rem;
-		height: 1.6rem;
-		display: inline-grid;
-		place-items: center;
-		border-radius: 50%;
-		background: var(--bg-elev);
-		font-weight: 700;
-		font-size: 0.85rem;
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 50%, transparent);
 	}
 
 	.name {
@@ -273,14 +411,30 @@
 		display: inline-flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.3rem;
+		gap: 0.2rem 0.4rem;
 		min-width: 0;
 		overflow-wrap: anywhere;
 	}
 
+	.nm {
+		font-weight: 650;
+	}
+
+	.num {
+		font-size: 0.78rem;
+		color: var(--muted);
+	}
+
 	.ops {
 		display: inline-flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
 		gap: 0.3rem;
+	}
+
+	.chip.you {
+		color: var(--accent-text);
+		border-color: color-mix(in srgb, var(--accent) 55%, transparent);
 	}
 
 	.away {
@@ -289,41 +443,122 @@
 	}
 
 	h3 {
-		font-size: 0.9rem;
-		margin: 0.6rem 0 0.4rem;
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		font-size: 0.85rem;
+		margin: 0.9rem 0 0.5rem;
 		color: var(--muted);
 	}
 
 	fieldset {
-		border: 1px solid var(--border);
-		border-radius: 8px;
-		margin: 0 0 0.8rem;
-		padding: 0.5rem 0.8rem 0.7rem;
+		border: 0;
+		background: none;
+		margin: 0 0 0.9rem;
+		padding: 0;
+		min-width: 0;
 	}
 
 	legend {
-		padding: 0 0.3rem;
+		padding: 0;
+		margin-bottom: 0.5rem;
+		font-size: 0.78rem;
+		font-weight: 800;
+		letter-spacing: 0.12em;
+		text-transform: uppercase;
 		color: var(--muted);
-		font-size: 0.9rem;
 	}
 
-	.opt {
-		display: flex;
+	.levels {
+		display: grid;
 		gap: 0.5rem;
-		align-items: flex-start;
-		padding: 0.25rem 0;
+	}
+
+	.level {
+		position: relative;
+		display: grid;
+		grid-template-columns: 1fr auto;
+		align-items: center;
+		gap: 0.15rem 0.6rem;
+		padding: 0.6rem 0.8rem;
+		border-radius: var(--radius);
+		border: 1px solid var(--border-strong);
+		background: linear-gradient(180deg, color-mix(in srgb, white 4%, var(--panel-2)), var(--panel-2));
+		cursor: pointer;
+		transition:
+			border-color 0.15s var(--ease),
+			box-shadow 0.15s var(--ease),
+			transform 0.15s var(--ease);
+	}
+
+	.level:hover {
+		border-color: var(--accent);
+	}
+
+	.level.on {
+		border-color: var(--accent);
+		background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 15%, var(--panel-2)), var(--panel-2));
+		box-shadow: inset 0 0 0 1px var(--accent);
+	}
+
+	.level:has(input:focus-visible) {
+		outline: 2px solid var(--focus);
+		outline-offset: 2px;
+	}
+
+	.level input {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		margin: 0;
+		opacity: 0;
 		cursor: pointer;
 	}
 
+	.t {
+		font-family: var(--font-display);
+		font-size: 1.1rem;
+		font-weight: 700;
+		color: var(--fg-strong);
+	}
+
+	.pips {
+		display: inline-flex;
+		gap: 0.22rem;
+	}
+
+	.pips i {
+		width: 0.55rem;
+		height: 0.55rem;
+		border-radius: 50%;
+		border: 1px solid var(--border-strong);
+	}
+
+	.pips i.lit {
+		background: var(--disease-red);
+		border-color: color-mix(in srgb, black 30%, var(--disease-red));
+	}
+
+	.d {
+		grid-column: 1 / -1;
+		font-size: 0.84rem;
+		color: var(--muted);
+	}
+
 	label.field {
+		margin-bottom: 0.4rem;
+	}
+
+	.rule {
 		margin-bottom: 0.9rem;
 	}
 
 	dl {
 		display: grid;
 		grid-template-columns: auto 1fr;
-		gap: 0.3rem 1rem;
-		margin: 0 0 0.8rem;
+		gap: 0.4rem 1rem;
+		margin: 0 0 0.9rem;
 	}
 
 	dt {
@@ -332,5 +567,17 @@
 
 	dd {
 		margin: 0;
+		font-weight: 650;
+	}
+
+	.waiting {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		margin: 0;
+		padding: 0.7rem 0.9rem;
+		border-radius: var(--radius);
+		border: 1px dashed var(--border-strong);
+		color: var(--muted);
 	}
 </style>

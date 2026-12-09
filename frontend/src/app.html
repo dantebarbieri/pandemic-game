@@ -4,7 +4,14 @@
 		<meta charset="utf-8" />
 		<link rel="icon" type="image/svg+xml" href="%sveltekit.assets%/favicon.svg" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<meta name="color-scheme" content="dark light" />
+		<meta name="theme-color" content="#0f1823" />
 		<meta name="description" content="An unofficial, fan-made online version of the cooperative disease-fighting board game." />
+		<meta property="og:type" content="website" />
+		<meta property="og:title" content="Pandemic, the web edition" />
+		<meta property="og:description" content="An unofficial fan project: play the cooperative disease-fighting board game online or pass-and-play." />
+		<meta property="og:image" content="%sveltekit.assets%/og.png" />
+		<meta name="twitter:card" content="summary_large_image" />
 		<title>Pandemic</title>
 		<script>
 			(function () {
@@ -14,6 +21,8 @@
 						m = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
 					}
 					document.documentElement.dataset.theme = m;
+					var tc = document.querySelector('meta[name="theme-color"]');
+					if (tc) tc.setAttribute('content', m === 'light' ? '#ebe3cb' : '#0f1823');
 					var mo = localStorage.getItem('pandemic:motion');
 					if (mo === 'reduced' || mo === 'full') document.documentElement.dataset.motion = mo;
 				} catch (e) {

@@ -4,6 +4,7 @@
 	import { seatName } from '#lib/play/seating.ts';
 	import type { PendingRequest } from '#lib/play/types.ts';
 	import Modal from './Modal.svelte';
+	import Icon from './ui/Icon.svelte';
 
 	interface Props {
 		pending: PendingRequest;
@@ -16,14 +17,36 @@
 	let { pending, ctx, names, onapprove, ondecline }: Props = $props();
 </script>
 
-<Modal title="Approval needed" dismissible={false}>
-	<p>
+<Modal title="Approval needed" dismissible={false} size="sm">
+	{#snippet lead()}
+		<span class="lead-ic"><Icon name="shield" size={20} /></span>
+	{/snippet}
+	<p class="ask">
 		<strong>{seatName(names, pending.requester)}</strong> would like to
 		{describeAction(pending.action, ctx)}.
 	</p>
 	<p class="muted">Declining costs nothing; the request is simply dropped.</p>
 	{#snippet actions()}
-		<button type="button" class="btn danger" onclick={ondecline}>Decline</button>
-		<button type="button" class="btn primary" onclick={onapprove}>Approve</button>
+		<button type="button" class="btn danger" onclick={ondecline}><Icon name="x" size={16} /> Decline</button>
+		<button type="button" class="btn primary" onclick={onapprove}><Icon name="check" size={16} /> Approve</button>
 	{/snippet}
 </Modal>
+
+<style>
+	.lead-ic {
+		display: inline-grid;
+		place-items: center;
+		width: 2.3rem;
+		height: 2.3rem;
+		border-radius: 50%;
+		background: color-mix(in srgb, var(--accent) 22%, var(--bg-elev));
+		color: var(--accent-text);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
+	}
+
+	.ask {
+		margin: 0 0 0.6rem;
+		font-size: 1.05rem;
+		line-height: 1.45;
+	}
+</style>

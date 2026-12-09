@@ -6,6 +6,7 @@
 	import CardChip from './CardChip.svelte';
 	import DiseaseMark from './DiseaseMark.svelte';
 	import Modal from './Modal.svelte';
+	import Vial from './ui/Vial.svelte';
 
 	interface Props {
 		cures: readonly ActionOf<'DiscoverCure'>[];
@@ -36,6 +37,9 @@
 </script>
 
 <Modal title="Discover a cure" {onclose}>
+	{#snippet lead()}
+		<Vial {color} status="Cured" size={44} />
+	{/snippet}
 	{#if colors.length > 1}
 		<div class="colors" role="group" aria-label="Disease">
 			{#each colors as c (c)}
@@ -46,8 +50,14 @@
 			{/each}
 		</div>
 	{/if}
-	<p>
-		Choose {size} {diseaseName(color).toLowerCase()} cards to discard ({selected.length} chosen).
+	<p class="ask">
+		Choose {size} {diseaseName(color).toLowerCase()} cards to discard.
+		<span class="meter" aria-hidden="true">
+			{#each Array.from({ length: size }, (_, i) => i) as i (i)}
+				<i class:on={i < selected.length}></i>
+			{/each}
+		</span>
+		<span class="muted">({selected.length} chosen)</span>
 	</p>
 	<div class="cards">
 		{#each candidates as id (id)}
@@ -76,9 +86,34 @@
 		margin-bottom: 0.8rem;
 	}
 
-	.cards {
+	.ask {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.4rem;
+		align-items: center;
+		gap: 0.2rem 0.6rem;
+		margin: 0 0 0.9rem;
+	}
+
+	.meter {
+		display: inline-flex;
+		gap: 0.2rem;
+	}
+
+	.meter i {
+		width: 0.8rem;
+		height: 0.8rem;
+		border-radius: 50%;
+		border: 2px solid var(--accent);
+	}
+
+	.meter i.on {
+		background: var(--accent);
+	}
+
+	.cards {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(5.2rem, 1fr));
+		gap: 0.8rem 0.6rem;
+		padding: 0.4rem 0.3rem 0.3rem;
 	}
 </style>

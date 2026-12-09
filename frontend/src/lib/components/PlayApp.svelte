@@ -32,6 +32,7 @@
 	import Lobby from '#lib/components/Lobby.svelte';
 	import LocalSetup from '#lib/components/LocalSetup.svelte';
 	import Modal from '#lib/components/Modal.svelte';
+	import Icon from '#lib/components/ui/Icon.svelte';
 
 	interface Props {
 		/** Room code from the URL (`/play/ABCD` or `?room=ABCD`), if any. */
@@ -260,9 +261,15 @@
 
 {#if screen === 'entry'}
 	<div class="entry">
-		<section class="panel" aria-labelledby="entry-title">
-			<h1 id="entry-title">Play online</h1>
-			<p class="muted">
+		<section class="panel main-panel" aria-labelledby="entry-title">
+			<header class="hd">
+				<span class="badge"><Icon name="globe" size={22} /></span>
+				<div>
+					<p class="eyebrow">Online co-op</p>
+					<h1 id="entry-title">Play online</h1>
+				</div>
+			</header>
+			<p class="muted lead">
 				Make a room and send the code to your team, or join one that already exists. You can reload the
 				page and rejoin the same seat.
 			</p>
@@ -285,10 +292,12 @@
 						bind:value={name}
 					/>
 				</label>
-				<button type="submit" class="btn primary big" disabled={busy}>Create a room</button>
+				<button type="submit" class="btn primary big" disabled={busy}>
+					<Icon name="plus" size={18} /> Create a room
+				</button>
 			</form>
 
-			<hr />
+			<p class="or" aria-hidden="true"><span>or join with a code</span></p>
 
 			<form
 				onsubmit={(e) => {
@@ -318,13 +327,13 @@
 				{/if}
 				<div class="row">
 					<button type="submit" class="btn primary" disabled={busy || normalizedCode.length !== 4}>
-						Join as a player
+						<Icon name="users" size={16} /> Join as a player
 					</button>
 					<button
 						type="button"
 						class="btn"
 						disabled={busy || normalizedCode.length !== 4}
-						onclick={() => join(true)}>Watch as a spectator</button
+						onclick={() => join(true)}><Icon name="eye" size={16} /> Watch as a spectator</button
 					>
 				</div>
 			</form>
@@ -332,11 +341,14 @@
 			{#if formError}<p class="bad" role="alert">{formError}</p>{/if}
 		</section>
 
-		<section class="panel">
-			<h2>Same device instead?</h2>
-			<p class="muted">
-				Pass-and-play runs entirely in this browser, with no server and no room code.
-			</p>
+		<section class="panel side-panel">
+			<span class="badge alt"><Icon name="cards" size={20} /></span>
+			<div class="txt">
+				<h2>Same device instead?</h2>
+				<p class="muted">
+					Pass-and-play runs entirely in this browser, with no server and no room code.
+				</p>
+			</div>
 			<button type="button" class="btn" onclick={startLocalMode}>Local pass-and-play</button>
 		</section>
 	</div>
@@ -345,21 +357,22 @@
 	{@const lobby = ctrl.lobby}
 	{#snippet banner()}
 		{#if ctrl.status === 'connecting'}
-			<p class="banner" role="status">Connecting to the room…</p>
+			<p class="banner" role="status"><Icon name="globe" size={16} /> Connecting to the room…</p>
 		{:else if ctrl.status === 'reconnecting'}
-			<p class="banner warn" role="status">Connection lost. Trying to reconnect…</p>
+			<p class="banner warn" role="status"><Icon name="warn" size={16} /> Connection lost. Trying to reconnect…</p>
 		{/if}
 	{/snippet}
 
 	{#if ctrl.ended}
 		<section class="panel ended" role="alert">
+			<span class="badge alt"><Icon name="warn" size={20} /></span>
 			<h1>Disconnected</h1>
 			<p>{ctrl.ended}</p>
 			<button type="button" class="btn primary" onclick={back}>Back to play</button>
 		</section>
 	{:else if !lobby}
 		{@render banner()}
-		<p class="muted center">Joining room {ctrl.code}…</p>
+		<p class="muted center wait"><Icon name="hourglass" size={18} /> Joining room {ctrl.code}…</p>
 		<p class="center"><button type="button" class="btn small ghost" onclick={back}>Cancel</button></p>
 	{:else if lobby.phase === 'lobby' || !ctrl.view || ctrl.cities.length === 0}
 		{@render banner()}
@@ -379,18 +392,20 @@
 				>
 			</p>
 		{:else}
-			<p class="muted center">Loading the game…</p>
+			<p class="muted center wait"><Icon name="hourglass" size={18} /> Loading the game…</p>
 		{/if}
 	{:else}
 		{@const view = ctrl.view}
 		{#snippet tools()}
-			<span class="chip" title="Room code">Room {ctrl.code}</span>
+			<span class="chip code-chip" title="Room code">Room <strong>{ctrl.code}</strong></span>
 			{#if ctrl.status !== 'open'}
 				<span class="chip warnchip" role="status">
 					{ctrl.status === 'connecting' ? 'Connecting…' : 'Reconnecting…'}
 				</span>
 			{/if}
-			<button type="button" class="btn small ghost" onclick={() => copyLink(ctrl.code)}>Copy link</button>
+			<button type="button" class="btn small ghost" onclick={() => copyLink(ctrl.code)}>
+				<Icon name="link" size={14} /> Copy link
+			</button>
 			{#if ctrl.isHost && view.outcome === null}
 				<button
 					type="button"
@@ -442,9 +457,10 @@
 {:else if screen === 'local' && local}
 	{@const ctrl = local}
 	{#if ctrl.phase === 'loading'}
-		<p class="muted center">Loading the rules engine…</p>
+		<p class="muted center wait"><Icon name="hourglass" size={18} /> Loading the rules engine…</p>
 	{:else if ctrl.phase === 'failed'}
 		<section class="panel ended" role="alert">
+			<span class="badge alt"><Icon name="warn" size={20} /></span>
 			<h1>Could not start</h1>
 			<p>The rules engine failed to load: {ctrl.failure}</p>
 			<button type="button" class="btn primary" onclick={leaveLocal}>Back</button>
@@ -458,6 +474,8 @@
 			<Handoff
 				name={seatName(ctrl.names, ctrl.handoff)}
 				roleLabel={roleName(view.players[ctrl.handoff].role)}
+				role={view.players[ctrl.handoff].role}
+				seat={ctrl.handoff}
 				reason={waitingText(view, ctrl.names)}
 				onreveal={() => ctrl.reveal()}
 			/>
@@ -527,43 +545,119 @@
 <style>
 	.entry {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 1rem;
 		max-width: 34rem;
 		margin: 1rem auto;
 	}
 
+	.main-panel {
+		padding: 1.5rem 1.4rem 1.6rem;
+		border-radius: var(--radius-lg);
+	}
+
+	.hd {
+		display: flex;
+		align-items: center;
+		gap: 0.9rem;
+		margin-bottom: 0.7rem;
+	}
+
+	.badge {
+		flex: none;
+		display: inline-grid;
+		place-items: center;
+		width: 3rem;
+		height: 3rem;
+		border-radius: 14px;
+		background: color-mix(in srgb, var(--accent) 16%, var(--panel-2));
+		color: var(--accent-text);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent);
+	}
+
+	.badge.alt {
+		width: 2.6rem;
+		height: 2.6rem;
+		border-radius: 12px;
+		background: var(--panel-2);
+		box-shadow: inset 0 0 0 1px var(--border-strong);
+		color: var(--muted);
+	}
+
+	.eyebrow {
+		margin: 0 0 0.1rem;
+		font-size: 0.74rem;
+		font-weight: 800;
+		letter-spacing: 0.18em;
+		text-transform: uppercase;
+		color: var(--accent-text);
+	}
+
 	h1 {
-		font-size: 1.6rem;
-		margin: 0 0 0.4rem;
+		font-size: 2rem;
+		margin: 0;
 	}
 
 	h2 {
-		margin: 0 0 0.4rem;
+		margin: 0 0 0.3rem;
+	}
+
+	.lead {
+		margin: 0 0 0.5rem;
+		line-height: 1.5;
 	}
 
 	form {
 		display: grid;
-		gap: 0.6rem;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0.7rem;
 		margin-top: 0.8rem;
 	}
 
-	hr {
-		border: 0;
-		border-top: 1px solid var(--border);
-		margin: 1.1rem 0 0.2rem;
+	.or {
+		display: flex;
+		align-items: center;
+		gap: 0.8rem;
+		margin: 1.3rem 0 0;
+		font-size: 0.78rem;
+		font-weight: 700;
+		letter-spacing: 0.12em;
+		text-transform: uppercase;
+		color: var(--muted);
+	}
+
+	.or::before,
+	.or::after {
+		content: '';
+		flex: 1;
+		height: 1px;
+		background: linear-gradient(90deg, transparent, var(--border-strong), transparent);
 	}
 
 	.code {
 		font-family: var(--mono);
-		font-size: 1.4rem;
-		letter-spacing: 0.3em;
+		font-size: 1.9rem;
+		font-weight: 800;
+		letter-spacing: 0.4em;
+		padding-left: 0.9rem;
 		text-transform: uppercase;
+		text-align: center;
+		color: var(--accent-text);
+	}
+
+	.code::placeholder {
+		color: var(--muted);
+		opacity: 0.5;
 	}
 
 	.row {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.5rem;
+	}
+
+	.row .btn {
+		flex: 1 1 11rem;
 	}
 
 	.small {
@@ -582,14 +676,40 @@
 		gap: 0.6rem;
 		align-items: center;
 		justify-content: space-between;
-		padding: 0.5rem 0.7rem;
+		padding: 0.6rem 0.8rem;
 		border: 1px dashed var(--accent);
-		border-radius: 8px;
+		border-radius: var(--radius);
+		background: color-mix(in srgb, var(--accent) 8%, transparent);
 		margin-top: 0.6rem;
+	}
+
+	.side-panel {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.9rem;
+	}
+
+	.side-panel .txt {
+		flex: 1 1 14rem;
+		min-width: 0;
+	}
+
+	.side-panel p {
+		margin: 0;
+		font-size: 0.92rem;
 	}
 
 	.center {
 		text-align: center;
+	}
+
+	.wait {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.5rem;
+		margin: 2rem 0;
 	}
 
 	.ended {
@@ -600,14 +720,22 @@
 		justify-items: start;
 	}
 
+	.ended h1 {
+		font-size: 1.6rem;
+	}
+
 	.ended p {
 		margin: 0;
 	}
 
 	.banner {
-		margin: 0 0 0.5rem;
-		padding: 0.4rem 0.8rem;
-		border-radius: 8px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.5rem;
+		margin: 0 0 0.6rem;
+		padding: 0.45rem 0.8rem;
+		border-radius: var(--radius);
 		background: var(--panel-2);
 		border: 1px solid var(--border);
 		text-align: center;
@@ -621,6 +749,12 @@
 	.warnchip {
 		color: var(--warn);
 		border-color: var(--warn);
+	}
+
+	.code-chip strong {
+		font-family: var(--mono);
+		letter-spacing: 0.15em;
+		color: var(--accent-text);
 	}
 
 	.seat {
