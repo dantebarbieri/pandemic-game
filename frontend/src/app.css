@@ -261,10 +261,22 @@ dialog.modal::backdrop {
 	background: rgba(4, 8, 14, 0.62);
 }
 
+/* Reduced motion: the OS setting by default, overridable per user via <html data-motion>.
+   JS-driven animation must additionally check `motion.reduced` (src/lib/motion.svelte.ts). */
 @media (prefers-reduced-motion: reduce) {
-	* {
+	:root:not([data-motion='full']) *,
+	:root:not([data-motion='full']) *::before,
+	:root:not([data-motion='full']) *::after {
 		transition: none !important;
 		animation: none !important;
 		scroll-behavior: auto !important;
 	}
+}
+
+:root[data-motion='reduced'] *,
+:root[data-motion='reduced'] *::before,
+:root[data-motion='reduced'] *::after {
+	transition: none !important;
+	animation: none !important;
+	scroll-behavior: auto !important;
 }

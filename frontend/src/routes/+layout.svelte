@@ -2,15 +2,23 @@
 	import '../app.css';
 	import { page } from '$app/state';
 	import Toasts from '#lib/components/Toasts.svelte';
+	import { motion, type MotionPref } from '#lib/motion.svelte.ts';
 	import { createThemeStore, provideTheme, type ThemeMode } from '#lib/theme-context.svelte.ts';
 
 	let { children } = $props();
 
 	const theme = provideTheme(createThemeStore());
+	motion.start();
 
 	$effect(() => {
 		document.documentElement.dataset.theme = theme.resolved;
 	});
+
+	const motionModes: { id: MotionPref; label: string }[] = [
+		{ id: 'auto', label: 'Motion: system' },
+		{ id: 'full', label: 'Motion: on' },
+		{ id: 'reduced', label: 'Motion: off' }
+	];
 
 	const modes: { id: ThemeMode; label: string }[] = [
 		{ id: 'light', label: 'Light' },
@@ -52,6 +60,16 @@
 				>
 			{/each}
 		</div>
+		<select
+			class="motion-select"
+			aria-label="Animation"
+			value={motion.pref}
+			onchange={(e) => motion.setPref(e.currentTarget.value as MotionPref)}
+		>
+			{#each motionModes as m (m.id)}
+				<option value={m.id}>{m.label}</option>
+			{/each}
+		</select>
 	</header>
 
 	<main id="main" class:wide={inPlay}>
@@ -151,6 +169,12 @@
 		border: 1px solid var(--border);
 		border-radius: 8px;
 		overflow: hidden;
+	}
+
+	.motion-select {
+		min-height: 2rem;
+		padding: 0.2rem 0.5rem;
+		font-size: 0.85rem;
 	}
 
 	.seg button {
