@@ -88,19 +88,14 @@ pub mod api {
                 .expect("view serializes")
         }
 
-        /// Setup events, filtered for `viewer`.
-        pub fn start_events_json(&self, viewer: i32) -> String {
-            let events = self
-                .game
-                .state()
-                .redact_events(viewer_of(viewer), self.game.start_events());
-            serde_json::to_string(&events).expect("events serialize")
+        /// Setup events. They hold nothing secret: hands are public.
+        pub fn start_events_json(&self) -> String {
+            serde_json::to_string(self.game.start_events()).expect("events serialize")
         }
 
         /// Run an action and return `{"ok":true,"events":[..]}` or
-        /// `{"ok":false,"error":{"kind":..,"message":..}}`. Events are filtered
-        /// for `viewer`.
-        pub fn apply_json(&mut self, actor: usize, action_json: &str, viewer: i32) -> String {
+        /// `{"ok":false,"error":{"kind":..,"message":..}}`.
+        pub fn apply_json(&mut self, actor: usize, action_json: &str) -> String {
             let action: PlayerAction = match serde_json::from_str(action_json) {
                 Ok(a) => a,
                 Err(e) => {
@@ -110,9 +105,7 @@ pub mod api {
                     )));
                 }
             };
-            let result = self.game.apply(actor, action);
-            let state = self.game.state();
-            reply(result.map(|events| state.redact_events(viewer_of(viewer), &events)))
+            reply(self.game.apply(actor, action))
         }
 
         pub fn history_json(&self) -> String {
@@ -164,7 +157,14 @@ pub mod api {
                     .len(),
                 4
             );
-            assert!(view["players"][other as usize]["hand"].is_null());
+            assert_eq!(
+                view["players"][other as usize]["hand"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                4,
+                "hands are public"
+            );
             assert!(view.get("seed").is_none());
             assert!(!view["legal"].as_array().unwrap().is_empty());
             assert!(
@@ -176,9 +176,17 @@ pub mod api {
 
             let spectator = parse(&g.view_json(-1));
             assert!(spectator["viewer"].is_null());
+            assert!(spectator.get("seed").is_none());
+            assert!(
+                spectator["players"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|p| p["hand"].as_array().unwrap().len() == 4)
+            );
             assert!(spectator["legal"].as_array().unwrap().is_empty());
 
-            let ok = parse(&g.apply_json(turn as usize, r#"{"type":"EndActions"}"#, turn));
+            let ok = parse(&g.apply_json(turn as usize, r#"{"type":"EndActions"}"#));
             assert_eq!(ok["ok"], true);
             assert!(ok["events"].as_array().unwrap().len() > 1);
 
@@ -201,12 +209,12 @@ pub mod api {
                 .find(|a| a["type"] == "Move")
                 .unwrap()
                 .to_string();
-            assert_eq!(parse(&g.apply_json(turn, &mv, -1))["ok"], true);
+            assert_eq!(parse(&g.apply_json(turn, &mv))["ok"], true);
             let view = parse(&g.view_json(turn as i32));
             assert_eq!(view["plan"]["undoable"], 1);
             assert_eq!(view["plan"]["next_undo"]["actor"], turn);
             assert_eq!(view["victory_pending"], false);
-            let undone = parse(&g.apply_json(turn, r#"{"type":"Undo"}"#, -1));
+            let undone = parse(&g.apply_json(turn, r#"{"type":"Undo"}"#));
             assert_eq!(undone["events"][0]["type"], "PlanUndone");
             assert_eq!(parse(&g.view_json(turn as i32))["actions_left"], 4);
             assert_eq!(g.revision(), 2);
@@ -230,28 +238,29 @@ pub mod api {
             let mut g =
                 LocalGame::new(r#"{"players":2,"difficulty":"Heroic","seed":"7"}"#).unwrap();
             let turn = parse(&g.view_json(-1))["turn"].as_i64().unwrap() as usize;
-            let bad = parse(&g.apply_json(turn, r#"{"type":"Fly"}"#, -1));
+            let bad = parse(&g.apply_json(turn, r#"{"type":"Fly"}"#));
             assert_eq!(bad["ok"], false);
-            let wrong_turn = parse(&g.apply_json(1 - turn, r#"{"type":"EndActions"}"#, -1));
+            let wrong_turn = parse(&g.apply_json(1 - turn, r#"{"type":"EndActions"}"#));
             assert_eq!(wrong_turn["ok"], false);
             assert_eq!(wrong_turn["error"]["kind"], "NotYourTurn");
         }
 
         #[test]
-        fn private_draws_are_hidden_from_other_viewers() {
-            let mut g =
-                LocalGame::new(r#"{"players":2,"difficulty":"Standard","seed":"5"}"#).unwrap();
+        fn draws_are_public_even_for_legacy_private_configs() {
+            let mut g = LocalGame::new(
+                r#"{"players":2,"difficulty":"Standard","seed":"5","open_hands":false}"#,
+            )
+            .unwrap();
             let turn = parse(&g.view_json(-1))["turn"].as_i64().unwrap() as usize;
-            let as_other =
-                parse(&g.apply_json(turn, r#"{"type":"EndActions"}"#, (1 - turn) as i32));
-            let draws: Vec<&Value> = as_other["events"]
+            let applied = parse(&g.apply_json(turn, r#"{"type":"EndActions"}"#));
+            let draws: Vec<&Value> = applied["events"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .filter(|e| e["type"] == "CardDrawn")
                 .collect();
             assert!(!draws.is_empty());
-            assert!(draws.iter().all(|e| e["card"].is_null()));
+            assert!(draws.iter().all(|e| e["card"].is_object()));
         }
     }
 }
@@ -299,12 +308,12 @@ mod bindings {
             self.inner.view_json(viewer)
         }
 
-        pub fn start_events(&self, viewer: i32) -> String {
-            self.inner.start_events_json(viewer)
+        pub fn start_events(&self) -> String {
+            self.inner.start_events_json()
         }
 
-        pub fn apply(&mut self, actor: usize, action_json: &str, viewer: i32) -> String {
-            self.inner.apply_json(actor, action_json, viewer)
+        pub fn apply(&mut self, actor: usize, action_json: &str) -> String {
+            self.inner.apply_json(actor, action_json)
         }
 
         pub fn history(&self) -> String {

@@ -10,8 +10,8 @@ const CODE = 'ABCD';
 
 interface RawGame {
 	view(viewer: number): string;
-	start_events(viewer: number): string;
-	apply(actor: number, action_json: string, viewer: number): string;
+	start_events(): string;
+	apply(actor: number, action_json: string): string;
 	revision(): number;
 }
 
@@ -23,7 +23,7 @@ function engine(seed: number): RawGame {
 		ready = true;
 	}
 	const Game = (glue as unknown as { WasmGame: new (c: string) => RawGame }).WasmGame;
-	return new Game(JSON.stringify({ players: 2, difficulty: 'Introductory', seed: String(seed), open_hands: true }));
+	return new Game(JSON.stringify({ players: 2, difficulty: 'Introductory', seed: String(seed) }));
 }
 
 export interface FakeRoom {
@@ -47,7 +47,7 @@ export async function installFakeRoom(page: Page, seed = 777): Promise<FakeRoom>
 	const game = engine(seed);
 	const probe = JSON.parse(game.view(0)) as { turn: number };
 	const seat = probe.turn;
-	const events = JSON.parse(game.start_events(seat));
+	const events = JSON.parse(game.start_events());
 	let rev = 1;
 
 	const room: FakeRoom = {
@@ -57,7 +57,7 @@ export async function installFakeRoom(page: Page, seed = 777): Promise<FakeRoom>
 		drop: () => live?.close(),
 		teammate: (action) => {
 			const other = 1 - seat;
-			const reply = JSON.parse(game.apply(other, JSON.stringify(action), seat));
+			const reply = JSON.parse(game.apply(other, JSON.stringify(action)));
 			if (reply.ok) {
 				rev++;
 				live?.send(
@@ -104,7 +104,7 @@ export async function installFakeRoom(page: Page, seed = 777): Promise<FakeRoom>
 				ws.send(JSON.stringify({ type: 'GameState', rev, state: JSON.parse(game.view(seat)) }));
 				return;
 			}
-			const reply = JSON.parse(game.apply(seat, JSON.stringify(msg.action), seat));
+			const reply = JSON.parse(game.apply(seat, JSON.stringify(msg.action)));
 			if (!reply.ok) {
 				ws.send(JSON.stringify({ type: 'Error', code: 'BadRequest', message: reply.error.message ?? 'rejected' }));
 				return;

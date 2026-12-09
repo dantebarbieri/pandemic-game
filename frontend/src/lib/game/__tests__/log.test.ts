@@ -26,8 +26,7 @@ describe('describeEvent', () => {
 		expect(describeEvent({ type: 'Won' }, ctx).tone).toBe('good');
 	});
 
-	it('handles hidden and visible drawn cards', () => {
-		expect(describeEvent({ type: 'CardDrawn', player: 1, card: null }, ctx).text).toBe('Ben draws a card.');
+	it('names the drawn card', () => {
 		expect(
 			describeEvent({ type: 'CardDrawn', player: 1, card: { type: 'City', value: 2 } }, ctx).text
 		).toBe('Ben draws Tokyo.');

@@ -108,6 +108,10 @@ impl std::fmt::Display for ConfigError {
 impl std::error::Error for ConfigError {}
 
 /// Everything needed to start a game deterministically.
+///
+/// Player hands are always public (the game is cooperative), so there is no
+/// hand-visibility option. Configs and saved histories from older builds may
+/// still carry an `open_hands` field; serde ignores it, whatever its value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameConfig {
     pub players: usize,
@@ -117,10 +121,6 @@ pub struct GameConfig {
     /// Fixed role per seat; `None` deals roles randomly from the seed.
     #[serde(default)]
     pub roles: Option<Vec<Role>>,
-    /// Show every hand to everybody. `None` follows the rulebook default:
-    /// open in Introductory, private otherwise.
-    #[serde(default)]
-    pub open_hands: Option<bool>,
     #[serde(default)]
     pub policy: PlayerCountPolicy,
 }
@@ -132,14 +132,8 @@ impl GameConfig {
             difficulty,
             seed,
             roles: None,
-            open_hands: None,
             policy: PlayerCountPolicy::HOUSE,
         }
-    }
-
-    pub fn hands_are_open(&self) -> bool {
-        self.open_hands
-            .unwrap_or(self.difficulty == Difficulty::Introductory)
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {

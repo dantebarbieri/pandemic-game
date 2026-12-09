@@ -428,7 +428,7 @@ impl GameState {
                 self.players[player].hand.push(other);
                 events.push(GameEvent::CardDrawn {
                     player,
-                    card: Some(other),
+                    card: other,
                 });
                 self.step = if self.draws_left > 0 {
                     Step::Draw

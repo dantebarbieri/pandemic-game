@@ -9,6 +9,8 @@ pub enum ClientMessage {
     SetDifficulty {
         difficulty: Difficulty,
     },
+    /// Legacy: hands are always public. Sent only by clients built before that;
+    /// `true` is accepted as a no-op and anything else is refused.
     SetOpenHands {
         open_hands: Option<bool>,
     },
@@ -128,7 +130,9 @@ pub struct RoomLobbyState {
     pub min_players: usize,
     pub max_players: usize,
     pub difficulty: Difficulty,
-    pub open_hands: Option<bool>,
+    /// Always `true`: hands are public. Kept so clients built before that show
+    /// the truth instead of a private-hands setting.
+    pub open_hands: bool,
     /// Slot of the host.
     pub creator: usize,
     /// Seconds until an untouched lobby is dropped; `null` outside the lobby.

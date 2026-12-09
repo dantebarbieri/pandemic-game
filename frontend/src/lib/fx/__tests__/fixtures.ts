@@ -22,7 +22,7 @@ export function makeView(patch: Partial<PlayerView> = {}): PlayerView {
 		cures: ['Uncured', 'Uncured', 'Uncured', 'Uncured'],
 		players: [
 			{ role: 'Medic', location: 0, hand: [], hand_size: 0, stored_event: null },
-			{ role: 'Scientist', location: 1, hand: null, hand_size: 0, stored_event: null }
+			{ role: 'Scientist', location: 1, hand: [], hand_size: 0, stored_event: null }
 		],
 		...patch
 	};

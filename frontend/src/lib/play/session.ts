@@ -15,20 +15,18 @@ export interface LocalSave {
 	history: string;
 	names: string[];
 	difficulty: Difficulty;
-	openHands: boolean | null;
 }
 
+/** Hands are always public, so there is no hand setting; a stored legacy `openHands` is ignored. */
 export interface LocalSetup {
 	players: number;
 	difficulty: Difficulty;
-	openHands: boolean | null;
 	names: string[];
 }
 
 export const DEFAULT_LOCAL_SETUP: LocalSetup = {
 	players: 2,
 	difficulty: 'Standard',
-	openHands: null,
 	names: []
 };
 
@@ -117,8 +115,7 @@ export function loadLocalSave(store: StorageLike | null = sessionStore()): Local
 	return {
 		history: s.history,
 		names: s.names.map(String),
-		difficulty: s.difficulty ?? 'Standard',
-		openHands: typeof s.openHands === 'boolean' ? s.openHands : null
+		difficulty: s.difficulty ?? 'Standard'
 	};
 }
 
@@ -145,7 +142,6 @@ export function loadLocalSetup(store: StorageLike | null = sessionStore()): Loca
 	return {
 		players,
 		difficulty: s.difficulty ?? DEFAULT_LOCAL_SETUP.difficulty,
-		openHands: typeof s.openHands === 'boolean' ? s.openHands : null,
 		names: Array.isArray(s.names) ? s.names.map(String).slice(0, 6) : []
 	};
 }

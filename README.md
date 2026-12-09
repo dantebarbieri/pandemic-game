@@ -4,7 +4,7 @@ A web version of the cooperative board game Pandemic (base game, 2013 rules): a 
 
 - 2-6 players with a house rule for the opening hands: **starting hand = 6 - players** (see [docs/rules-trace.md](docs/rules-trace.md)). With six players every hand starts empty and the first player is random.
 - Introductory / Standard / Heroic difficulty (4 / 5 / 6 epidemics), all seven roles, all five event cards.
-- Online play with room codes, spectators, host controls, reconnect after a refresh, and per-player filtered state (hands are private in Standard and Heroic unless the room opts into open hands).
+- Online play with room codes, spectators, host controls, reconnect after a refresh, and per-player filtered state (hands are always public; deck order, the seed and Forecast cards stay hidden).
 - Local pass-and-play in the browser with no server.
 - Original map drawing and wording. No official art, card text or rulebook text is used.
 

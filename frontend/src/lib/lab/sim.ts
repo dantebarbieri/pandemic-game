@@ -102,9 +102,9 @@ export function runBot(engine: LocalEngine, opts: BotOptions): BotRun {
 		const view = engine.view(seat);
 		if (opts.stop(view, seat)) return { batches, seat, view, stopped: true };
 		if (step === limit) break;
-		let reply = engine.apply(seat, pickAction(view, opts.style, opts.rng), null);
+		let reply = engine.apply(seat, pickAction(view, opts.style, opts.rng));
 		if (!reply.ok) {
-			reply = engine.apply(seat, { type: 'EndActions' }, null);
+			reply = engine.apply(seat, { type: 'EndActions' });
 			if (!reply.ok) throw new Error(`bot is stuck: ${reply.error.message}`);
 		}
 		batches = appendBatch(batches, { id: nextBatchId(batches), actor: seat, events: reply.events });

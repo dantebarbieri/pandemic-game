@@ -7,7 +7,6 @@ import {
 	finishTurn,
 	labRoot,
 	openScene,
-	revealIfHandoff,
 	setMotion,
 	setTheme,
 	startLocalGame,
@@ -288,7 +287,7 @@ for (const device of ['desktop', 'mobile'] as const) {
 		const pause = (ms = BEAT_MS) => page.waitForTimeout(ms);
 		const started = Date.now();
 
-		await startLocalGame(page, { players: 3, difficulty: 'Introductory', hands: 'open', seed: VIDEO_SEED, beat: BEAT_MS });
+		await startLocalGame(page, { players: 3, difficulty: 'Introductory', seed: VIDEO_SEED, beat: BEAT_MS });
 		const actions = page.getByRole('region', { name: 'Actions' });
 		await expect(actions.getByText(/4 actions left/)).toBeVisible();
 		const turn = await turnNumber(page);
@@ -313,7 +312,6 @@ for (const device of ['desktop', 'mobile'] as const) {
 
 		await actions.getByRole('button', { name: 'End turn' }).click();
 		await pause(1500);
-		await revealIfHandoff(page);
 		await finishTurn(page, turn);
 		await pause(INFECTION_WATCH_MS);
 

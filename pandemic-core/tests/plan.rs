@@ -707,68 +707,28 @@ fn the_winning_cure_is_pending_until_the_turn_is_committed() {
     }
 }
 
-// ----- Private-hand probing (A1) ----------------------------------------------------
-
-fn probe_state(giver_has_card: bool) -> GameState {
-    let mut s = blank(&[Role::Researcher, Role::Scientist]);
-    assert!(!s.config.hands_are_open());
-    if giver_has_card {
-        give(&mut s, 1, &city_cards(&["Atlanta"]));
-    }
-    s
-}
+// ----- Public hands and Share Knowledge (A1) ------------------------------------------
 
 #[test]
-fn private_hands_do_not_leak_through_share_knowledge_validation() {
+fn share_knowledge_requests_check_the_givers_public_hand() {
     let ask = PlayerAction::ShareKnowledge {
         giver: 1,
         receiver: 0,
         city: c::ATLANTA,
     };
-    let mut with = probe_state(true);
-    let mut without = probe_state(false);
-    assert_eq!(with.check(0, &ask), without.check(0, &ask));
-    assert!(with.check(0, &ask).is_ok());
+    let mut without = blank(&[Role::Researcher, Role::Scientist]);
     assert_eq!(
-        with.compact_legal_actions(0),
-        without.compact_legal_actions(0)
-    );
-    assert!(without.compact_legal_actions(0).contains(&ask));
-
-    must_apply(&mut with, 0, ask.clone());
-    must_apply(&mut without, 0, ask.clone());
-
-    // The giver's own answer is where ownership matters.
-    let legal = without.compact_legal_actions(1);
-    assert!(legal.contains(&PlayerAction::Decline));
-    assert!(!legal.contains(&PlayerAction::Approve));
-    assert_eq!(
-        must_reject(&mut without, 1, PlayerAction::Approve).kind,
+        must_reject(&mut without, 0, ask.clone()).kind,
         ErrorKind::MissingCard
     );
-    assert!(
-        with.compact_legal_actions(1)
-            .contains(&PlayerAction::Approve)
-    );
+    assert!(!without.compact_legal_actions(0).contains(&ask));
+
+    let mut with = blank(&[Role::Researcher, Role::Scientist]);
+    give(&mut with, 1, &city_cards(&["Atlanta"]));
+    assert!(with.compact_legal_actions(0).contains(&ask));
+    must_apply(&mut with, 0, ask);
     must_apply(&mut with, 1, PlayerAction::Approve);
     assert!(with.players[0].hand.contains(&PlayerCard::City(c::ATLANTA)));
-    must_apply(&mut without, 1, PlayerAction::Decline);
-}
-
-#[test]
-fn open_hands_keep_the_strict_ownership_check() {
-    let ask = PlayerAction::ShareKnowledge {
-        giver: 1,
-        receiver: 0,
-        city: c::ATLANTA,
-    };
-    let mut s = probe_state(false);
-    s.config.open_hands = Some(true);
-    assert_eq!(
-        must_reject(&mut s, 0, ask.clone()).kind,
-        ErrorKind::MissingCard
-    );
-    assert!(!s.compact_legal_actions(0).contains(&ask));
 }
 
 // ----- Replay versioning (A4) and redaction (A5) ----------------------------------------

@@ -57,13 +57,9 @@ fn playout(players: usize, difficulty: Difficulty, seed: u64, max_steps: usize) 
         // Every advertised action must be accepted, and a rejected one must not
         // have changed the state.
         let before = game.state().clone();
-        let events = game
-            .apply(actor, action.clone())
+        game.apply(actor, action.clone())
             .unwrap_or_else(|e| panic!("legal action {action:?} by {actor} rejected: {e}"));
         check_invariants(game.state());
-        for viewer in 0..players {
-            let _ = game.state().redact_events(Some(viewer), &events);
-        }
         assert_ne!(&before, game.state(), "accepted action changed nothing");
 
         // Mirror the plan: Undo and Reset must restore exactly the earlier state.

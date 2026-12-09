@@ -13,20 +13,20 @@ use crate::types::*;
 pub struct PlayerSummary {
     pub role: Role,
     pub location: CityId,
-    /// `None` when this viewer may not see the hand.
-    pub hand: Option<Vec<PlayerCard>>,
+    /// Hands are public: every viewer, spectators included, sees every hand.
+    pub hand: Vec<PlayerCard>,
     pub hand_size: usize,
     pub stored_event: Option<EventKind>,
 }
 
-/// A filtered snapshot: no seed, no deck orders, and other players' hands only
-/// when the table plays with open hands.
+/// A filtered snapshot: no seed, no deck orders, no RNG, no plan snapshots and
+/// no Forecast cards for anyone but the player rearranging them. Player hands are
+/// public (the game is cooperative), so they are always included.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerView {
     /// `None` for spectators.
     pub viewer: Option<PlayerId>,
     pub difficulty: Difficulty,
-    pub open_hands: bool,
     pub cities: Vec<CityState>,
     pub supply: [u8; 4],
     pub cures: [CureStatus; 4],
@@ -63,15 +63,13 @@ pub struct PlayerView {
 
 impl GameState {
     pub fn view(&self, viewer: Option<PlayerId>) -> PlayerView {
-        let open = self.config.hands_are_open();
         let players = self
             .players
             .iter()
-            .enumerate()
-            .map(|(i, p)| PlayerSummary {
+            .map(|p| PlayerSummary {
                 role: p.role,
                 location: p.location,
-                hand: (open || viewer == Some(i)).then(|| p.hand.clone()),
+                hand: p.hand.clone(),
                 hand_size: p.hand.len(),
                 stored_event: p.stored_event,
             })
@@ -87,7 +85,6 @@ impl GameState {
         PlayerView {
             viewer,
             difficulty: self.config.difficulty,
-            open_hands: open,
             cities: self.cities.clone(),
             supply: self.supply,
             cures: self.cures,
@@ -134,22 +131,5 @@ impl GameState {
             }
             other => other.clone(),
         }
-    }
-
-    /// Hide what `viewer` must not learn from a batch of events.
-    pub fn redact_events(&self, viewer: Option<PlayerId>, events: &[GameEvent]) -> Vec<GameEvent> {
-        let open = self.config.hands_are_open();
-        events
-            .iter()
-            .map(|e| match e {
-                GameEvent::CardDrawn { player, .. } if !open && viewer != Some(*player) => {
-                    GameEvent::CardDrawn {
-                        player: *player,
-                        card: None,
-                    }
-                }
-                other => other.clone(),
-            })
-            .collect()
     }
 }

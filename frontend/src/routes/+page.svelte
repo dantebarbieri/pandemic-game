@@ -21,7 +21,7 @@
 		{
 			icon: 'cards',
 			title: 'Pass-and-play',
-			text: 'No server needed: the rules engine runs in your browser. Hands stay private, with a hand-over screen between turns.'
+			text: 'No server needed: the rules engine runs in your browser. Pandemic is cooperative, so every hand stays face up for the whole table.'
 		},
 		{
 			icon: 'eye',

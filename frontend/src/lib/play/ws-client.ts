@@ -35,7 +35,6 @@ export interface RoomLobbyState {
 	min_players: number;
 	max_players: number;
 	difficulty: Difficulty;
-	open_hands: boolean | null;
 	/** Slot of the host. */
 	creator: number;
 	idle_timeout_secs: number | null;
@@ -49,7 +48,6 @@ export const STALE_STATE_TOAST = 'The board changed \u2014 check it and try agai
 
 export type ClientMessage =
 	| { type: 'SetDifficulty'; difficulty: Difficulty }
-	| { type: 'SetOpenHands'; open_hands: boolean | null }
 	| { type: 'TakeSlot'; slot: number }
 	| { type: 'BecomeSpectator' }
 	| { type: 'KickPlayer'; slot: number }

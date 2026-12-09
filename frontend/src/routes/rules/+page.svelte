@@ -199,17 +199,18 @@
 					continues once everyone has passed.
 				</li>
 				<li>
-					<strong>Private or open hands.</strong> The host can choose to show everyone&rsquo;s hands or
-					keep them private. By default Introductory games are open and the other difficulties are private.
-					Spectators see hands only when the room plays with open hands.
+					<strong>Open hands.</strong> Pandemic is cooperative, so every hand is always visible to every
+					player and spectator. Only the hidden decks stay secret, along with the cards a Forecast reveals
+					to the player rearranging them. Seeing a hand does not let you play it: each player still acts
+					on their own turn and approves their own trades.
 				</li>
 				<li>
 					<strong>Reconnecting.</strong> Refreshing the page or losing connection rejoins your seat
 					automatically. The room link works as an invitation.
 				</li>
 				<li>
-					<strong>Pass-and-play.</strong> With private hands, a hand-over screen hides everything until the
-					next player taps reveal.
+					<strong>Pass-and-play.</strong> The screen follows whoever has to act next, and the
+					&ldquo;Viewing as&rdquo; menu switches seats, for example to play an event card out of turn.
 				</li>
 			</ul>
 		</section>

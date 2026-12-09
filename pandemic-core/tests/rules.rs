@@ -1,11 +1,13 @@
 mod common;
 
-use common::{blank, city, city_cards, give, infect_next, must_apply, must_reject};
+use common::{blank, city_cards, give, infect_next, must_apply, must_reject};
 use pandemic_core::data::city as c;
 use pandemic_core::{
-    CityId, Color, CureStatus, ErrorKind, EventKind, EventPlay, EventSource, GameEvent, LossReason,
-    MoveKind, Outcome, PlayerAction, PlayerCard, PreventedBy, Role, Step, Waiting, WindowKind,
+    CityId, Color, CureStatus, ErrorKind, EventKind, EventPlay, EventSource, Game, GameConfig,
+    GameEvent, LossReason, MoveKind, Outcome, PlayerAction, PlayerCard, PreventedBy, Role, Step,
+    Waiting, WindowKind,
 };
+use serde_json::json;
 
 const BLACK: usize = Color::Black as usize;
 
@@ -1059,34 +1061,42 @@ fn the_contingency_planner_stores_and_plays_an_event_once() {
 }
 
 #[test]
-fn views_hide_private_hands_but_not_open_ones() {
+fn every_viewer_sees_every_hand_but_not_hidden_state() {
     let mut s = blank(&[Role::Researcher, Role::Scientist]);
     give(&mut s, 0, &city_cards(&["Chicago"]));
     give(&mut s, 1, &city_cards(&["Lima"]));
 
-    s.config.open_hands = Some(false);
-    let v = s.view(Some(0));
-    assert_eq!(v.players[0].hand, Some(city_cards(&["Chicago"])));
-    assert_eq!(v.players[1].hand, None);
-    assert_eq!(v.players[1].hand_size, 1);
-    assert!(s.view(None).players.iter().all(|p| p.hand.is_none()));
+    for viewer in [Some(0), Some(1), None] {
+        let v = s.view(viewer);
+        assert_eq!(v.players[0].hand, city_cards(&["Chicago"]));
+        assert_eq!(v.players[1].hand, city_cards(&["Lima"]));
+        let json = serde_json::to_value(&v).unwrap();
+        for secret in ["seed", "rng", "player_deck", "infection_deck", "open_hands"] {
+            assert!(json.get(secret).is_none(), "view leaks {secret}");
+        }
+        assert!(v.forecast.is_none());
+    }
+}
 
-    s.config.open_hands = Some(true);
-    let v = s.view(Some(0));
-    assert_eq!(v.players[1].hand, Some(city_cards(&["Lima"])));
-
-    // Draw events do not reveal the card to other players in private mode.
-    s.config.open_hands = Some(false);
-    let events = vec![GameEvent::CardDrawn {
-        player: 0,
-        card: Some(PlayerCard::City(city("Chicago"))),
-    }];
-    assert_eq!(
-        s.redact_events(Some(1), &events),
-        vec![GameEvent::CardDrawn {
-            player: 0,
-            card: None
-        }]
-    );
-    assert_eq!(s.redact_events(Some(0), &events), events);
+#[test]
+fn legacy_private_hand_configs_still_load_with_public_hands() {
+    for legacy in [json!(false), json!(true), json!(null)] {
+        let config: GameConfig = serde_json::from_value(json!({
+            "players": 2,
+            "difficulty": "Standard",
+            "seed": "7",
+            "open_hands": legacy,
+        }))
+        .unwrap();
+        assert!(
+            !serde_json::to_value(&config)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .contains_key("open_hands")
+        );
+        let game = Game::new(config).unwrap();
+        let spectator = game.state().view(None);
+        assert!(spectator.players.iter().all(|p| p.hand.len() == 4));
+    }
 }

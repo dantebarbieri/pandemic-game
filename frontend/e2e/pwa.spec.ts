@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { finishTurn, revealIfHandoff, startLocalGame, turnNumber } from './helpers';
+import { finishTurn, startLocalGame, turnNumber } from './helpers';
 
 // Runs against a production build (see playwright.pwa.config.ts and `pnpm e2e:pwa`).
 
@@ -93,7 +93,6 @@ test('a local game is played offline and survives an offline reload', async ({ p
 	const after = await turnNumber(page);
 
 	await page.reload();
-	await revealIfHandoff(page);
 	await expect(page.getByRole('group', { name: /World map/i })).toBeVisible();
 	expect(await turnNumber(page)).toBe(after);
 	await expect(page.getByTestId('offline-banner')).toBeVisible();

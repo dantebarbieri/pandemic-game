@@ -25,14 +25,10 @@
 	);
 
 	const difficultyInfo: Record<Difficulty, { epidemics: number; text: string }> = {
-		Introductory: { epidemics: 4, text: 'Four epidemics. Hands are open by default.' },
+		Introductory: { epidemics: 4, text: 'Four epidemics.' },
 		Standard: { epidemics: 5, text: 'Five epidemics.' },
 		Heroic: { epidemics: 6, text: 'Six epidemics.' }
 	};
-
-	const handsValue = $derived(
-		lobby?.open_hands === null || lobby === null ? 'default' : lobby.open_hands ? 'open' : 'private'
-	);
 
 	const connection = $derived(
 		ctrl.status === 'open'
@@ -56,11 +52,6 @@
 		} catch {
 			toasts.error(`Could not copy automatically. ${label}: ${text}`);
 		}
-	}
-
-	function onHands(e: Event) {
-		const v = (e.currentTarget as HTMLSelectElement).value;
-		ctrl.setOpenHands(v === 'default' ? null : v === 'open');
 	}
 
 	function outcomeText(): string {
@@ -194,16 +185,9 @@
 						{/each}
 					</div>
 				</fieldset>
-				<label class="field">
-					Hands
-					<select value={handsValue} disabled={!ctrl.connected} onchange={onHands}>
-						<option value="default">Default (open only on Introductory)</option>
-						<option value="open">Open: everyone sees every hand</option>
-						<option value="private">Private: only you see your hand</option>
-					</select>
-				</label>
 				<p class="muted small rule">
-					House rule: each player starts with 6 minus the number of players in cards.
+					House rule: each player starts with 6 minus the number of players in cards. Every hand is
+					visible to the whole table, spectators included.
 				</p>
 				<button type="button" class="btn primary big" disabled={!canStart || !ctrl.connected} onclick={() => ctrl.startGame()}>
 					<Icon name="cards" size={18} /> Start game
@@ -216,13 +200,7 @@
 					<dt>Difficulty</dt>
 					<dd>{lobby.difficulty}</dd>
 					<dt>Hands</dt>
-					<dd>
-						{lobby.open_hands === null
-							? 'Default (open only on Introductory)'
-							: lobby.open_hands
-								? 'Open'
-								: 'Private'}
-					</dd>
+					<dd>Open: everyone sees every hand</dd>
 				</dl>
 				<p class="waiting"><Icon name="hourglass" size={18} /> Waiting for the host to start the game.</p>
 			{/if}
@@ -545,10 +523,6 @@
 		grid-column: 1 / -1;
 		font-size: 0.84rem;
 		color: var(--muted);
-	}
-
-	label.field {
-		margin-bottom: 0.4rem;
 	}
 
 	.rule {

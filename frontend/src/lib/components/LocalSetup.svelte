@@ -15,34 +15,22 @@
 
 	let players = $state(untrack(() => initial.players));
 	let difficulty = $state<Difficulty>(untrack(() => initial.difficulty));
-	let hands = $state<'default' | 'open' | 'private'>(
-		untrack(() => (initial.openHands === null ? 'default' : initial.openHands ? 'open' : 'private'))
-	);
 	let names = $state<string[]>(untrack(() => Array.from({ length: 6 }, (_, i) => initial.names[i] ?? '')));
 
 	const counts = [2, 3, 4, 5, 6];
 	const handSize = $derived(6 - players);
 
 	const levels: Record<Difficulty, { epidemics: number; text: string }> = {
-		Introductory: { epidemics: 4, text: 'Four epidemics. A gentle first game; hands are open by default.' },
+		Introductory: { epidemics: 4, text: 'Four epidemics. A gentle first game.' },
 		Standard: { epidemics: 5, text: 'Five epidemics. A fair fight with room to recover.' },
 		Heroic: { epidemics: 6, text: 'Six epidemics. Every mistake is expensive.' }
 	};
-
-	const handsHelp = $derived(
-		hands === 'open'
-			? 'Every hand is visible, so the whole table can plan together.'
-			: hands === 'private'
-				? 'A hand-over screen hides each hand until its owner takes the device.'
-				: 'Open on Introductory, private otherwise.'
-	);
 
 	function submit(e: Event) {
 		e.preventDefault();
 		onstart({
 			players,
 			difficulty,
-			openHands: hands === 'default' ? null : hands === 'open',
 			names: names.slice(0, players).map((n) => n.trim())
 		});
 	}
@@ -54,8 +42,8 @@
 		<p class="eyebrow">New local game</p>
 		<h1>Pass-and-play</h1>
 		<p class="muted lead">
-			One device, everyone takes turns. The rules engine runs in this browser, so nothing is sent
-			anywhere.
+			One device, everyone takes turns, and every hand stays on the table for the whole team to plan
+			with. The rules engine runs in this browser, so nothing is sent anywhere.
 		</p>
 	</header>
 
@@ -119,19 +107,6 @@
 				</label>
 			{/each}
 		</div>
-	</fieldset>
-
-	<fieldset>
-		<legend><span class="step">3</span> Table</legend>
-		<label class="field">
-			Hands
-			<select bind:value={hands}>
-				<option value="default">Default (open only on Introductory)</option>
-				<option value="open">Open: every hand is visible</option>
-				<option value="private">Private: a hand-over screen hides each hand</option>
-			</select>
-		</label>
-		<p class="small muted">{handsHelp}</p>
 	</fieldset>
 
 	<button type="submit" class="btn primary big deal-btn">

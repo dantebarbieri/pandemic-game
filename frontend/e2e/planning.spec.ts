@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures';
 import { enterFakeRoom, installFakeRoom } from './fake-room';
-import { openScene, revealIfHandoff, startLocalGame, turnNumber } from './helpers';
+import { openScene, startLocalGame, turnNumber } from './helpers';
 
 // Turn planning: steps stay undoable until End turn unless a Forecast locks them. Undo and Reset follow the authoritative state.
 
@@ -75,7 +75,6 @@ test.describe('planning in a local game', () => {
 		await expect(undo).toHaveAttribute('aria-disabled', 'true');
 		await page.keyboard.press('Control+z');
 		await expect(actions.getByRole('button', { name: /^Reset to/ })).toHaveAttribute('aria-disabled', 'true');
-		await revealIfHandoff(page);
 		await expect(page.getByText(/Turn \d+/).first()).toBeVisible();
 	});
 });
@@ -137,7 +136,7 @@ test.describe('planning online', () => {
 		await page.addInitScript(() => {
 			sessionStorage.setItem(
 				'pandemic:local-game',
-				JSON.stringify({ history: '{"rules":0}', names: ['A', 'B'], difficulty: 'Introductory', openHands: true })
+				JSON.stringify({ history: '{"rules":0}', names: ['A', 'B'], difficulty: 'Introductory' })
 			);
 		});
 		await page.goto('/play?mode=local');

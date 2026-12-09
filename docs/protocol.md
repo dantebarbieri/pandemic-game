@@ -8,8 +8,11 @@ else) and is deliberately small. The rules vocabulary (`PlayerAction`, `GameEven
 room layer around it.
 
 The server is authoritative. The seed and the deck orders never leave it.
-Every game message is filtered per recipient with `GameState::view(viewer)` and
-`GameState::redact_events(viewer, …)`.
+Pandemic is cooperative, so player hands are always public: every seat and every
+spectator sees every hand and every drawn player card. Everything else hidden stays
+hidden, and every game message is still built per recipient with
+`GameState::view(viewer)` (the Forecast cards and order, the legal list and the
+viewer field differ by recipient).
 
 ## Rooms and seats
 
@@ -29,9 +32,9 @@ Every game message is filtered per recipient with `GameState::view(viewer)` and
   next connected player (in any phase).
 - Phases: `lobby` → `playing` → `finished`. `PlayAgain` / `ReturnToLobby` go back to
   `lobby` with the same people seated.
-- Roles are dealt at random from the seed. The only lobby options are
-  `difficulty` (`Introductory` | `Standard` | `Heroic`, default `Standard`) and
-  `open_hands` (`null` = follow the difficulty default, `true`, `false`).
+- Roles are dealt at random from the seed. The only lobby option is
+  `difficulty` (`Introductory` | `Standard` | `Heroic`, default `Standard`). There is
+  no hand-privacy option.
 
 ## REST (all under `/api`, JSON)
 
@@ -54,7 +57,7 @@ Tagged by `"type"`, unknown fields rejected.
 
 ```
 { "type": "SetDifficulty", "difficulty": "Heroic" }       host, lobby only
-{ "type": "SetOpenHands", "open_hands": null | true | false } host, lobby only
+{ "type": "SetOpenHands", "open_hands": true }            legacy; accepted as a no-op (see below)
 { "type": "TakeSlot", "slot": 3 }                         lobby; move to an empty slot (players and spectators)
 { "type": "BecomeSpectator" }                             lobby; give up the seat
 { "type": "KickPlayer", "slot": 2 }                       host, lobby only
@@ -84,9 +87,14 @@ Tagged by `"type"`.
 { "type": "Pong" }
 ```
 
-`events` are already redacted for the recipient (private draws show `card: null` to
-everyone but the drawer unless hands are open). `state` is the recipient's own
-`PlayerView` (spectators get `viewer: null`).
+`events` are the same for every recipient; `CardDrawn.card` is always the card.
+`state` is the recipient's own `PlayerView` (spectators get `viewer: null`); every
+`players[].hand` in it is the full list of cards.
+
+`SetOpenHands` is kept only so that a stale client gets a clear answer: `true` changes
+nothing, while `false` or `null` (asking for private hands) is refused with
+`Error{BadRequest}` "Hands are always public. Reload the page to update the app."
+Hands stay public either way.
 
 Ordering and extras:
 
@@ -152,8 +160,8 @@ the infection deck, so it clears the history and sets a barrier; earlier steps c
 longer be undone, Reset goes back only to right after the Forecast, and the Forecast
 itself is never undone. `ForecastOrder` is not a step. Other teammate events
 (Airlift, Government Grant, One Quiet Night, Resilient Population) are ordinary steps.
-Spending, giving, discarding or playing a card is never a barrier, with open or private
-hands; the user confirmed this policy (see `docs/rules-trace.md`, "Turn planning").
+Spending, giving, discarding or playing a card is never a barrier (hands are public);
+the user confirmed this policy (see `docs/rules-trace.md`, "Turn planning").
 Only the Forecast player sees `view.forecast`, and `ActionApplied.action` for a
 `ForecastOrder` has its `order` emptied for every recipient except the actor. Every
 other path that sends a state (a `StaleState` resend, a reconnect, a spectator joining
@@ -173,11 +181,10 @@ in `pandemic-server/tests/ws.rs`).
 `legal` lists `Undo`/`Reset` only for seats that may use them. Snapshots, the seed and
 deck order are never serialized into a view.
 
-**Private hands and Share Knowledge.** With private hands, the legal list for a seat
-only offers sharing from its own hand, and a Share Knowledge naming another player's
-hand as giver is checked without disclosing whether that player holds the card unless
-the requester is the giver or hands are open; the giver's Approve is then validated
-strictly.
+**Share Knowledge.** Hands are public, so a Share Knowledge request is always checked
+against the giver's actual hand, whoever asks for it (the legal list keeps its
+compact form). The other player must still
+approve; seeing a hand never lets anyone play it.
 
 **Revisions.** `rev` is a room-wide monotonic counter: the number of accepted actions of
 the current game plus a base that jumps forward on each new game in the same room, so a
@@ -191,6 +198,11 @@ advance `rev` like any other accepted action.
 with another value) fails to replay with `ReplayError::Version`, message
 "this saved game was made with older turn rules (rules revision N, expected 2)".
 `pandemic-wasm` exports `rules_rev()` and `WasmGame.revision()`.
+A legacy `open_hands` field in a saved config is ignored, so older saves load with
+public hands. One edge case is refused instead: a history from a private-hands game
+that contains a Share Knowledge request for a card the giver did not hold (which
+private hands used to allow, to be declined) no longer replays, and the app clears
+that save with its usual "could not be resumed" notice.
 
 ### RoomLobbyState
 
@@ -202,7 +214,7 @@ with another value) fails to replay with `ReplayError::Version`, message
   "spectators": [ { "idx": 0, "name": "...", "connected": true, "disconnect_secs": null } ],
   "min_players": 2, "max_players": 6,
   "difficulty": "Standard",
-  "open_hands": null,
+  "open_hands": true,               // legacy; always true
   "creator": 0,                     // slot of the host
   "idle_timeout_secs": null | 600,  // seconds until an idle lobby is dropped; null outside the lobby
   "last_outcome": null | { "Won": ... } as pandemic_core::Outcome
@@ -214,9 +226,12 @@ with another value) fails to replay with `ReplayError::Version`, message
 
 ## Operational behaviour
 
-- Rooms live in memory only. Stale rooms are dropped (lobby/idle and finished rooms
-  after different timeouts, as in `sorry-game`); a restart loses all rooms. Say so in
-  the UI copy and in the homeserver notes.
+- Rooms live in memory only. A sweep runs every 60 s and drops a room when nobody
+  (player or spectator) has been connected and nothing has happened in it for 10 min,
+  in any phase. A lobby or a finished room is also dropped after 30 min without activity,
+  even with people connected. A game in progress is never dropped
+  while anyone is connected, and its seats are never released, however long a player
+  is away. A restart loses all rooms. Say so in the UI copy and in the homeserver notes.
 - `PANDEMIC_PORT` (default 8080), `PANDEMIC_CORS_ORIGIN` (default
   `http://localhost:5173`; `""`/`none` disables CORS), `RUST_LOG`.
 - The only seed source is the server's OS RNG when a game starts (`StartGame` /

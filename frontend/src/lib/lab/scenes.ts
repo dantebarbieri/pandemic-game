@@ -145,7 +145,7 @@ const CARD_HOARDER: BotStyle = { treat: 0.3, maxStations: 0, seekCards: false };
 
 function start(wasm: WasmApi, config: GameConfig): { engine: LocalEngine; batches: LogBatch[] } {
 	const engine = LocalEngine.create(wasm, config);
-	return { engine, batches: [{ id: 1, actor: null, events: engine.startEvents(null) }] };
+	return { engine, batches: [{ id: 1, actor: null, events: engine.startEvents() }] };
 }
 
 function finishPlay(engine: LocalEngine, run: ReturnType<typeof runBot>, what: string): Played {
@@ -165,16 +165,15 @@ export function cubesOnMap(view: PlayerView): number {
 }
 
 export function hasEventCard(view: PlayerView, seat: number): boolean {
-	return (view.players[seat].hand ?? []).some((c) => c.type === 'Event');
+	return view.players[seat].hand.some((c) => c.type === 'Event');
 }
 
-/** Four players, open hands, a few rounds in. */
+/** Four players, a few rounds in. */
 export function playBoard(wasm: WasmApi, seed = BOARD_SEED): Played {
 	const { engine, batches } = start(wasm, {
 		players: 4,
 		difficulty: 'Standard',
 		seed,
-		open_hands: true,
 		roles: ['Dispatcher', 'Medic', 'Researcher', 'OperationsExpert']
 	});
 	const map = loadMap(wasm);
@@ -196,13 +195,12 @@ export function playBoard(wasm: WasmApi, seed = BOARD_SEED): Played {
 	return finishPlay(engine, run, 'board');
 }
 
-/** Three players, private hands: nobody spends cards, so the viewer ends up holding seven. */
+/** Three players: nobody spends cards, so the viewer ends up holding seven. */
 export function playHand(wasm: WasmApi, seed = HAND_SEED): Played {
 	const { engine, batches } = start(wasm, {
 		players: 3,
 		difficulty: 'Standard',
-		seed,
-		open_hands: false
+		seed
 	});
 	const run = runBot(engine, {
 		style: CARD_HOARDER,
@@ -211,19 +209,18 @@ export function playHand(wasm: WasmApi, seed = HAND_SEED): Played {
 		stop: (v, seat) =>
 			v.waiting.type === 'Actions' &&
 			v.actions_left === 4 &&
-			(v.players[seat].hand?.length ?? 0) === HAND_LIMIT &&
+			v.players[seat].hand.length === HAND_LIMIT &&
 			hasEventCard(v, seat)
 	});
 	return finishPlay(engine, run, 'hand');
 }
 
-/** Two players, private hands: the engine asks the viewer to discard down to seven. */
+/** Two players: the engine asks the viewer to discard down to seven. */
 export function playDiscard(wasm: WasmApi, seed = DISCARD_SEED): Played {
 	const { engine, batches } = start(wasm, {
 		players: 2,
 		difficulty: 'Standard',
-		seed,
-		open_hands: false
+		seed
 	});
 	const run = runBot(engine, {
 		style: CARD_HOARDER,
@@ -231,7 +228,7 @@ export function playDiscard(wasm: WasmApi, seed = DISCARD_SEED): Played {
 		batches,
 		stop: (v, seat) =>
 			v.waiting.type === 'Discard' &&
-			(v.players[seat].hand?.length ?? 0) === HAND_LIMIT + 1 &&
+			v.players[seat].hand.length === HAND_LIMIT + 1 &&
 			hasEventCard(v, seat)
 	});
 	return finishPlay(engine, run, 'discard');
@@ -262,7 +259,7 @@ function seatOfEngine(engine: LocalEngine): number {
 
 function step(engine: LocalEngine, batches: LogBatch[], action: PlayerAction): LogBatch[] {
 	const seat = seatOfEngine(engine);
-	const reply = engine.apply(seat, action, null);
+	const reply = engine.apply(seat, action);
 	if (!reply.ok) throw new Error(`scene step failed: ${reply.error.message}`);
 	return appendBatch(batches, { id: nextBatchId(batches), actor: seat, events: reply.events });
 }
@@ -278,9 +275,9 @@ function firstDrive(engine: LocalEngine): PlayerAction {
 
 export const PLANNING_SEED = '5';
 
-/** Two players, open hands: two drives are planned, so Undo and Reset both have history. */
+/** Two players: two drives are planned, so Undo and Reset both have history. */
 export function playPlanning(wasm: WasmApi, seed = PLANNING_SEED): Played {
-	const { engine, batches: first } = start(wasm, { players: 2, difficulty: 'Introductory', seed, open_hands: true });
+	const { engine, batches: first } = start(wasm, { players: 2, difficulty: 'Introductory', seed });
 	let batches = first;
 	for (let i = 0; i < 2; i++) batches = step(engine, batches, firstDrive(engine));
 	const seat = seatOfEngine(engine);
@@ -293,8 +290,7 @@ export function playForecastBarrier(wasm: WasmApi): Played {
 		const { engine, batches: first } = start(wasm, {
 			players: 2,
 			difficulty: 'Introductory',
-			seed: String(n),
-			open_hands: true
+			seed: String(n)
 		});
 		const seat = seatOfEngine(engine);
 		const offer = engine.view(seat).event_offers.find((o) => o.event === 'Forecast');

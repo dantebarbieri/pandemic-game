@@ -13,7 +13,7 @@
 		spectateRoom,
 		type RoomInfoResponse
 	} from '#lib/play/rest-client.ts';
-	import { seatName, waitingText } from '#lib/play/seating.ts';
+	import { seatName } from '#lib/play/seating.ts';
 	import {
 		cleanName,
 		loadLocalSetup,
@@ -29,7 +29,6 @@
 	import { connectivity } from '#lib/play/connectivity.svelte.ts';
 	import { toasts } from '#lib/play/toasts.svelte.ts';
 	import GameScreen from '#lib/components/GameScreen.svelte';
-	import Handoff from '#lib/components/Handoff.svelte';
 	import Lobby from '#lib/components/Lobby.svelte';
 	import LocalSetup from '#lib/components/LocalSetup.svelte';
 	import Modal from '#lib/components/Modal.svelte';
@@ -492,57 +491,46 @@
 		<p class="center"><button type="button" class="btn ghost" onclick={leaveLocal}>Back</button></p>
 	{:else if ctrl.view}
 		{@const view = ctrl.view}
-		{#if ctrl.handoff !== null}
-			<Handoff
-				name={seatName(ctrl.names, ctrl.handoff)}
-				roleLabel={roleName(view.players[ctrl.handoff].role)}
-				role={view.players[ctrl.handoff].role}
-				seat={ctrl.handoff}
-				reason={waitingText(view, ctrl.names)}
-				onreveal={() => ctrl.reveal()}
-			/>
-		{:else}
-			{#snippet tools()}
-				{#if view.outcome === null}
-					<label class="seat">
-						<span>Viewing as</span>
-						<select
-							value={ctrl.viewSeat ?? 0}
-							onchange={(e) => ctrl.switchSeat(Number(e.currentTarget.value))}
-						>
-							{#each view.players as p, i (i)}
-								<option value={i}>{seatName(ctrl.names, i)} ({roleName(p.role)})</option>
-							{/each}
-						</select>
-					</label>
-				{/if}
-				<button
-					type="button"
-					class="btn small ghost"
-					onclick={() =>
-						ask({
-							title: 'Quit this game?',
-							text: 'The game in progress is discarded.',
-							label: 'Quit game',
-							run: () => ctrl.quit()
-						})}>Quit</button
-				>
-			{/snippet}
-			{#snippet over()}
-				<button type="button" class="btn primary" onclick={() => ctrl.newGame()}>New game, same settings</button>
-				<button type="button" class="btn" onclick={() => ctrl.quit()}>Change settings</button>
-			{/snippet}
-			<GameScreen
-				{view}
-				cities={ctrl.cities}
-				names={ctrl.names}
-				batches={ctrl.batches}
-				lastEvents={ctrl.lastEvents}
-				onaction={(a) => ctrl.submit(a)}
-				toolbar={tools}
-				gameOver={over}
-			/>
-		{/if}
+		{#snippet tools()}
+			{#if view.outcome === null}
+				<label class="seat">
+					<span>Viewing as</span>
+					<select
+						value={ctrl.viewSeat ?? 0}
+						onchange={(e) => ctrl.switchSeat(Number(e.currentTarget.value))}
+					>
+						{#each view.players as p, i (i)}
+							<option value={i}>{seatName(ctrl.names, i)} ({roleName(p.role)})</option>
+						{/each}
+					</select>
+				</label>
+			{/if}
+			<button
+				type="button"
+				class="btn small ghost"
+				onclick={() =>
+					ask({
+						title: 'Quit this game?',
+						text: 'The game in progress is discarded.',
+						label: 'Quit game',
+						run: () => ctrl.quit()
+					})}>Quit</button
+			>
+		{/snippet}
+		{#snippet over()}
+			<button type="button" class="btn primary" onclick={() => ctrl.newGame()}>New game, same settings</button>
+			<button type="button" class="btn" onclick={() => ctrl.quit()}>Change settings</button>
+		{/snippet}
+		<GameScreen
+			{view}
+			cities={ctrl.cities}
+			names={ctrl.names}
+			batches={ctrl.batches}
+			lastEvents={ctrl.lastEvents}
+			onaction={(a) => ctrl.submit(a)}
+			toolbar={tools}
+			gameOver={over}
+		/>
 	{/if}
 {/if}
 

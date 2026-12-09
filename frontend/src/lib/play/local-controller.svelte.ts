@@ -23,10 +23,8 @@ export class LocalController implements GameSource {
 	names = $state.raw<string[]>([]);
 	batches = $state.raw<LogBatch[]>([]);
 	lastEvents = $state.raw<GameEvent[]>([]);
-	/** Seat whose hand is on screen; `null` once the game is over. */
+	/** Seat whose controls are on screen; `null` once the game is over. Every hand is public. */
 	viewSeat = $state<number | null>(null);
-	/** Seat the device must be handed to before anything private is shown. */
-	handoff = $state<number | null>(null);
 	restored = $state(false);
 	/** Shown on the setup screen when an old save had to be thrown away. */
 	notice = $state<string | null>(null);
@@ -63,11 +61,10 @@ export class LocalController implements GameSource {
 				this.#setup = {
 					players: first.players.length,
 					difficulty: save.difficulty,
-					openHands: save.openHands,
 					names: [...save.names]
 				};
 				this.restored = true;
-				this.#showSeat(awaitedSeat(first.waiting), this.#isPrivate(first));
+				this.#showSeat(awaitedSeat(first.waiting));
 				this.phase = 'playing';
 				return;
 			} catch (e) {
@@ -87,21 +84,19 @@ export class LocalController implements GameSource {
 			const engine = LocalEngine.create(this.#wasm, {
 				players: setup.players,
 				difficulty: setup.difficulty,
-				seed: randomSeed(),
-				open_hands: setup.openHands
+				seed: randomSeed()
 			});
 			this.#engine = engine;
 			this.#setup = setup;
 			this.names = this.#fillNames(setup.names, setup.players);
 			this.batches = [];
 			this.#batchId = 0;
-			// Setup events are logged from the neutral viewpoint so no hand leaks into the log.
-			const events = engine.startEvents(null);
+			const events = engine.startEvents();
 			this.#pushBatch(null, events);
 			this.restored = false;
 			this.#persist();
 			const first = engine.view(null);
-			this.#showSeat(awaitedSeat(first.waiting), this.#isPrivate(first));
+			this.#showSeat(awaitedSeat(first.waiting));
 			this.phase = 'playing';
 		} catch (e) {
 			toasts.error(e instanceof Error ? e.message : String(e));
@@ -111,8 +106,8 @@ export class LocalController implements GameSource {
 	submit(action: PlayerAction) {
 		const engine = this.#engine;
 		const seat = this.viewSeat;
-		if (!engine || seat === null || this.handoff !== null) return;
-		const reply = engine.apply(seat, action, null);
+		if (!engine || seat === null) return;
+		const reply = engine.apply(seat, action);
 		if (!reply.ok) {
 			toasts.error(reply.error.message);
 			return;
@@ -120,21 +115,13 @@ export class LocalController implements GameSource {
 		this.#pushBatch(seat, reply.events);
 		this.#persist();
 		const next = engine.view(null);
-		const target = awaitedSeat(next.waiting);
-		// Stay put while the same seat still has to act; otherwise follow the engine.
-		this.#showSeat(target, target !== null && target !== seat && this.#isPrivate(next));
+		this.#showSeat(awaitedSeat(next.waiting));
 	}
 
 	/** Look at the game as another seat (e.g. so they can play an event card). */
 	switchSeat(seat: number) {
 		if (seat === this.viewSeat || !this.#engine) return;
-		this.#showSeat(seat, this.#isPrivate(this.#engine.view(null)));
-	}
-
-	/** The device has been handed over: reveal the seat's private information. */
-	reveal() {
-		this.handoff = null;
-		this.#refresh();
+		this.#showSeat(seat);
 	}
 
 	newGame() {
@@ -149,7 +136,6 @@ export class LocalController implements GameSource {
 		this.batches = [];
 		this.lastEvents = [];
 		this.viewSeat = null;
-		this.handoff = null;
 		this.phase = 'setup';
 	}
 
@@ -162,21 +148,9 @@ export class LocalController implements GameSource {
 		return Array.from({ length: count }, (_, i) => given[i]?.trim() || defaultSeatName(i));
 	}
 
-	#isPrivate(view: PlayerView): boolean {
-		return !view.open_hands && view.players.length > 1;
-	}
-
-	#showSeat(seat: number | null, needsHandoff: boolean) {
+	#showSeat(seat: number | null) {
 		this.viewSeat = seat;
-		this.handoff = seat !== null && needsHandoff ? seat : null;
-		this.#refresh();
-	}
-
-	#refresh() {
-		const engine = this.#engine;
-		if (!engine) return;
-		// While the device is being handed over, show only the public (spectator) view.
-		this.view = engine.view(this.handoff !== null ? null : this.viewSeat);
+		if (this.#engine) this.view = this.#engine.view(seat);
 	}
 
 	#pushBatch(actor: number | null, events: GameEvent[]) {
@@ -191,8 +165,7 @@ export class LocalController implements GameSource {
 		saveLocalSave({
 			history: engine.history(),
 			names: this.names as string[],
-			difficulty: setup.difficulty,
-			openHands: setup.openHands
+			difficulty: setup.difficulty
 		});
 	}
 }

@@ -145,7 +145,7 @@ describe('real-engine scenes', () => {
 
 	it('live scenes accept a real action', () => {
 		const s = game('board');
-		const reply = s.engine!.apply(s.seat, { type: 'EndActions' }, null);
+		const reply = s.engine!.apply(s.seat, { type: 'EndActions' });
 		expect(reply.ok).toBe(true);
 		s.engine?.dispose();
 	});

@@ -182,7 +182,7 @@
 	const lost = $derived(view.outcome !== null && view.outcome !== 'Won' && settledFx.ready);
 
 	// Batches already shown when this map mounts are history (a reload, a deep link); only a map that
-	// mounts again in the same page, like the local pass-and-play hand-over, plays what it has missed.
+	// mounts again in the same page plays what it has missed.
 	const mountedBefore = fx.attach();
 
 	function ingest(events: readonly GameEvent[], initial: boolean) {

@@ -96,7 +96,7 @@ export type GameEvent =
 	| { type: 'KnowledgeShared'; giver: PlayerId; receiver: PlayerId; city: CityId }
 	| { type: 'CureDiscovered'; player: PlayerId; color: Color; cards: CityId[] }
 	| { type: 'Eradicated'; color: Color }
-	| { type: 'CardDrawn'; player: PlayerId; card: PlayerCard | null }
+	| { type: 'CardDrawn'; player: PlayerId; card: PlayerCard }
 	| { type: 'EpidemicDrawn'; player: PlayerId }
 	| { type: 'EpidemicIncrease'; infection_rate: number }
 	| { type: 'EpidemicInfect'; city: CityId }
@@ -174,8 +174,8 @@ export interface PendingRequest {
 export interface PlayerSummary {
 	role: Role;
 	location: CityId;
-	/** `null` when this viewer may not see the hand. */
-	hand: PlayerCard[] | null;
+	/** Hands are public: every viewer, spectators included, sees every card. */
+	hand: PlayerCard[];
 	hand_size: number;
 	stored_event: EventKind | null;
 }
@@ -189,7 +189,6 @@ export interface PlayerView {
 	/** `null` for spectators. */
 	viewer: PlayerId | null;
 	difficulty: Difficulty;
-	open_hands: boolean;
 	cities: CityState[];
 	supply: [number, number, number, number];
 	cures: [CureStatus, CureStatus, CureStatus, CureStatus];
@@ -242,7 +241,6 @@ export interface GameConfig {
 	/** Decimal string: u64 does not fit a JS number. */
 	seed: string;
 	roles?: Role[] | null;
-	open_hands?: boolean | null;
 }
 
 export const MAX_STATIONS = 6;

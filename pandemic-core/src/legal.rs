@@ -101,7 +101,8 @@ impl GameState {
 
     /// Like [`legal_actions`](Self::legal_actions) but without the free-form event
     /// plays (see [`event_offers`](Self::event_offers)), one Operations Expert
-    /// representative per destination, and no peeking into other hands. This is
+    /// representative per destination, and only the shared city's card when taking
+    /// from a teammate. This is
     /// what clients receive.
     pub fn compact_legal_actions(&self, player: PlayerId) -> Vec<PlayerAction> {
         self.collect_legal(player, true)

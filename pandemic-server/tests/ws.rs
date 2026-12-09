@@ -36,20 +36,23 @@ fn action_message(action: Value) -> Value {
     json!({ "type": "Action", "action": action })
 }
 
-/// Every `CardDrawn` must hide its card from everyone but the drawer.
-fn assert_draws_redacted(events: &Value, viewer: Option<u64>) -> usize {
+/// Hands are public: every `CardDrawn` shows its card to every recipient.
+fn assert_draws_public(events: &Value) -> usize {
     let mut draws = 0;
     for event in events.as_array().unwrap() {
         if event["type"] == "CardDrawn" {
             draws += 1;
-            if event["player"].as_u64() == viewer {
-                assert!(!event["card"].is_null(), "drawer must see the card");
-            } else {
-                assert!(event["card"].is_null(), "other players must not: {event}");
-            }
+            assert!(event["card"].is_object(), "draws are public: {event}");
         }
     }
     draws
+}
+
+/// Non-hand secrets never reach a client, whoever is watching.
+fn assert_no_hidden_state(view: &Value) {
+    for key in ["seed", "rng", "player_deck", "infection_deck", "open_hands"] {
+        assert!(view.get(key).is_none(), "view leaks {key}");
+    }
 }
 
 fn viewer_of(seat: &Seat) -> u64 {
@@ -78,7 +81,7 @@ async fn lobby_flow_broadcasts_joins_and_settings() {
     assert_eq!(state["min_players"], 2);
     assert_eq!(state["max_players"], 6);
     assert_eq!(state["difficulty"], "Standard");
-    assert!(state["open_hands"].is_null());
+    assert_eq!(state["open_hands"], true, "hands are always public");
     assert!(state["idle_timeout_secs"].is_u64());
     assert!(state["last_outcome"].is_null());
 
@@ -128,7 +131,6 @@ async fn host_only_commands_are_rejected_for_other_players() {
 
     let commands = [
         json!({ "type": "SetDifficulty", "difficulty": "Heroic" }),
-        json!({ "type": "SetOpenHands", "open_hands": true }),
         json!({ "type": "StartGame" }),
         json!({ "type": "KickPlayer", "slot": 0 }),
         json!({ "type": "KickSpectator", "idx": 0 }),
@@ -276,7 +278,7 @@ async fn host_leaving_the_lobby_passes_host_to_the_next_player() {
 #[tokio::test]
 async fn join_after_the_game_started_is_rejected_but_spectating_works() {
     let server = TestServer::start().await;
-    let game = start_game(&server, 2, "Standard", Value::Null).await;
+    let game = start_game(&server, 2, "Standard").await;
 
     let resp = server
         .post(
@@ -300,53 +302,55 @@ async fn join_after_the_game_started_is_rejected_but_spectating_works() {
 }
 
 #[tokio::test]
-async fn private_mode_sends_each_player_only_their_own_hand() {
+async fn every_seat_sees_every_hand() {
     let server = TestServer::start().await;
-    let game = start_game(&server, 4, "Standard", Value::Null).await;
+    let game = start_game(&server, 4, "Standard").await;
 
     for seat in &game.seats {
         let viewer = viewer_of(seat);
         assert_eq!(viewer as usize, seat.slot);
-        assert_eq!(seat.view["open_hands"], false);
-        let visible = visible_hands(&seat.view);
-        for (pid, shown) in visible.iter().enumerate() {
-            assert_eq!(
-                *shown,
-                pid as u64 == viewer,
-                "seat {viewer} sees hand {pid}"
-            );
+        assert!(visible_hands(&seat.view).iter().all(|shown| *shown));
+        for player in seat.view["players"].as_array().unwrap() {
+            assert_eq!(player["hand"].as_array().unwrap().len(), 2, "6 - players");
         }
-        let own = seat.view["players"][viewer as usize]["hand"]
-            .as_array()
-            .unwrap();
-        assert_eq!(own.len(), 2, "hand size is 6 - players");
+        assert!(seat.view["forecast"].is_null());
         assert!(!seat.view["legal"].is_null());
-        assert_draws_redacted(&seat.events, Some(viewer));
+        assert_no_hidden_state(&seat.view);
+        assert_draws_public(&seat.events);
+    }
+    for seat in &game.seats[1..] {
+        assert_eq!(seat.view["players"], game.seats[0].view["players"]);
     }
 }
 
 #[tokio::test]
-async fn introductory_difficulty_opens_all_hands_and_override_wins() {
+async fn legacy_private_hand_requests_are_refused_and_hands_stay_public() {
     let server = TestServer::start().await;
+    let (code, host_token) = server.create_room("Alice").await;
+    let (bob_token, _) = server.join(&code, "Bob").await;
+    let mut host = server.connect(&code, &host_token).await;
+    let mut bob = server.connect(&code, &bob_token).await;
+    host.drain(QUIET).await;
+    bob.drain(QUIET).await;
 
-    let open = start_game(&server, 3, "Introductory", Value::Null).await;
-    for seat in &open.seats {
-        assert_eq!(seat.view["open_hands"], true);
-        assert!(visible_hands(&seat.view).iter().all(|shown| *shown));
+    for open_hands in [json!(false), Value::Null] {
+        host.send(json!({ "type": "SetOpenHands", "open_hands": open_hands }))
+            .await;
+        let err = host.recv_until("Error").await;
+        assert_eq!(err["code"], "BadRequest");
+        assert!(err["message"].as_str().unwrap().contains("always public"));
     }
+    host.send(json!({ "type": "SetOpenHands", "open_hands": true }))
+        .await;
+    host.send(json!({ "type": "Ping" })).await;
+    assert_eq!(host.recv_until("Pong").await["type"], "Pong");
+    assert!(bob.drain(QUIET).await.iter().all(|m| m["type"] != "Error"));
 
-    let forced_private = start_game(&server, 3, "Introductory", json!(false)).await;
-    for seat in &forced_private.seats {
-        let viewer = viewer_of(seat);
-        let visible = visible_hands(&seat.view);
-        assert_eq!(visible.iter().filter(|s| **s).count(), 1);
-        assert!(visible[viewer as usize]);
-    }
-
-    let forced_open = start_game(&server, 3, "Standard", json!(true)).await;
-    for seat in &forced_open.seats {
-        assert!(visible_hands(&seat.view).iter().all(|shown| *shown));
-    }
+    host.send(json!({ "type": "StartGame" })).await;
+    let state = room_state_where(&mut bob, |s| s["phase"] == "playing").await;
+    assert_eq!(state["open_hands"], true);
+    let started = bob.recv_until("GameStarted").await;
+    assert!(visible_hands(&started["state"]).iter().all(|shown| *shown));
 }
 
 #[tokio::test]
@@ -386,7 +390,7 @@ async fn slots_map_to_player_ids_in_ascending_slot_order() {
 #[tokio::test]
 async fn game_cannot_start_twice_or_be_restarted_by_non_hosts() {
     let server = TestServer::start().await;
-    let mut game = start_game(&server, 2, "Standard", Value::Null).await;
+    let mut game = start_game(&server, 2, "Standard").await;
 
     game.seats[0]
         .client
@@ -417,7 +421,7 @@ async fn game_cannot_start_twice_or_be_restarted_by_non_hosts() {
 #[tokio::test]
 async fn illegal_actions_error_only_the_sender_and_change_nothing() {
     let server = TestServer::start().await;
-    let Game { code, mut seats } = start_game(&server, 3, "Standard", Value::Null).await;
+    let Game { code, mut seats } = start_game(&server, 3, "Standard").await;
     for seat in &mut seats {
         seat.client.drain(QUIET).await;
     }
@@ -457,11 +461,11 @@ async fn illegal_actions_error_only_the_sender_and_change_nothing() {
 }
 
 #[tokio::test]
-async fn legal_action_is_broadcast_with_per_recipient_redaction() {
+async fn legal_action_is_broadcast_with_per_recipient_views() {
     let server = TestServer::start().await;
 
     for _ in 0..5 {
-        let Game { mut seats, .. } = start_game(&server, 3, "Standard", Value::Null).await;
+        let Game { mut seats, .. } = start_game(&server, 3, "Standard").await;
         let turn = seats[0].view["turn"].as_u64().unwrap() as usize;
         assert!(
             seats[turn].view["legal"]
@@ -483,14 +487,9 @@ async fn legal_action_is_broadcast_with_per_recipient_redaction() {
             assert_eq!(applied["player"], turn);
             assert_eq!(applied["action"], json!({ "type": "EndActions" }));
             assert_eq!(applied["state"]["viewer"], viewer);
-            assert_eq!(
-                visible_hands(&applied["state"])
-                    .iter()
-                    .filter(|s| **s)
-                    .count(),
-                1
-            );
-            draws_seen += assert_draws_redacted(&applied["events"], Some(viewer));
+            assert!(visible_hands(&applied["state"]).iter().all(|s| *s));
+            assert_no_hidden_state(&applied["state"]);
+            draws_seen += assert_draws_public(&applied["events"]);
             assert_ne!(applied["state"], seat.view);
         }
         if draws_seen > 0 {
@@ -501,27 +500,7 @@ async fn legal_action_is_broadcast_with_per_recipient_redaction() {
 }
 
 #[tokio::test]
-async fn introductory_games_broadcast_open_draws() {
-    let server = TestServer::start().await;
-    let Game { mut seats, .. } = start_game(&server, 2, "Introductory", Value::Null).await;
-    let turn = seats[0].view["turn"].as_u64().unwrap() as usize;
-    seats[turn]
-        .client
-        .send(action_message(json!({ "type": "EndActions" })))
-        .await;
-
-    for seat in &mut seats {
-        let applied = seat.client.recv_until("ActionApplied").await;
-        for event in applied["events"].as_array().unwrap() {
-            if event["type"] == "CardDrawn" {
-                assert!(!event["card"].is_null(), "open hands show every draw");
-            }
-        }
-    }
-}
-
-#[tokio::test]
-async fn spectators_see_no_hands_and_cannot_act() {
+async fn spectators_see_every_hand_but_cannot_act() {
     let server = TestServer::start().await;
     let (code, host_token) = server.create_room("Alice").await;
     let (bob_token, _) = server.join(&code, "Bob").await;
@@ -533,7 +512,9 @@ async fn spectators_see_no_hands_and_cannot_act() {
     host.send(json!({ "type": "StartGame" })).await;
     let started = watcher.recv_until("GameStarted").await;
     assert!(started["state"]["viewer"].is_null());
-    assert!(visible_hands(&started["state"]).iter().all(|shown| !shown));
+    assert!(visible_hands(&started["state"]).iter().all(|shown| *shown));
+    assert!(started["state"]["forecast"].is_null());
+    assert_no_hidden_state(&started["state"]);
     assert!(started["state"]["legal"].as_array().unwrap().is_empty());
     let host_started = host.recv_until("GameStarted").await;
     bob.recv_until("GameStarted").await;
@@ -552,21 +533,22 @@ async fn spectators_see_no_hands_and_cannot_act() {
         .await;
     let applied = watcher.recv_until("ActionApplied").await;
     assert!(applied["state"]["viewer"].is_null());
-    assert!(visible_hands(&applied["state"]).iter().all(|shown| !shown));
-    assert_draws_redacted(&applied["events"], None);
+    assert!(visible_hands(&applied["state"]).iter().all(|shown| *shown));
+    assert_draws_public(&applied["events"]);
 
     let (late_token, _) = server.spectate(&code, "Late").await;
     let mut late = server.connect(&code, &late_token).await;
     late.recv_until("RoomState").await;
     let state = late.recv_until("GameState").await;
     assert!(state["state"]["viewer"].is_null());
-    assert!(visible_hands(&state["state"]).iter().all(|shown| !shown));
+    assert!(visible_hands(&state["state"]).iter().all(|shown| *shown));
+    assert_no_hidden_state(&state["state"]);
 }
 
 #[tokio::test]
 async fn reconnecting_with_the_same_token_replaces_the_old_socket_and_restores_the_game() {
     let server = TestServer::start().await;
-    let Game { code, mut seats } = start_game(&server, 2, "Standard", Value::Null).await;
+    let Game { code, mut seats } = start_game(&server, 2, "Standard").await;
     let turn = seats[0].view["turn"].as_u64().unwrap() as usize;
     let idle = 1 - turn;
 
@@ -596,7 +578,7 @@ async fn reconnecting_with_the_same_token_replaces_the_old_socket_and_restores_t
 #[tokio::test]
 async fn a_dropped_player_is_marked_disconnected_and_can_return() {
     let server = TestServer::start().await;
-    let Game { code, mut seats } = start_game(&server, 2, "Standard", Value::Null).await;
+    let Game { code, mut seats } = start_game(&server, 2, "Standard").await;
     let seat1 = seats.pop().unwrap();
     let mut seat0 = seats.pop().unwrap();
     seat0.client.drain(QUIET).await;
@@ -620,7 +602,7 @@ async fn a_dropped_player_is_marked_disconnected_and_can_return() {
 #[tokio::test]
 async fn seats_are_kept_while_a_game_is_running() {
     let server = TestServer::start_with(short_timings(), None).await;
-    let Game { code, mut seats } = start_game(&server, 2, "Standard", Value::Null).await;
+    let Game { code, mut seats } = start_game(&server, 2, "Standard").await;
     let seat1 = seats.pop().unwrap();
     let mut seat0 = seats.pop().unwrap();
 
@@ -646,9 +628,48 @@ async fn seats_are_kept_while_a_game_is_running() {
 }
 
 #[tokio::test]
+async fn a_game_with_everyone_offline_survives_cleanup_until_the_abandon_timeout() {
+    // The production timeouts from `main.rs`: finished rooms 30 min, abandoned rooms 10 min.
+    const FINISHED: Duration = Duration::from_secs(30 * 60);
+    const ABANDONED: Duration = Duration::from_secs(10 * 60);
+    let server = TestServer::start_with(short_timings(), None).await;
+    let Game { code, seats } = start_game(&server, 2, "Standard").await;
+    let before: Vec<Value> = seats.iter().map(|s| s.view.clone()).collect();
+    let tokens: Vec<String> = seats.iter().map(|s| s.token.clone()).collect();
+    for seat in seats {
+        seat.client.close().await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // Even with zero seat grace, cleanup keeps the game and its seats while nobody is
+    // connected, as long as the abandon timeout has not passed.
+    server.state.lobby.cleanup_stale_rooms(FINISHED, ABANDONED);
+    for (seat, token) in tokens.iter().enumerate() {
+        let mut back = server.connect(&code, token).await;
+        let room = back.recv_until("RoomState").await;
+        assert_eq!(room["state"]["phase"], "playing");
+        let game = back.recv_until("GameState").await;
+        assert_eq!(
+            game["state"], before[seat],
+            "seat {seat} resumes the same game"
+        );
+        back.close().await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // Past the abandon timeout with nobody connected, the room and its sessions go.
+    server
+        .state
+        .lobby
+        .cleanup_stale_rooms(FINISHED, Duration::ZERO);
+    assert!(server.state.lobby.get_room(&code).is_none());
+    assert!(server.state.lobby.get_session(&tokens[0]).is_none());
+}
+
+#[tokio::test]
 async fn return_to_lobby_keeps_seats_and_allows_a_new_game() {
     let server = TestServer::start().await;
-    let Game { mut seats, .. } = start_game(&server, 3, "Standard", Value::Null).await;
+    let Game { mut seats, .. } = start_game(&server, 3, "Standard").await;
 
     seats[1]
         .client
@@ -678,7 +699,7 @@ async fn return_to_lobby_keeps_seats_and_allows_a_new_game() {
 #[tokio::test]
 async fn finished_game_reports_the_outcome_and_play_again_returns_to_the_lobby() {
     let server = TestServer::start().await;
-    let Game { mut seats, .. } = start_game(&server, 2, "Heroic", Value::Null).await;
+    let Game { mut seats, .. } = start_game(&server, 2, "Heroic").await;
     let mut views: Vec<Value> = seats.iter().map(|s| s.view.clone()).collect();
 
     let mut outcome = Value::Null;
@@ -764,7 +785,7 @@ fn drive_of(view: &Value) -> Value {
 #[tokio::test]
 async fn undo_is_serialized_authorized_and_keeps_revisions_monotonic() {
     let server = TestServer::start().await;
-    let Game { code, mut seats } = start_game(&server, 2, "Standard", Value::Null).await;
+    let Game { code, mut seats } = start_game(&server, 2, "Standard").await;
     let (spectator_token, _) = server.spectate(&code, "Watcher").await;
     let mut watcher = server.connect(&code, &spectator_token).await;
     let first = watcher.recv_until("GameState").await;
@@ -971,10 +992,10 @@ fn forecast_cards(view: &Value) -> Vec<u64> {
 async fn forecast_cards_stay_private_through_undo_reset_stale_and_reconnect_paths() {
     let server = TestServer::start().await;
 
-    // Seeds come from the OS RNG, so deal fresh private-hand games until a seat holds Forecast.
+    // Seeds come from the OS RNG, so deal fresh games until a seat holds Forecast.
     let mut found = None;
     for _ in 0..80 {
-        let game = start_game(&server, 3, "Standard", Value::Null).await;
+        let game = start_game(&server, 3, "Standard").await;
         let holder = game.seats.iter().position(|s| {
             s.view["event_offers"]
                 .as_array()

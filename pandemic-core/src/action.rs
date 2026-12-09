@@ -194,10 +194,10 @@ pub enum GameEvent {
     Eradicated {
         color: Color,
     },
-    /// `card` is `None` when the viewer may not see it (private hands).
+    /// Hands are public, so every viewer sees the drawn card.
     CardDrawn {
         player: PlayerId,
-        card: Option<PlayerCard>,
+        card: PlayerCard,
     },
     EpidemicDrawn {
         player: PlayerId,

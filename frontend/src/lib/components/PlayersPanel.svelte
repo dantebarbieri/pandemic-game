@@ -19,7 +19,7 @@
 	const awaited = $derived(awaitedSeats(view.waiting));
 
 	function sortedHand(seat: number) {
-		return sortHand(view.players[seat].hand ?? [], (id) => cities[id].color);
+		return sortHand(view.players[seat].hand, (id) => cities[id].color);
 	}
 </script>
 
@@ -50,22 +50,18 @@
 					{/if}
 				</p>
 				{#if seat !== view.viewer}
-					{#if p.hand}
-						<div class="cards">
-							{#each sortedHand(seat) as card, i (i)}
-								<CardChip
-									{card}
-									{cities}
-									compact
-									onhover={(on) => onhover?.(on && card.type === 'City' ? card.value : null)}
-								/>
-							{:else}
-								<span class="muted">No cards</span>
-							{/each}
-						</div>
-					{:else}
-						<p class="muted hidden-hand">Hand hidden ({p.hand_size} card{p.hand_size === 1 ? '' : 's'})</p>
-					{/if}
+					<div class="cards">
+						{#each sortedHand(seat) as card, i (i)}
+							<CardChip
+								{card}
+								{cities}
+								compact
+								onhover={(on) => onhover?.(on && card.type === 'City' ? card.value : null)}
+							/>
+						{:else}
+							<span class="muted">No cards</span>
+						{/each}
+					</div>
 				{/if}
 			</li>
 		{/each}
@@ -208,8 +204,4 @@
 		margin-top: 0.45rem;
 	}
 
-	.hidden-hand {
-		margin: 0.3rem 0 0;
-		font-size: 0.85rem;
-	}
 </style>

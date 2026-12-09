@@ -13,8 +13,8 @@ import type {
 interface RawWasmGame {
 	free(): void;
 	view(viewer: number): string;
-	start_events(viewer: number): string;
-	apply(actor: number, actionJson: string, viewer: number): string;
+	start_events(): string;
+	apply(actor: number, actionJson: string): string;
 	history(): string;
 }
 
@@ -62,7 +62,8 @@ export function loadMap(wasm: WasmApi): MapCity[] {
 	return mapCache;
 }
 
-/** One in-browser game. `viewer` is a seat, or `null` for the omniscient-free spectator view. */
+/** One in-browser game. Hands are public; `viewer` (a seat, or `null` for a spectator) only picks
+ * whose legal actions and Forecast reveal are included. */
 export class LocalEngine {
 	#game: RawWasmGame;
 
@@ -82,12 +83,12 @@ export class LocalEngine {
 		return JSON.parse(this.#game.view(viewer ?? -1)) as PlayerView;
 	}
 
-	startEvents(viewer: number | null): GameEvent[] {
-		return JSON.parse(this.#game.start_events(viewer ?? -1)) as GameEvent[];
+	startEvents(): GameEvent[] {
+		return JSON.parse(this.#game.start_events()) as GameEvent[];
 	}
 
-	apply(actor: number, action: PlayerAction, viewer: number | null): ApplyReply {
-		return JSON.parse(this.#game.apply(actor, JSON.stringify(action), viewer ?? -1)) as ApplyReply;
+	apply(actor: number, action: PlayerAction): ApplyReply {
+		return JSON.parse(this.#game.apply(actor, JSON.stringify(action))) as ApplyReply;
 	}
 
 	history(): string {

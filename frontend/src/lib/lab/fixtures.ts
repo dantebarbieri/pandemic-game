@@ -23,7 +23,6 @@ export const LAB_LOBBY: RoomLobbyState = {
 	min_players: 2,
 	max_players: 6,
 	difficulty: 'Standard',
-	open_hands: null,
 	creator: 0,
 	idle_timeout_secs: 3600,
 	last_outcome: null

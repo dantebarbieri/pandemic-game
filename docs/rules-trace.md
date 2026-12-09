@@ -36,7 +36,7 @@ The policy lives in `pandemic-core/src/config.rs` (`PlayerCountPolicy`) and is c
 - **Build a station.** At 6 stations the player must name one to move.
 - **Events.** Playable at any time except in the middle of resolving a card, not an action, any player; the event card is discarded after use. Resilient Population is playable between the infect and intensify steps of an epidemic.
 - **Roles.** Contingency Planner, Dispatcher, Medic, Operations Expert, Quarantine Specialist, Researcher, Scientist.
-- **Hands.** Open in Introductory, private in Standard and Heroic (host may override with `open_hands`).
+- **Hands.** Always public at every difficulty, online and locally, for players and spectators (the user's decision: the game is cooperative). There is no private-hands option; a legacy `open_hands` setting is ignored. Deck order, the seed and an unrevealed Forecast stay secret.
 - **Event texts** that are not in the rulebook's text layer (Forecast: look at and rearrange the top 6 infection cards; Government Grant: free station in any city) follow the public rule descriptions. They should be double-checked against the physical card faces before release.
 
 ## Defects in the archived code that are not reproduced
@@ -50,7 +50,7 @@ The policy lives in `pandemic-core/src/config.rs` (`PlayerCountPolicy`) and is c
 
 During the action phase the team can Undo the newest step or Reset the turn. Steps stay undoable until the active player presses End turn, unless a Forecast locks them first (below). Only after End turn are cards drawn, epidemics resolved and cities infected. The user chose the disclosure rules explicitly:
 
-- **Playing or sharing a card can be undone.** This covers the card discarded for a flight, a station or a cure, a card given by Share Knowledge, the card the receiver discards if that puts them over the hand limit, and an event play, including a teammate's. The user treats player hands as effectively public in Pandemic, so this applies with open and with private hands. Undoing such a step puts the card back where it was, so the table may have learned it was held. Nothing else is exposed: no deck contents or order, no seed and no other card in that hand.
+- **Playing or sharing a card can be undone.** This covers the card discarded for a flight, a station or a cure, a card given by Share Knowledge, the card the receiver discards if that puts them over the hand limit, and an event play, including a teammate's. Player hands are always public, so undoing such a step puts the card back where it was, so the table may have learned it was held. Nothing else is exposed: no deck contents or order, no seed and no other card in that hand.
 - **Deck reveals lock earlier steps.** Forecast shows the top infection cards, so it clears the undo history. Earlier steps can no longer be undone, Reset goes back only to just after the Forecast, and the Forecast stays spent: a card played from a hand stays in the discard, and a Contingency Planner's stored copy stays out of the game.
 - **End turn commits.** That turn's steps can no longer be undone or reset, and draws, epidemics and infections are never taken back.
 

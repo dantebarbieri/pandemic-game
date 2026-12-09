@@ -15,7 +15,7 @@ const view = makeView({
 	})),
 	players: [
 		{ role: 'Medic', location: 3, hand: [], hand_size: 0, stored_event: null },
-		{ role: 'Scientist', location: 1, hand: null, hand_size: 0, stored_event: null }
+		{ role: 'Scientist', location: 1, hand: [], hand_size: 0, stored_event: null }
 	]
 });
 

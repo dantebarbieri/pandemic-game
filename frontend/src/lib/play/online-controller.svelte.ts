@@ -255,9 +255,6 @@ export class OnlineController implements GameSource {
 		this.#send({ type: 'SetDifficulty', difficulty });
 	}
 
-	setOpenHands(openHands: boolean | null) {
-		this.#send({ type: 'SetOpenHands', open_hands: openHands });
-	}
 
 	takeSlot(slot: number) {
 		this.#send({ type: 'TakeSlot', slot });

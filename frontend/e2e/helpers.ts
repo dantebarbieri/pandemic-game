@@ -104,8 +104,6 @@ export async function useFixedSeed(page: Page, seed: number): Promise<void> {
 export interface LocalGameOptions {
 	players?: number;
 	difficulty?: 'Introductory' | 'Standard' | 'Heroic';
-	/** `open` shows every hand, so there is no hand-over screen between turns. */
-	hands?: 'default' | 'open' | 'private';
 	seed?: number;
 	/** Pause (ms) after each step, so a recording stays readable. */
 	beat?: number;
@@ -113,7 +111,7 @@ export interface LocalGameOptions {
 
 /** Start a local pass-and-play game through the real setup form. */
 export async function startLocalGame(page: Page, options: LocalGameOptions = {}): Promise<void> {
-	const { players = 2, difficulty = 'Introductory', hands = 'open', seed, beat = 0 } = options;
+	const { players = 2, difficulty = 'Introductory', seed, beat = 0 } = options;
 	const pause = () => (beat ? page.waitForTimeout(beat) : Promise.resolve());
 	if (seed !== undefined) await useFixedSeed(page, seed);
 	await page.goto('/');
@@ -125,16 +123,8 @@ export async function startLocalGame(page: Page, options: LocalGameOptions = {})
 	await pause();
 	await page.getByRole('radio', { name: new RegExp(`^${difficulty}`) }).check();
 	await pause();
-	await page.getByLabel(/^Hands/).selectOption(hands);
-	await pause();
 	await page.getByRole('button', { name: /deal the cards/i }).click();
 	await expect(page.getByRole('group', { name: /World map/i })).toBeVisible();
-}
-
-/** Dismiss a hand-over screen if the current seat has one. */
-export async function revealIfHandoff(page: Page): Promise<void> {
-	const reveal = page.getByRole('button', { name: /show my hand/i });
-	if (await reveal.isVisible()) await reveal.click();
 }
 
 /** The number in the game's "Turn N" chip. */
@@ -146,7 +136,7 @@ export async function turnNumber(page: Page): Promise<number> {
 
 /**
  * After the actions are used up, walk through the draw and infection steps (passing on any event
- * window and hand-over screen) until the next turn begins.
+ * window) until the next turn begins.
  */
 export async function finishTurn(page: Page, from: number): Promise<void> {
 	const pass = page.getByRole('button', { name: 'Pass', exact: true });
@@ -154,7 +144,6 @@ export async function finishTurn(page: Page, from: number): Promise<void> {
 	await expect
 		.poll(
 			async () => {
-				await revealIfHandoff(page);
 				if (await end.isVisible()) await end.click();
 				if (await pass.isVisible()) await pass.click();
 				return turnNumber(page);

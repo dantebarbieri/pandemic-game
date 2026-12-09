@@ -161,7 +161,6 @@ pub struct Room {
     pub code: String,
     pub phase: RoomPhase,
     pub difficulty: Difficulty,
-    pub open_hands: Option<bool>,
     /// Slot of the host; `None` only while nobody is seated.
     pub creator: Option<usize>,
     /// Six stable lobby slots.
@@ -188,7 +187,6 @@ impl Room {
             code,
             phase: RoomPhase::Lobby,
             difficulty: Difficulty::Standard,
-            open_hands: None,
             creator: Some(0),
             slots,
             spectators: Vec::new(),
@@ -519,17 +517,16 @@ impl Room {
         Ok(())
     }
 
-    pub fn set_open_hands(
-        &mut self,
-        token: &str,
-        open_hands: Option<bool>,
-    ) -> Result<(), RoomError> {
-        self.require_host(token)?;
-        self.require_lobby("change the hand visibility")?;
-        self.open_hands = open_hands;
-        self.touch();
-        self.broadcast_lobby_state();
-        Ok(())
+    /// Legacy `SetOpenHands` from a client built before hands became always
+    /// public: asking for public hands changes nothing, anything else is refused
+    /// so an old client cannot believe it made hands private.
+    pub fn set_open_hands(&self, open_hands: Option<bool>) -> Result<(), RoomError> {
+        if open_hands == Some(true) {
+            return Ok(());
+        }
+        Err(RoomError::bad_request(
+            "Hands are always public. Reload the page to update the app.",
+        ))
     }
 
     /// Returns the kicked player's session token.
@@ -665,8 +662,7 @@ impl Room {
         }
 
         let seed: u64 = rand::rng().random();
-        let mut config = GameConfig::new(seated.len(), self.difficulty, seed);
-        config.open_hands = self.open_hands;
+        let config = GameConfig::new(seated.len(), self.difficulty, seed);
         let game = Game::new(config).map_err(|e| RoomError::bad_request(e.to_string()))?;
 
         self.game = Some(game);
@@ -681,7 +677,7 @@ impl Room {
             let state = game.state();
             ServerMessage::GameStarted {
                 rev,
-                events: state.redact_events(viewer, game.start_events()),
+                events: game.start_events().to_vec(),
                 state: Box::new(state.view(viewer)),
             }
         });
@@ -725,7 +721,7 @@ impl Room {
                 rev,
                 player: actor,
                 action: state.redact_action(viewer, actor, &action),
-                events: state.redact_events(viewer, &events),
+                events: events.clone(),
                 state: Box::new(state.view(viewer)),
             }
         });
@@ -818,7 +814,7 @@ impl Room {
             min_players: MIN_PLAYERS,
             max_players: MAX_PLAYERS,
             difficulty: self.difficulty,
-            open_hands: self.open_hands,
+            open_hands: true,
             creator: self.creator.unwrap_or(0),
             idle_timeout_secs,
             last_outcome: self.last_outcome,

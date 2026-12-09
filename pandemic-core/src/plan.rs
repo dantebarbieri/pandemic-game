@@ -28,9 +28,9 @@
 //!   an event they play) are announced as part of the plan, by the card's owner
 //!   or with the owner's consent. That is voluntary disclosure by a participant,
 //!   not hidden game information, so it is not a barrier, whichever seat does it
-//!   (teammate events included). The user confirmed this policy: hands count as
-//!   effectively public, so only deck reveals lock earlier steps, in either hand
-//!   mode (`docs/rules-trace.md`). Do not turn card plays into barriers without a
+//!   (teammate events included). The user confirmed this policy, and hands are
+//!   now always public, so only deck reveals lock earlier steps
+//!   (`docs/rules-trace.md`). Do not turn card plays into barriers without a
 //!   new decision.
 //! * Draws, epidemics and infections only happen after the commit, which is the
 //!   barrier of last resort: after `EndActions` the plan is empty and `Undo` and

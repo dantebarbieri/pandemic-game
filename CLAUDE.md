@@ -17,7 +17,7 @@ Pandemic (base game, 2013 rules) for the web: `pandemic-core` (Rust rules) -> `p
 
 - `pandemic-core/src/data.rs` is generated static city data; do not hand-edit it.
 - `Game::apply(actor, PlayerAction)` is the single entry point; illegal input returns `RuleError`, never panics, and leaves the state unchanged.
-- `GameState::view(viewer)` is the only thing that may be sent to a client. It filters hidden hands and never contains the seed or deck order.
+- `GameState::view(viewer)` is the only thing that may be sent to a client. Hands are always public, but it never contains the seed, deck order or another seat's Forecast.
 - `docs/protocol.md` is the contract between `pandemic-server` and `frontend`. Change it together with both sides.
 - WASM output goes to `frontend/src/lib/pkg/` (git-ignored); the frontend scripts rebuild it.
 

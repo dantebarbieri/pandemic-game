@@ -105,7 +105,7 @@ export class ScriptedController implements GameSource {
 		}
 		const seat = this.view.viewer;
 		if (seat === null) return;
-		const reply = engine.apply(seat, action, null);
+		const reply = engine.apply(seat, action);
 		if (!reply.ok) {
 			toasts.error(reply.error.message);
 			return;

@@ -4,6 +4,7 @@ import {
 	DEFAULT_LOCAL_SETUP,
 	cleanName,
 	clearSession,
+	loadLocalSave,
 	loadLocalSetup,
 	loadSession,
 	parseSession,
@@ -53,13 +54,21 @@ describe('session storage', () => {
 	it('keeps the local setup within the supported player counts', () => {
 		const store = memoryStore();
 		expect(loadLocalSetup(store)).toEqual(DEFAULT_LOCAL_SETUP);
-		saveLocalSetup({ players: 9, difficulty: 'Heroic', openHands: true, names: ['a', 'b'] }, store);
+		saveLocalSetup({ players: 9, difficulty: 'Heroic', names: ['a', 'b'] }, store);
 		const loaded = loadLocalSetup(store);
 		expect(loaded.players).toBe(DEFAULT_LOCAL_SETUP.players);
 		expect(loaded.difficulty).toBe('Heroic');
-		expect(loaded.openHands).toBe(true);
-		saveLocalSetup({ players: 5, difficulty: 'Standard', openHands: null, names: [] }, store);
+		saveLocalSetup({ players: 5, difficulty: 'Standard', names: [] }, store);
 		expect(loadLocalSetup(store).players).toBe(5);
+	});
+
+	it('drops the legacy private-hands setting from stored setups and saves', () => {
+		const store = memoryStore({
+			'pandemic:local-setup': JSON.stringify({ players: 3, difficulty: 'Heroic', openHands: false, names: [] }),
+			'pandemic:local-game': JSON.stringify({ history: '{}', names: ['a'], difficulty: 'Heroic', openHands: false })
+		});
+		expect(loadLocalSetup(store)).toEqual({ players: 3, difficulty: 'Heroic', names: [] });
+		expect(loadLocalSave(store)).toEqual({ history: '{}', names: ['a'], difficulty: 'Heroic' });
 	});
 });
 

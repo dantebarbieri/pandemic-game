@@ -28,7 +28,7 @@ class FxPlayer {
 
 	/**
 	 * Called when a game map mounts. Returns true when one was mounted before in this page: only
-	 * then can unseen batches be real news (a hand-over between local players) rather than history
+	 * then can unseen batches be real news rather than history
 	 * restored by a reload or a deep link.
 	 */
 	attach(): boolean {

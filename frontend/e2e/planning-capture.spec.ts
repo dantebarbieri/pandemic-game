@@ -3,7 +3,7 @@ import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { DEVICES, type DeviceName } from './devices';
 import { enterFakeRoom, installFakeRoom } from './fake-room';
-import { openScene, revealIfHandoff, startLocalGame } from './helpers';
+import { openScene, startLocalGame } from './helpers';
 
 /**
  * `pnpm capture` evidence for turn planning: `<device>-planning-NN-<name>.png` and
@@ -120,7 +120,6 @@ for (const device of ['desktop', 'mobile'] as const) {
 		}
 		await actions.getByRole('button', { name: 'End turn' }).click();
 		await pause(3500);
-		await revealIfHandoff(page);
 		const video = page.video();
 		await context.close();
 		await video?.saveAs(path.join(OUT_DIR, `${device}-planning.webm`));

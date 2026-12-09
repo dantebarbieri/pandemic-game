@@ -225,12 +225,7 @@ pub struct Game {
 }
 
 /// Create a room with `n` connected players, apply the settings and start.
-pub async fn start_game(
-    server: &TestServer,
-    n: usize,
-    difficulty: &str,
-    open_hands: Value,
-) -> Game {
+pub async fn start_game(server: &TestServer, n: usize, difficulty: &str) -> Game {
     assert!((2..=6).contains(&n));
     let (code, host_token) = server.create_room("P0").await;
     let mut joined = vec![(host_token, 0usize)];
@@ -244,9 +239,6 @@ pub async fn start_game(
     }
     clients[0]
         .send(json!({ "type": "SetDifficulty", "difficulty": difficulty }))
-        .await;
-    clients[0]
-        .send(json!({ "type": "SetOpenHands", "open_hands": open_hands }))
         .await;
     clients[0].send(json!({ "type": "StartGame" })).await;
 
@@ -264,12 +256,12 @@ pub async fn start_game(
     Game { code, seats }
 }
 
-/// Hands visible in a `PlayerView`: `players[i].hand` is `null` when hidden.
+/// Hands visible in a `PlayerView`; hands are public, so every entry is an array.
 pub fn visible_hands(view: &Value) -> Vec<bool> {
     view["players"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|p| !p["hand"].is_null())
+        .map(|p| p["hand"].is_array())
         .collect()
 }

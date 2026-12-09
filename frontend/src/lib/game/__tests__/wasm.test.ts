@@ -20,7 +20,6 @@ const config = (over: Partial<GameConfig> = {}): GameConfig => ({
 	players: 2,
 	difficulty: 'Introductory',
 	seed: '20240607',
-	open_hands: false,
 	...over
 });
 
@@ -85,22 +84,23 @@ describe('real wasm: local game', () => {
 		expect(view.waiting).toEqual({ type: 'Actions', player: view.turn });
 		expect(view.actions_left).toBe(4);
 		expect(groupLegal(game.view(view.turn).legal).canEnd).toBe(true);
-		expect(game.startEvents(0).some((e) => e.type === 'GameStarted')).toBe(true);
+		expect(game.startEvents().some((e) => e.type === 'GameStarted')).toBe(true);
 		game.dispose();
 	});
 
-	it('hides private hands from other seats and spectators', () => {
-		const game = LocalEngine.create(wasm, config());
+	it('shows every hand to every seat and spectator, even for a legacy private config', () => {
+		const legacy = { ...config(), open_hands: false } as GameConfig;
+		const game = LocalEngine.create(wasm, legacy);
 		const seat0 = game.view(0);
-		expect(seat0.players[0].hand).not.toBeNull();
-		expect(seat0.players[1].hand).toBeNull();
-		expect(seat0.players[1].hand_size).toBe(4);
+		expect(seat0.players[1].hand).toHaveLength(4);
 		const spectator = game.view(null);
 		expect(spectator.viewer).toBeNull();
-		expect(spectator.players.every((p) => p.hand === null)).toBe(true);
+		expect(spectator.players.map((p) => p.hand)).toEqual(seat0.players.map((p) => p.hand));
 		expect(spectator.legal).toEqual([]);
-		const open = LocalEngine.create(wasm, config({ open_hands: true })).view(null);
-		expect(open.players.every((p) => p.hand !== null)).toBe(true);
+		expect(spectator.forecast).toBeNull();
+		for (const key of ['seed', 'open_hands', 'player_deck', 'infection_deck']) {
+			expect(spectator).not.toHaveProperty(key);
+		}
 	});
 
 	it('plays several turns and reports readable events', () => {
@@ -116,7 +116,7 @@ describe('real wasm: local game', () => {
 			if (seat === null) break;
 			view = game.view(seat);
 			turnsSeen.add(view.turn_number);
-			const reply = game.apply(seat, pick(view), seat);
+			const reply = game.apply(seat, pick(view));
 			expect(reply.ok).toBe(true);
 			if (reply.ok) {
 				for (const ev of reply.events) expect(describeEvent(ev, ctx).text.length).toBeGreaterThan(3);
@@ -134,7 +134,7 @@ describe('real wasm: local game', () => {
 		const game = LocalEngine.create(wasm, config());
 		const view = game.view(0);
 		const other = (view.turn + 1) % 2;
-		const reply = game.apply(other, { type: 'EndActions' }, other);
+		const reply = game.apply(other, { type: 'EndActions' });
 		expect(reply.ok).toBe(false);
 		if (!reply.ok) {
 			expect(typeof reply.error.kind).toBe('string');
@@ -148,7 +148,7 @@ describe('real wasm: local game', () => {
 		for (let i = 0; i < 12; i++) {
 			const seat = awaited(game.view(null));
 			if (seat === null) break;
-			const reply = game.apply(seat, pick(game.view(seat)), seat);
+			const reply = game.apply(seat, pick(game.view(seat)));
 			expect(reply.ok).toBe(true);
 		}
 		const copy = LocalEngine.fromHistory(wasm, game.history());
