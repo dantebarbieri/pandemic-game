@@ -375,8 +375,15 @@ function seatOf(view: PlayerView): number {
 	return view.viewer;
 }
 
-function useAction(view: PlayerView) {
+/** Spend an action the way the engine does: it joins the turn plan, so Undo and Reset are offered. */
+function useAction(view: PlayerView, actor: number, action: PlayerAction) {
 	view.actions_left = Math.max(0, view.actions_left - 1);
+	view.plan = { ...view.plan, undoable: view.plan.undoable + 1, next_undo: { actor, action } };
+	view.legal = [
+		...view.legal.filter((a) => a.type !== 'Undo' && a.type !== 'Reset'),
+		{ type: 'Undo' },
+		{ type: 'Reset' }
+	];
 }
 
 function editOutbreak(base: PlayerView, map: readonly MapCity[]): Edit {
@@ -419,7 +426,7 @@ function editCure(base: PlayerView, map: readonly MapCity[]): Edit {
 	const d = draft(before, map, [{ type: 'CureDiscovered', player: seat, color: 'Blue', cards }]);
 	discardCityCards(d.view, seat, cards);
 	d.view.cures = ['Cured', 'Cured', 'Uncured', 'Uncured'];
-	useAction(d.view);
+	useAction(d.view, seat, { type: 'DiscoverCure', color: 'Blue', cards });
 	return { before, after: d.view, events: d.events };
 }
 
@@ -436,7 +443,7 @@ function editEradicated(base: PlayerView, map: readonly MapCity[]): Edit {
 	]);
 	setCubes(d.view, city, 'Yellow', 0);
 	d.view.cures = ['Cured', 'Eradicated', 'Uncured', 'Uncured'];
-	useAction(d.view);
+	useAction(d.view, seat, { type: 'Treat', color: 'Yellow' });
 	return { before, after: d.view, events: d.events };
 }
 

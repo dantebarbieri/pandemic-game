@@ -200,6 +200,22 @@ describe('event scenes', () => {
 		expect(s.after.supply[1]).toBe(24);
 	});
 
+	for (const [name, action] of [
+		['cure', { type: 'DiscoverCure', color: 'Blue' }],
+		['eradicated', { type: 'Treat', color: 'Yellow' }]
+	] as const) {
+		it(`${name}: the spent action is an undoable step, as the engine records it`, () => {
+			const s = game(name);
+			expect(s.after.actions_left).toBe(s.before.actions_left - 1);
+			expect(s.after.plan).toMatchObject({
+				undoable: s.before.plan.undoable + 1,
+				barrier: null,
+				next_undo: { actor: s.seat, action }
+			});
+			expect(s.after.legal.map((a) => a.type)).toEqual(expect.arrayContaining(['Undo', 'Reset', 'EndActions']));
+		});
+	}
+
 	it('won: the fourth cure ends the game in victory', () => {
 		const s = game('won');
 		expect(types(s.events)).toEqual(['CureDiscovered', 'Won']);
