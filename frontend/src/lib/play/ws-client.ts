@@ -1,0 +1,212 @@
+// Typed wrapper for the room WebSocket. Message unions mirror docs/protocol.md.
+
+import type {
+	Difficulty,
+	GameEvent,
+	Outcome,
+	PlayerAction,
+	PlayerId,
+	PlayerView
+} from './types';
+
+export interface LobbyPlayer {
+	slot: number;
+	/** Engine seat once a game exists, else `null`. */
+	player_id: PlayerId | null;
+	name: string;
+	connected: boolean;
+	disconnect_secs: number | null;
+}
+
+export interface LobbySpectator {
+	idx: number;
+	name: string;
+	connected: boolean;
+	disconnect_secs: number | null;
+}
+
+export type RoomPhase = 'lobby' | 'playing' | 'finished';
+
+export interface RoomLobbyState {
+	room_code: string;
+	phase: RoomPhase;
+	players: LobbyPlayer[];
+	spectators: LobbySpectator[];
+	min_players: number;
+	max_players: number;
+	difficulty: Difficulty;
+	open_hands: boolean | null;
+	/** Slot of the host. */
+	creator: number;
+	idle_timeout_secs: number | null;
+	last_outcome: Outcome | null;
+}
+
+export type ClientMessage =
+	| { type: 'SetDifficulty'; difficulty: Difficulty }
+	| { type: 'SetOpenHands'; open_hands: boolean | null }
+	| { type: 'TakeSlot'; slot: number }
+	| { type: 'BecomeSpectator' }
+	| { type: 'KickPlayer'; slot: number }
+	| { type: 'KickSpectator'; idx: number }
+	| { type: 'PromoteHost'; slot: number }
+	| { type: 'StartGame' }
+	| { type: 'Action'; action: PlayerAction }
+	| { type: 'PlayAgain' }
+	| { type: 'ReturnToLobby' }
+	| { type: 'Ping' };
+
+export type ServerMessage =
+	| { type: 'RoomState'; state: RoomLobbyState }
+	| { type: 'GameState'; state: PlayerView }
+	| { type: 'GameStarted'; events: GameEvent[]; state: PlayerView }
+	| {
+			type: 'ActionApplied';
+			player: PlayerId;
+			action: PlayerAction;
+			events: GameEvent[];
+			state: PlayerView;
+	  }
+	| { type: 'PlayerJoined'; player_index: number; name: string }
+	| { type: 'PlayerLeft'; player_index: number }
+	| { type: 'PlayerReconnected'; player_index: number }
+	| { type: 'Kicked'; reason: string }
+	| { type: 'Error'; code: string; message: string }
+	| { type: 'Pong' };
+
+export type WsStatus = 'connecting' | 'open' | 'closed' | 'error';
+
+export interface WsClientOptions {
+	url: string;
+	onMessage: (msg: ServerMessage) => void;
+	onStatusChange?: (status: WsStatus, attempt: number) => void;
+	/** Ms between `Ping` frames. Set to 0 to disable. */
+	heartbeatMs?: number;
+}
+
+/** A connection that lasted this long counts as healthy and resets the reconnect backoff. */
+const STABLE_MS = 10_000;
+
+/** Reconnect delay: 2 s, 4 s, 8 s, 16 s, 30 s (capped). */
+export function backoffMs(attempt: number): number {
+	return Math.min(1000 * 2 ** Math.min(Math.max(attempt, 1), 5), 30_000);
+}
+
+/** Parse one frame; returns `null` for anything that is not a typed message object. */
+export function parseServerMessage(raw: string): ServerMessage | null {
+	try {
+		const value: unknown = JSON.parse(raw);
+		if (value && typeof value === 'object' && typeof (value as { type?: unknown }).type === 'string') {
+			return value as ServerMessage;
+		}
+	} catch {
+		// fall through
+	}
+	return null;
+}
+
+/** WebSocket with exponential-backoff reconnect and a heartbeat. */
+export class RoomWsClient {
+	#url: string;
+	#sock: WebSocket | null = null;
+	#onMessage: (msg: ServerMessage) => void;
+	#onStatus: ((s: WsStatus, attempt: number) => void) | undefined;
+	#heartbeatMs: number;
+	#heartbeat: ReturnType<typeof setInterval> | null = null;
+	#retry: ReturnType<typeof setTimeout> | null = null;
+	#attempt = 0;
+	#disposed = false;
+
+	constructor(opts: WsClientOptions) {
+		this.#url = opts.url;
+		this.#onMessage = opts.onMessage;
+		this.#onStatus = opts.onStatusChange;
+		this.#heartbeatMs = opts.heartbeatMs ?? 15_000;
+	}
+
+	connect() {
+		if (this.#disposed) return;
+		this.#onStatus?.('connecting', this.#attempt);
+		let sock: WebSocket;
+		try {
+			sock = new WebSocket(this.#url);
+		} catch {
+			this.#onStatus?.('error', this.#attempt);
+			this.#scheduleReconnect();
+			return;
+		}
+		this.#sock = sock;
+		let openedAt = 0;
+		sock.onopen = () => {
+			openedAt = Date.now();
+			this.#onStatus?.('open', 0);
+			this.#startHeartbeat();
+		};
+		sock.onmessage = (ev) => {
+			const msg = parseServerMessage(String(ev.data));
+			if (msg) this.#onMessage(msg);
+			else console.warn('[ws] ignoring malformed frame');
+		};
+		sock.onerror = () => this.#onStatus?.('error', this.#attempt);
+		sock.onclose = () => {
+			this.#stopHeartbeat();
+			if (this.#sock === sock) this.#sock = null;
+			// Only a connection that held for a while resets the backoff, so two tabs sharing one
+			// session (the server keeps only the newest socket) slow down instead of fighting.
+			if (openedAt > 0 && Date.now() - openedAt >= STABLE_MS) this.#attempt = 0;
+			this.#onStatus?.('closed', this.#attempt);
+			this.#scheduleReconnect();
+		};
+	}
+
+	/** Returns whether the frame was handed to an open socket. */
+	send(msg: ClientMessage): boolean {
+		if (this.#sock && this.#sock.readyState === WebSocket.OPEN) {
+			this.#sock.send(JSON.stringify(msg));
+			return true;
+		}
+		return false;
+	}
+
+	/** Skip the pending backoff and reconnect right now (e.g. the tab became visible). */
+	reconnectNow() {
+		if (this.#disposed || this.#sock) return;
+		if (this.#retry) clearTimeout(this.#retry);
+		this.#retry = null;
+		this.connect();
+	}
+
+	dispose() {
+		this.#disposed = true;
+		this.#stopHeartbeat();
+		if (this.#retry) clearTimeout(this.#retry);
+		this.#retry = null;
+		const sock = this.#sock;
+		this.#sock = null;
+		sock?.close();
+	}
+
+	#scheduleReconnect() {
+		if (this.#disposed || this.#retry) return;
+		this.#attempt++;
+		this.#retry = setTimeout(() => {
+			this.#retry = null;
+			this.connect();
+		}, backoffMs(this.#attempt));
+	}
+
+	#startHeartbeat() {
+		this.#stopHeartbeat();
+		if (this.#heartbeatMs <= 0) return;
+		this.#heartbeat = setInterval(() => {
+			this.send({ type: 'Ping' });
+		}, this.#heartbeatMs);
+	}
+
+	#stopHeartbeat() {
+		if (this.#heartbeat) {
+			clearInterval(this.#heartbeat);
+			this.#heartbeat = null;
+		}
+	}
+}

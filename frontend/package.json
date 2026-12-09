@@ -1,0 +1,32 @@
+{
+	"name": "pandemic-frontend",
+	"version": "0.0.1",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"wasm": "wasm-pack build ../pandemic-wasm --target web --release --out-dir ../frontend/src/lib/pkg",
+		"wasm:ensure": "node scripts/ensure-wasm.mjs",
+		"dev": "node scripts/ensure-wasm.mjs && vite dev",
+		"build": "node scripts/ensure-wasm.mjs && vite build",
+		"preview": "vite preview",
+		"check": "node scripts/ensure-wasm.mjs && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
+		"test": "node scripts/ensure-wasm.mjs && vitest run",
+		"test:watch": "vitest"
+	},
+	"devDependencies": {
+		"@sveltejs/adapter-static": "^4.0.1",
+		"@sveltejs/kit": "^3.5.2",
+		"@sveltejs/vite-plugin-svelte": "^7.3.3",
+		"@types/node": "^22.0.0",
+		"svelte": "^5.60.2",
+		"svelte-check": "^4.7.9",
+		"typescript": "^6.0.3",
+		"vite": "^8.4.2",
+		"vitest": "^5.1.2"
+	},
+	"packageManager": "pnpm@12.28.0",
+	"imports": {
+		"#lib/*": "./src/lib/*"
+	}
+}

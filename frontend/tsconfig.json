@@ -1,0 +1,15 @@
+{
+	"extends": "$app/tsconfig",
+	"compilerOptions": {
+		"sourceMap": true,
+		"strict": true
+	},
+	"include": [
+		"src",
+		"vite.config.ts",
+		"vitest.config.ts"
+	],
+	"exclude": [
+		"src/lib/pkg/**/*.js"
+	]
+}

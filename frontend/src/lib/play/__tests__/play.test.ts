@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'vitest';
+import { awaitedSeat, awaitedSeats, defaultSeatName, seatName, waitingText } from '../seating';
+import {
+	DEFAULT_LOCAL_SETUP,
+	cleanName,
+	clearSession,
+	loadLocalSetup,
+	loadSession,
+	parseSession,
+	saveLocalSetup,
+	saveSession,
+	type OnlineSession
+} from '../session';
+import { backoffMs, parseServerMessage } from '../ws-client';
+import { normalizeRoomCode, wsUrl } from '../rest-client';
+import type { PlayerView } from '#lib/play/types.ts';
+
+function memoryStore(initial: Record<string, string> = {}) {
+	const data = new Map(Object.entries(initial));
+	return {
+		getItem: (k: string) => data.get(k) ?? null,
+		setItem: (k: string, v: string) => void data.set(k, v),
+		removeItem: (k: string) => void data.delete(k)
+	};
+}
+
+const session: OnlineSession = { code: 'ABCD', token: 't0k', role: 'player', index: 2, name: 'Dee' };
+
+describe('session storage', () => {
+	it('round-trips a session and filters by room code', () => {
+		const store = memoryStore();
+		saveSession(session, store);
+		expect(loadSession(undefined, store)).toEqual(session);
+		expect(loadSession('ABCD', store)).toEqual(session);
+		expect(loadSession('WXYZ', store)).toBeNull();
+		clearSession(store);
+		expect(loadSession(undefined, store)).toBeNull();
+	});
+
+	it('rejects malformed stored values', () => {
+		expect(parseSession(null)).toBeNull();
+		expect(parseSession('not json')).toBeNull();
+		expect(parseSession(JSON.stringify({ code: 'ABCD', token: 1, role: 'player', index: 0 }))).toBeNull();
+		expect(parseSession(JSON.stringify({ ...session, role: 'admin' }))).toBeNull();
+		expect(parseSession(JSON.stringify({ code: 'ABCD', token: 'x', role: 'spectator', index: 0 }))?.name).toBe('');
+	});
+
+	it('cleans display names', () => {
+		expect(cleanName('  Ada   Lovelace  ')).toBe('Ada Lovelace');
+		expect(cleanName('x'.repeat(40))).toHaveLength(24);
+	});
+
+	it('keeps the local setup within the supported player counts', () => {
+		const store = memoryStore();
+		expect(loadLocalSetup(store)).toEqual(DEFAULT_LOCAL_SETUP);
+		saveLocalSetup({ players: 9, difficulty: 'Heroic', openHands: true, names: ['a', 'b'] }, store);
+		const loaded = loadLocalSetup(store);
+		expect(loaded.players).toBe(DEFAULT_LOCAL_SETUP.players);
+		expect(loaded.difficulty).toBe('Heroic');
+		expect(loaded.openHands).toBe(true);
+		saveLocalSetup({ players: 5, difficulty: 'Standard', openHands: null, names: [] }, store);
+		expect(loadLocalSetup(store).players).toBe(5);
+	});
+});
+
+describe('seating', () => {
+	it('finds whose input the engine needs', () => {
+		expect(awaitedSeat({ type: 'Actions', player: 2 })).toBe(2);
+		expect(awaitedSeat({ type: 'Respond', player: 1, requester: 0 })).toBe(1);
+		expect(awaitedSeat({ type: 'Window', kind: 'BeforeInfect', players: [3, 1] })).toBe(3);
+		expect(awaitedSeat({ type: 'Window', kind: 'BeforeInfect', players: [] })).toBeNull();
+		expect(awaitedSeat({ type: 'Finished', outcome: 'Won' })).toBeNull();
+		expect(awaitedSeats({ type: 'Window', kind: 'BeforeInfect', players: [3, 1] })).toEqual([3, 1]);
+		expect(awaitedSeats({ type: 'Forecast', player: 0 })).toEqual([0]);
+	});
+
+	it('falls back to numbered names', () => {
+		expect(defaultSeatName(0)).toBe('Player 1');
+		expect(seatName(['Ann', ' '], 0)).toBe('Ann');
+		expect(seatName(['Ann', ' '], 1)).toBe('Player 2');
+		expect(seatName([], 4)).toBe('Player 5');
+	});
+
+	it('words the waiting state', () => {
+		const view = { actions_left: 3, waiting: { type: 'Respond', player: 1, requester: 0 } } as PlayerView;
+		expect(waitingText(view, ['Ann', 'Bo'])).toContain('Bo must answer Ann');
+		const over = { actions_left: 0, waiting: { type: 'Finished', outcome: 'Won' } } as PlayerView;
+		expect(waitingText(over, [])).toBe('The game is won.');
+	});
+});
+
+describe('websocket helpers', () => {
+	it('backs off exponentially up to thirty seconds', () => {
+		expect([1, 2, 3, 4, 5, 6, 20].map(backoffMs)).toEqual([2000, 4000, 8000, 16000, 30000, 30000, 30000]);
+		expect(backoffMs(0)).toBe(2000);
+	});
+
+	it('parses typed messages only', () => {
+		expect(parseServerMessage('{"type":"Pong"}')).toEqual({ type: 'Pong' });
+		expect(parseServerMessage('{"type":"Kicked","reason":"x"}')).toEqual({ type: 'Kicked', reason: 'x' });
+		expect(parseServerMessage('"Pong"')).toBeNull();
+		expect(parseServerMessage('{"nope":1}')).toBeNull();
+		expect(parseServerMessage('{')).toBeNull();
+	});
+
+	it('normalizes room codes and builds the socket url', () => {
+		expect(normalizeRoomCode(' ab-cd ')).toBe('ABCD');
+		expect(wsUrl('https://play.example', 'ABCD', 'a b')).toBe(
+			'wss://play.example/api/rooms/ABCD/ws?token=a%20b'
+		);
+		expect(wsUrl('http://localhost:8080', 'ABCD', 'x')).toBe('ws://localhost:8080/api/rooms/ABCD/ws?token=x');
+	});
+});
