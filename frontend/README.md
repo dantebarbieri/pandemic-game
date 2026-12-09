@@ -94,10 +94,11 @@ trigger full page reloads in every open page.
 
 ## Turn planning: Undo, Reset, End turn
 
-Nothing in the action phase is final until the player ends the turn. After the fourth action the
-board stays in the planning step (0 actions left) and **End turn** is the only way on; it is the
-commit, and the draw, epidemic and infection steps run only then. When all four cures are found
-the button reads **Claim victory** and ends the game with no further draws.
+Steps in the action phase can be undone until the player ends the turn, unless a Forecast locks
+them first (see **Reset** below). After the fourth action the board stays in the planning step
+(0 actions left) and **End turn** is the only way on; it is the commit, and the draw, epidemic and
+infection steps run only then. When all four cures are found the button reads **Claim victory** and
+ends the game with no further draws.
 
 - **Undo** (`Ctrl/Cmd+Z`, ignored while typing in a field or while a dialog is open) takes back the
   newest step; its label names that step. The active player, or whoever made the newest step

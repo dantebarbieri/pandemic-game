@@ -290,7 +290,7 @@
 				{#if plan.victory}
 					All four cures are found. Claim victory ends the game, with no further draws.
 				{:else}
-					Planning: nothing is final until you end the turn.
+					Planning: steps can be undone until End turn is pressed, unless a Forecast locks them first.
 				{/if}
 			</p>
 			<div class="buttons">

@@ -2,7 +2,7 @@ import { expect, test } from './fixtures';
 import { enterFakeRoom, installFakeRoom } from './fake-room';
 import { openScene, revealIfHandoff, startLocalGame, turnNumber } from './helpers';
 
-// Turn planning: nothing is final until End turn. Undo and Reset follow the authoritative state.
+// Turn planning: steps stay undoable until End turn unless a Forecast locks them. Undo and Reset follow the authoritative state.
 
 const SEED = 6;
 
@@ -17,7 +17,7 @@ test.describe('planning in a local game', () => {
 		// Nothing to undo yet, and the reason is on screen.
 		await expect(undo).toHaveAttribute('aria-disabled', 'true');
 		await expect(actions.getByTestId('plan-reasons')).toContainText('Nothing to undo yet');
-		await expect(actions.getByTestId('plan-caption')).toContainText('nothing is final');
+		await expect(actions.getByTestId('plan-caption')).toContainText('can be undone until End turn');
 
 		await actions.getByRole('button', { name: 'Move…' }).click();
 		const dialog = page.getByRole('dialog');
@@ -107,6 +107,8 @@ test.describe('planning scenes', () => {
 		const actions = page.getByRole('region', { name: 'Actions' });
 		await expect(actions.getByRole('button', { name: 'Reset to after Forecast' })).toBeVisible();
 		await expect(actions.getByTestId('plan-barrier')).toContainText(/locked/i);
+		// The general hint must not promise more than the barrier note allows.
+		await expect(actions.getByTestId('plan-caption')).toContainText('unless a Forecast locks them');
 		await actions.getByRole('button', { name: /^Undo/ }).click();
 		// Only the drive could be taken back; what is left is locked.
 		await expect(actions.getByRole('button', { name: /^Undo/ })).toHaveAttribute('aria-disabled', 'true');

@@ -67,11 +67,11 @@
 			<h2>Your turn</h2>
 			<ol class="steps">
 				<li>
-					Take up to <strong>four actions</strong>. Nothing is final until you press <em>End turn</em>: until
-					then the team can <em>Undo</em> the newest step or <em>Reset</em> the whole plan. Pressing
-					<em>End turn</em> commits it, and only then do the draws and infections follow. (If you reveal
-					hidden cards with an event such as Forecast, earlier steps lock.) When all four cures are found, the
-					button reads <em>Claim victory</em> and ends the game without further draws.
+					Take up to <strong>four actions</strong>. Until you press <em>End turn</em>, the team can
+					<em>Undo</em> the newest step or <em>Reset</em> the turn. (If an event such as Forecast reveals
+					hidden cards, the steps before it lock, and Reset goes back only to just after it.) Pressing
+					<em>End turn</em> commits the turn, and only then do the draws and infections follow. When all four
+					cures are found, the button reads <em>Claim victory</em> and ends the game without further draws.
 				</li>
 				<li>Draw <strong>two cards</strong> from the player deck. Epidemic cards are resolved at once.</li>
 				<li>If you hold more than <strong>seven cards</strong>, discard down to seven. Event cards may be played instead of discarding.</li>
