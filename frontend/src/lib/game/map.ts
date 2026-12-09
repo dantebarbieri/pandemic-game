@@ -1,81 +1,43 @@
-// Map geometry: an equirectangular projection of the cities' lat/lon, a small relaxation pass
-// that keeps dots from overlapping, curved (and wrap-around) routes, greedy label placement and
-// the small layouts for pawns and cube piles.
+// Map geometry shared by every projection: relaxation that keeps dots from overlapping, curved
+// (and wrap-around) routes on the flat maps, greedy label placement and the small layouts for
+// pawns and cube piles. The projections themselves live in `#lib/map/`.
 
 import type { CityId, MapCity } from '#lib/play/types.ts';
+import { CLASSIC_FRAME, flatFrame, type FlatFrame, type FlatProjectionId } from '#lib/map/flat.ts';
+import type { Bounds, EdgeLine, LabelBox, MapLayout, Point, Quad } from '#lib/map/types.ts';
 
-export const LON_MIN = -135;
-export const LON_MAX = 165;
-export const LAT_MAX = 66;
-export const LAT_MIN = -42;
-export const PAD = 34;
-export const PPD = 5.2;
-
-export const MAP_WIDTH = Math.round((LON_MAX - LON_MIN) * PPD + PAD * 2);
-export const MAP_HEIGHT = Math.round((LAT_MAX - LAT_MIN) * PPD + PAD * 2);
+export { LAT_MAX, LAT_MIN, LON_MAX, LON_MIN, MAP_HEIGHT, MAP_WIDTH, PAD, PPD } from '#lib/map/flat.ts';
+export type { Bounds, EdgeLine, LabelBox, MapLayout, PathSample, Point, Quad } from '#lib/map/types.ts';
 
 /** Minimum centre-to-centre distance after relaxation. */
 export const MIN_SEPARATION = 36;
 
-export interface Point {
-	x: number;
-	y: number;
-}
-
-/** A quadratic Bézier: endpoints `a` and `b`, control point `c`. */
-export interface Quad {
-	a: Point;
-	c: Point;
-	b: Point;
-}
-
-export interface EdgeLine {
-	a: CityId;
-	b: CityId;
-	/** True when the edge leaves one side of the map and re-enters on the other. */
-	wrap: boolean;
-	/** One segment, or two for a wrapping edge (east part first, then west part). */
-	segments: [Point, Point][];
-	/** The drawn route: one gentle curve per segment. */
-	curves: Quad[];
-}
-
-export interface LabelBox {
-	x: number;
-	y: number;
-	anchor: 'start' | 'middle' | 'end';
-	/** Font size in map units. */
-	font: number;
-	/** True when this label overlaps another label or a city dot at its best position. */
-	clash: boolean;
-	/** Bounding box used for collision checks. */
-	left: number;
-	top: number;
-	width: number;
-	height: number;
-}
-
-export interface MapLayout {
-	width: number;
-	height: number;
-	points: Point[];
-	edges: EdgeLine[];
-	labels: LabelBox[];
-}
-
+/** The classic map's pixel mapping, kept for callers that only need that one. */
 export function project(lat: number, lon: number): Point {
-	return {
-		x: PAD + (lon - LON_MIN) * PPD,
-		y: PAD + (LAT_MAX - lat) * PPD
-	};
+	return CLASSIC_FRAME.project(lat, lon);
+}
+
+export interface RelaxOptions {
+	minDistance?: number;
+	iterations?: number;
+	/** The area points are kept inside; the classic frame's by default. */
+	bounds?: Bounds;
+	/** Inactive points stay where they start and push nothing. */
+	active?: readonly boolean[];
+	/** Where to begin instead of the origins, to carry a previous result over to a new frame. */
+	start?: readonly Point[];
 }
 
 /** Pull overlapping points apart while a weak spring keeps them near their true position. */
-export function relax(origins: Point[], minDistance = MIN_SEPARATION, iterations = 120): Point[] {
-	const pts = origins.map((p) => ({ ...p }));
+export function relax(origins: readonly Point[], options: RelaxOptions = {}): Point[] {
+	const { minDistance = MIN_SEPARATION, iterations = 120, bounds = CLASSIC_FRAME.bounds, active, start } = options;
+	const pts = origins.map((p, i) => ({ ...(start?.[i] ?? p) }));
+	const live = pts.map((_, i) => active?.[i] !== false);
 	for (let it = 0; it < iterations; it++) {
 		for (let i = 0; i < pts.length; i++) {
+			if (!live[i]) continue;
 			for (let j = i + 1; j < pts.length; j++) {
+				if (!live[j]) continue;
 				let dx = pts[j].x - pts[i].x;
 				let dy = pts[j].y - pts[i].y;
 				let d = Math.hypot(dx, dy);
@@ -95,10 +57,11 @@ export function relax(origins: Point[], minDistance = MIN_SEPARATION, iterations
 			}
 		}
 		for (let i = 0; i < pts.length; i++) {
+			if (!live[i]) continue;
 			pts[i].x += (origins[i].x - pts[i].x) * 0.04;
 			pts[i].y += (origins[i].y - pts[i].y) * 0.04;
-			pts[i].x = Math.min(MAP_WIDTH - PAD / 2, Math.max(PAD / 2, pts[i].x));
-			pts[i].y = Math.min(MAP_HEIGHT - PAD / 2, Math.max(PAD / 2, pts[i].y));
+			pts[i].x = Math.min(bounds.maxX, Math.max(bounds.minX, pts[i].x));
+			pts[i].y = Math.min(bounds.maxY, Math.max(bounds.minY, pts[i].y));
 		}
 	}
 	return pts;
@@ -127,13 +90,7 @@ export function bendCurve(a: Point, b: Point, ratio = 0.12, cap = 22): Quad {
 	return { a, b, c: { x: (a.x + b.x) / 2 + nx * bend, y: (a.y + b.y) / 2 + ny * bend } };
 }
 
-/** Where the straight line between two cities crosses the map edge when going around the back. */
-export function wrapCrossing(east: Point, west: Point): number {
-	const t = (MAP_WIDTH - east.x) / (west.x + 360 * PPD - east.x);
-	return east.y + t * (west.y - east.y);
-}
-
-export function buildEdges(cities: MapCity[], points: Point[]): EdgeLine[] {
+export function buildEdges(cities: readonly MapCity[], points: readonly Point[], frame: FlatFrame = CLASSIC_FRAME): EdgeLine[] {
 	const edges: EdgeLine[] = [];
 	for (const city of cities) {
 		for (const other of city.adjacent) {
@@ -149,9 +106,9 @@ export function buildEdges(cities: MapCity[], points: Point[]): EdgeLine[] {
 			const [east, west] = a.lon > b.lon ? [a, b] : [b, a];
 			const pe = points[east.id];
 			const pw = points[west.id];
-			const yEdge = wrapCrossing(pe, pw);
-			const out: [Point, Point] = [pe, { x: MAP_WIDTH, y: yEdge }];
-			const back: [Point, Point] = [{ x: 0, y: yEdge }, pw];
+			const ends = frame.wrapEnds(east, west, pe, pw);
+			const out: [Point, Point] = [pe, ends.right];
+			const back: [Point, Point] = [ends.left, pw];
 			edges.push({
 				a: a.id,
 				b: b.id,
@@ -167,7 +124,14 @@ export function buildEdges(cities: MapCity[], points: Point[]): EdgeLine[] {
 const LABEL_FONT = 17;
 const CHAR_WIDTH = 0.53;
 
-function overlaps(a: { left: number; top: number; width: number; height: number }, b: { left: number; top: number; width: number; height: number }): boolean {
+interface Rect {
+	left: number;
+	top: number;
+	width: number;
+	height: number;
+}
+
+function overlaps(a: Rect, b: Rect): boolean {
 	return !(
 		a.left + a.width <= b.left ||
 		b.left + b.width <= a.left ||
@@ -181,23 +145,35 @@ export function labelFont(zoom: number): number {
 	return LABEL_FONT / Math.pow(Math.max(1, zoom), 0.6);
 }
 
+export interface LabelOptions {
+	/** The frame the labels must stay inside; the classic frame's width by default. */
+	width?: number;
+	height?: number;
+	dotRadius?: number;
+	zoom?: number;
+	/** Cities that are not visible get no label and do not block others. */
+	visible?: readonly boolean[];
+}
+
 /**
  * Greedy label placement: below the dot, then above the pawns, then beside the cube piles. A label
  * that finds no free spot keeps its first position and is flagged `clash` so it can be shown only
  * when it matters.
  */
-export function placeLabels(cities: MapCity[], points: Point[], dotRadius = 17, zoom = 1): LabelBox[] {
+export function placeLabels(cities: readonly MapCity[], points: readonly Point[], options: LabelOptions = {}): LabelBox[] {
+	const { width = CLASSIC_FRAME.width, height = Infinity, dotRadius = 17, zoom = 1, visible } = options;
 	const font = labelFont(zoom);
 	const placed: LabelBox[] = [];
 	const result: LabelBox[] = new Array<LabelBox>(cities.length);
-	const dots = points.map((p) => ({
-		left: p.x - dotRadius,
-		top: p.y - dotRadius,
-		width: dotRadius * 2,
-		height: dotRadius * 2
-	}));
+	const shown = (id: number) => visible?.[id] !== false;
+	const dots = points.map((p, id) =>
+		shown(id)
+			? { left: p.x - dotRadius, top: p.y - dotRadius, width: dotRadius * 2, height: dotRadius * 2 }
+			: { left: -1e9, top: -1e9, width: 0, height: 0 }
+	);
 	const order = cities
 		.map((c) => c.id)
+		.filter(shown)
 		.sort((a, b) => points[a].y - points[b].y || points[a].x - points[b].x);
 	for (const id of order) {
 		const p = points[id];
@@ -214,7 +190,9 @@ export function placeLabels(cities: MapCity[], points: Point[], dotRadius = 17, 
 		] as const;
 		const fits = (c: (typeof candidates)[number]) =>
 			c.left >= 0 &&
-			c.left + c.width <= MAP_WIDTH &&
+			c.left + c.width <= width &&
+			c.top >= 0 &&
+			c.top + c.height <= height &&
 			!placed.some((q) => overlaps(c, q)) &&
 			!dots.some((d, i) => i !== id && overlaps(c, d));
 		const free = candidates.find(fits);
@@ -223,19 +201,39 @@ export function placeLabels(cities: MapCity[], points: Point[], dotRadius = 17, 
 		placed.push(box);
 		result[id] = box;
 	}
+	for (const c of cities) {
+		if (shown(c.id)) continue;
+		const p = points[c.id];
+		result[c.id] = { x: p.x, y: p.y, anchor: 'middle', font, clash: true, hidden: true, left: p.x, top: p.y, width: 0, height: 0 };
+	}
 	return result;
 }
 
-export function layoutMap(cities: MapCity[]): MapLayout {
-	const origins = cities.map((c) => project(c.lat, c.lon));
-	const points = relax(origins);
-	return {
-		width: MAP_WIDTH,
-		height: MAP_HEIGHT,
+const flatLayouts = new WeakMap<readonly MapCity[], Map<FlatProjectionId, MapLayout>>();
+
+/** The layout of the cities on one of the flat maps; the same object comes back for the same input. */
+export function layoutMap(cities: readonly MapCity[], id: FlatProjectionId = 'classic'): MapLayout {
+	let byId = flatLayouts.get(cities);
+	if (!byId) flatLayouts.set(cities, (byId = new Map()));
+	const known = byId.get(id);
+	if (known) return known;
+	const frame = flatFrame(id);
+	const origins = cities.map((c) => frame.project(c.lat, c.lon));
+	const points = relax(origins, { bounds: frame.bounds });
+	const layout: MapLayout = {
+		kind: id,
+		width: frame.width,
+		height: frame.height,
 		points,
-		edges: buildEdges(cities, points),
-		labels: placeLabels(cities, points)
+		origins,
+		visible: cities.map(() => true),
+		fade: cities.map(() => 1),
+		edges: buildEdges(cities, points, frame),
+		labels: placeLabels(cities, points, { width: frame.width, height: frame.height }),
+		deck: { x: 96, y: frame.height - 86 }
 	};
+	byId.set(id, layout);
+	return layout;
 }
 
 /**

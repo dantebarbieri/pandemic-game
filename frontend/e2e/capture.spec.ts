@@ -16,9 +16,9 @@ import {
 } from './helpers';
 
 /**
- * `pnpm capture`: one folder of PNGs (`<device>-<NN>-<name>.png`) and one video per device
- * (`<device>-turn.webm`). Everything is driven through `/lab` scenes or the real UI, against the
- * same dev server the e2e suite uses.
+ * `pnpm capture`: one folder of PNGs (`<device>-<NN>-<name>.png`) and videos per device
+ * (`<device>-turn.webm`, `<device>-projections.webm`). Everything is driven through `/lab` scenes or
+ * the real UI, against the same dev server the e2e suite uses.
  */
 const OUT_DIR = process.env.VISUALS_DIR
 	? path.resolve(process.env.VISUALS_DIR)
@@ -55,6 +55,21 @@ const INFECTION_WATCH_MS = 3500;
 mkdirSync(OUT_DIR, { recursive: true });
 
 type LabWindow = { __lab: { replay(): void } };
+
+/** The four maps, in the order the selector offers them (`<NN>-proj-<id>.png`). */
+const PROJECTION_SHOTS = [
+	['16', 'classic', 'Classic'],
+	['17', 'mercator', 'Mercator'],
+	['18', 'equal-earth', 'Equal Earth'],
+	['19', 'globe', 'Globe']
+] as const;
+
+async function chooseProjection(page: Page, label: string) {
+	await page
+		.getByRole('radiogroup', { name: 'Map projection' })
+		.getByRole('radio', { name: label, exact: true })
+		.click();
+}
 
 async function stillSettle(page: Page, ms = STILL_SETTLE_MS) {
 	await page.evaluate(() => document.fonts.ready);
@@ -148,6 +163,113 @@ for (const device of ['desktop', 'mobile'] as const) {
 
 		await context.close();
 		expect(errors, 'the pages should not log errors while being captured').toEqual([]);
+	});
+
+	test(`projection screenshots (${device})`, async ({ browser, baseURL }) => {
+		test.setTimeout(240_000);
+		const context = await browser.newContext({ ...browserOptions, baseURL });
+		const page = await context.newPage();
+		const errors: string[] = [];
+		page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
+		page.on('console', (message) => {
+			if (message.type() === 'error') errors.push(`console.error: ${message.text()}`);
+		});
+		const shot = async (nn: string, name: string) => {
+			// Viewport-sized on both devices: the map is the subject, not the long mobile page below it.
+			await page.screenshot({ path: path.join(OUT_DIR, `${device}-${nn}-${name}.png`) });
+		};
+
+		await openScene(page, 'board', { clean: true });
+		for (const [nn, id, label] of PROJECTION_SHOTS) {
+			await chooseProjection(page, label);
+			await expect(page.locator('.stage')).toHaveAttribute('data-projection', id);
+			await stillSettle(page);
+			await shot(nn, `proj-${id}`);
+		}
+
+		// An outbreak on the globe: the director turns the sphere to the city, then the ripple spreads.
+		await openScene(page, 'outbreak', { clean: true });
+		await chooseProjection(page, 'Globe');
+		await stillSettle(page, 300);
+		await replayHeadless(page, 'outbreak');
+		await page.waitForTimeout(MID_ANIMATION_MS.outbreak);
+		await shot('20', 'proj-globe-outbreak');
+
+		// A cure on Equal Earth, to show the effects riding on another flat map.
+		await openScene(page, 'cure', { clean: true });
+		await chooseProjection(page, 'Equal Earth');
+		await stillSettle(page, 300);
+		await replayHeadless(page, 'cure');
+		await page.waitForTimeout(MID_ANIMATION_MS.cure);
+		await shot('21', 'proj-equal-earth-cure');
+
+		await openScene(page, 'board', { clean: true });
+		await setTheme(page, 'Light');
+		await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+		for (const [nn, id, label] of [
+			['22', 'mercator', 'Mercator'],
+			['23', 'globe', 'Globe']
+		] as const) {
+			await chooseProjection(page, label);
+			await expect(page.locator('.stage')).toHaveAttribute('data-projection', id);
+			await stillSettle(page);
+			await shot(nn, `proj-${id}-light`);
+		}
+
+		await context.close();
+		expect(errors, 'the pages should not log errors while being captured').toEqual([]);
+	});
+
+	test(`projection tour video (${device})`, async ({ browser, baseURL }, testInfo) => {
+		test.setTimeout(180_000);
+		const context = await browser.newContext({
+			...browserOptions,
+			baseURL,
+			recordVideo: { dir: testInfo.outputPath('video'), size: VIDEO_SIZE[device] }
+		});
+		const page = await context.newPage();
+		const errors: string[] = [];
+		page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
+		page.on('console', (message) => {
+			if (message.type() === 'error') errors.push(`console.error: ${message.text()}`);
+		});
+		const started = Date.now();
+
+		await openScene(page, 'board', { clean: true });
+		await stillSettle(page, 1500);
+		for (const [, id, label] of PROJECTION_SHOTS) {
+			await chooseProjection(page, label);
+			await expect(page.locator('.stage')).toHaveAttribute('data-projection', id);
+			await page.waitForTimeout(1800);
+		}
+
+		// On the globe: drag it around, then turn back to the pawn.
+		const stage = page.locator('.stage');
+		await stage.scrollIntoViewIfNeeded();
+		const box = (await stage.boundingBox())!;
+		const cx = box.x + box.width / 2;
+		const cy = box.y + Math.min(box.height, 700) / 2;
+		await page.mouse.move(cx - 90, cy);
+		await page.mouse.down();
+		await page.mouse.move(cx + 90, cy + 20, { steps: 28 });
+		await page.mouse.up();
+		await page.waitForTimeout(900);
+		await page.mouse.move(cx + 60, cy + 10);
+		await page.mouse.down();
+		await page.mouse.move(cx - 120, cy - 10, { steps: 28 });
+		await page.mouse.up();
+		await page.waitForTimeout(900);
+		await page.getByRole('button', { name: 'Find pawn' }).click();
+		await page.waitForTimeout(2200);
+
+		const seconds = (Date.now() - started) / 1000;
+		const video = page.video();
+		await context.close();
+		await video?.saveAs(path.join(OUT_DIR, `${device}-projections.webm`));
+		await video?.delete();
+		testInfo.annotations.push({ type: 'video length', description: `${seconds.toFixed(1)} s` });
+		console.log(`${device}-projections.webm: about ${seconds.toFixed(1)} s`);
+		expect(errors, 'the pages should not log errors during the tour').toEqual([]);
 	});
 
 	test(`turn video (${device})`, async ({ browser, baseURL }, testInfo) => {

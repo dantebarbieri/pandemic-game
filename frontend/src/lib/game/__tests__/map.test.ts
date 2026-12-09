@@ -14,9 +14,9 @@ import {
 	pawnOffsets,
 	placeLabels,
 	project,
-	relax,
-	wrapCrossing
+	relax
 } from '../map';
+import { flatFrame } from '#lib/map/flat.ts';
 import type { MapCity } from '#lib/play/types.ts';
 
 function city(id: number, name: string, lat: number, lon: number, adjacent: number[]): MapCity {
@@ -167,11 +167,16 @@ describe('curved routes', () => {
 	});
 
 	it('crosses the map edge between the two heights of a wrapping route', () => {
-		const east = { x: 1500, y: 200 };
-		const west = { x: 100, y: 320 };
-		const y = wrapCrossing(east, west);
-		expect(y).toBeGreaterThan(200);
-		expect(y).toBeLessThan(320);
+		const east = { lat: 35, lon: 140 };
+		const west = { lat: -33, lon: -118 };
+		const pe = project(east.lat, east.lon);
+		const pw = project(west.lat, west.lon);
+		const ends = flatFrame('classic').wrapEnds(east, west, pe, pw);
+		expect(ends.right.x).toBe(MAP_WIDTH);
+		expect(ends.left.x).toBe(0);
+		expect(ends.right.y).toBe(ends.left.y);
+		expect(ends.right.y).toBeGreaterThan(Math.min(pe.y, pw.y));
+		expect(ends.right.y).toBeLessThan(Math.max(pe.y, pw.y));
 	});
 });
 

@@ -2,8 +2,8 @@
 
 <script lang="ts">
 	import { DISEASES, markerPath } from '#lib/game/info.ts';
-	import { MAP_HEIGHT, type EdgeLine, type MapLayout, type Point } from '#lib/game/map.ts';
-	import { colorKey, pawnSlot, quadPath, routeQuads, sampleRoute, type PathSample } from '#lib/fx/geometry.ts';
+	import type { EdgeLine, MapLayout, PathSample, Point } from '#lib/game/map.ts';
+	import { colorKey, pawnSlot, routePath, routeSamples } from '#lib/fx/geometry.ts';
 	import { fx } from '#lib/fx/player.svelte.ts';
 	import { motion } from '#lib/motion.svelte.ts';
 	import type { CityId, Color, MapCity, PlayerView } from '#lib/play/types.ts';
@@ -22,7 +22,7 @@
 
 	let { cities, layout, view, edges }: Props = $props();
 
-	const DECK: Point = { x: 96, y: MAP_HEIGHT - 86 };
+	const DECK = $derived(layout.deck);
 	const SPARKS = [
 		[-14, -10, 0.9],
 		[13, -4, 1.15],
@@ -36,6 +36,8 @@
 	);
 
 	const pt = (id: CityId): Point => layout.points[id] ?? { x: 0, y: 0 };
+	/** False for cities on the far side of the globe: their effects are not drawn. */
+	const shown = (id: CityId | null): boolean => id === null || layout.visible[id] !== false;
 	const var_ = (color: Color) => `--c: var(--fx-${colorKey(color)})`;
 
 	interface Glide {
@@ -58,20 +60,55 @@
 		return { destroy: () => animation.cancel() };
 	}
 
-	function glideFor(cue: { from: CityId; to: CityId; player: number; dur: number }): Glide {
-		const quads = routeQuads(layout, cities, edges, cue.from, cue.to);
+	interface GlobeGlide {
+		from: CityId;
+		to: CityId;
+		dur: number;
+		slotFrom: Point;
+		slotTo: Point;
+	}
+
+	const easeGlide = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+
+	/** On the globe the route moves with every turn of the globe, so the pawn follows it frame by frame. */
+	function glideGlobe(node: SVGGElement, p: GlobeGlide) {
+		if (motion.reduced) return;
+		const started = performance.now();
+		let raf = 0;
+		const place = (t: number) => {
+			const samples = routeSamples(layout, cities, edges, p.from, p.to);
+			const at = easeGlide(t) * (samples.length - 1);
+			const i = Math.min(samples.length - 2, Math.floor(at));
+			const a = samples[i];
+			const b = samples[i + 1];
+			const k = at - i;
+			const e = easeGlide(t);
+			const x = a.x + (b.x - a.x) * k + p.slotFrom.x + (p.slotTo.x - p.slotFrom.x) * e;
+			const y = a.y + (b.y - a.y) * k + p.slotFrom.y + (p.slotTo.y - p.slotFrom.y) * e;
+			node.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+			node.style.opacity = a.hidden && b.hidden ? '0' : '1';
+		};
+		const frame = (now: number) => {
+			const t = Math.min(1, (now - started) / p.dur);
+			place(t);
+			if (t < 1) raf = requestAnimationFrame(frame);
+		};
+		place(0);
+		raf = requestAnimationFrame(frame);
+		return { destroy: () => cancelAnimationFrame(raf) };
+	}
+
+	function glideFor(cue: { from: CityId; to: CityId; player: number; dur: number }) {
 		const before = locations.map((loc, s) => (s === cue.player ? cue.from : loc));
 		const after = locations.map((loc, s) => (s === cue.player ? cue.to : loc));
 		return {
-			samples: sampleRoute(quads),
 			from: pawnSlot(before, cue.player, cue.from),
-			to: pawnSlot(after, cue.player, cue.to),
-			dur: cue.dur
+			to: pawnSlot(after, cue.player, cue.to)
 		};
 	}
 
 	function trailPath(from: CityId, to: CityId): string {
-		return routeQuads(layout, cities, edges, from, to).map(quadPath).join('');
+		return routePath(layout, cities, edges, from, to);
 	}
 
 	function cardLabel(name: string): { text: string; size: number } {
@@ -93,29 +130,46 @@
 
 	{#each fx.active as cue (cue.id)}
 		{#if cue.kind === 'glide'}
-			{@const g = glideFor(cue)}
+			{@const slots = glideFor(cue)}
 			{@const player = view.players[cue.player]}
-			<path d={trailPath(cue.from, cue.to)} pathLength="1" class="trail" style="--dur: {cue.dur}ms" />
-			{#if player}
-				<g use:glide={g} style="transform: translate({pt(cue.from).x + g.from.x}px, {pt(cue.from).y + g.from.y}px)">
-					<PawnGlyph role={player.role} seat={cue.player} you={cue.player === view.viewer} active={cue.player === view.turn} lifted />
-				</g>
+			{#if layout.globe}
+				{#if shown(cue.from) || shown(cue.to)}
+					<path d={trailPath(cue.from, cue.to)} pathLength="1" class="trail" style="--dur: {cue.dur}ms" />
+					{#if player}
+						<g use:glideGlobe={{ from: cue.from, to: cue.to, dur: cue.dur, slotFrom: slots.from, slotTo: slots.to }}>
+							<PawnGlyph role={player.role} seat={cue.player} you={cue.player === view.viewer} active={cue.player === view.turn} lifted />
+						</g>
+					{/if}
+				{/if}
+			{:else}
+				{@const g = {
+					samples: routeSamples(layout, cities, edges, cue.from, cue.to),
+					from: slots.from,
+					to: slots.to,
+					dur: cue.dur
+				}}
+				<path d={trailPath(cue.from, cue.to)} pathLength="1" class="trail" style="--dur: {cue.dur}ms" />
+				{#if player}
+					<g use:glide={g} style="transform: translate({pt(cue.from).x + g.from.x}px, {pt(cue.from).y + g.from.y}px)">
+						<PawnGlyph role={player.role} seat={cue.player} you={cue.player === view.viewer} active={cue.player === view.turn} lifted />
+					</g>
+				{/if}
 			{/if}
-		{:else if cue.kind === 'station'}
+		{:else if cue.kind === 'station' && shown(cue.city)}
 			{@const p = pt(cue.city)}
 			<circle cx={p.x} cy={p.y} r="12" class="ring gold" style="--dur: {cue.dur}ms" />
-			{#if cue.removedFrom !== null}
+			{#if cue.removedFrom !== null && shown(cue.removedFrom)}
 				{@const q = pt(cue.removedFrom)}
 				<StationGlyph x={q.x + 12.5} y={q.y + 11.5} leaving />
 			{/if}
-		{:else if cue.kind === 'pop'}
+		{:else if cue.kind === 'pop' && shown(cue.city)}
 			{@const p = pt(cue.city)}
 			{#each cubeOffsets(COLORS.indexOf(cue.color), 3) .slice(cue.from, cue.from + cue.count) as o, k (k)}
 				<g class="pop" style="--dur: {cue.dur}ms">
 					<CubeGlyph color={cue.color} x={p.x + o.x} y={p.y + o.y} />
 				</g>
 			{/each}
-		{:else if cue.kind === 'card'}
+		{:else if cue.kind === 'card' && shown(cue.city)}
 			{@const p = pt(cue.city)}
 			{@const city = cities[cue.city]}
 			{@const label = cardLabel(city?.name ?? '')}
@@ -146,20 +200,20 @@
 			<g style={var_(city?.color ?? 'Blue')}>
 				<circle cx={p.x} cy={p.y} r="12" class="ring land" style="--dur: {cue.dur}ms" />
 			</g>
-		{:else if cue.kind === 'ripple'}
+		{:else if cue.kind === 'ripple' && shown(cue.city)}
 			{@const p = pt(cue.city)}
 			<g style="{var_(cue.color)}; --dur: {cue.dur}ms">
 				<circle cx={p.x} cy={p.y} r="30" fill="url(#fxm-flash-{colorKey(cue.color)})" class="flash" />
 				<circle cx={p.x} cy={p.y} r="11" class="ring wave" />
 				<circle cx={p.x} cy={p.y} r="11" class="ring wave late" />
 			</g>
-		{:else if cue.kind === 'travel'}
+		{:else if cue.kind === 'travel' && (shown(cue.from) || shown(cue.to))}
 			{@const d = trailPath(cue.from, cue.to)}
 			<g style="{var_(cue.color)}; --dur: {cue.dur}ms">
 				<path {d} pathLength="1" class="comet wide" />
 				<path {d} pathLength="1" class="comet core" />
 			</g>
-		{:else if cue.kind === 'shield'}
+		{:else if cue.kind === 'shield' && shown(cue.city)}
 			{@const p = pt(cue.city)}
 			<g transform="translate({p.x} {p.y})" style="{var_(cue.color)}; --dur: {cue.dur}ms">
 				<g class="shield">
@@ -167,13 +221,13 @@
 					<path d="M-4.2 1.2L-1 4.4L5 -2.8" class="shield-tick" />
 				</g>
 			</g>
-		{:else if cue.kind === 'ping'}
+		{:else if cue.kind === 'ping' && shown(cue.city)}
 			{@const p = pt(cue.city)}
 			<g style={cue.color ? var_(cue.color) : '--c: var(--accent)'}>
 				<circle cx={p.x} cy={p.y} r="12" class="ring gold" style="--dur: {cue.dur}ms" />
 				<circle cx={p.x} cy={p.y} r="12" class="ring gold late" style="--dur: {cue.dur}ms" />
 			</g>
-		{:else if cue.kind === 'burst'}
+		{:else if cue.kind === 'burst' && shown(cue.city)}
 			{@const p = pt(cue.city)}
 			<g style="{var_(cue.color)}; --dur: {cue.dur}ms">
 				<circle cx={p.x} cy={p.y} r="46" fill="url(#fxm-flash-{colorKey(cue.color)})" class="flash big" />
@@ -188,7 +242,7 @@
 				</g>
 			</g>
 		{:else if cue.kind === 'shimmer'}
-			{#each cities.filter((c) => c.color === cue.color) as c, n (c.id)}
+			{#each cities.filter((c) => c.color === cue.color && shown(c.id)) as c, n (c.id)}
 				{@const p = pt(c.id)}
 				<g style="{var_(cue.color)}; --dur: {cue.dur}ms">
 					<circle cx={p.x} cy={p.y} r="42" fill="url(#fxm-glow-{colorKey(cue.color)})" class="calm" style="animation-delay: {n * 70}ms" />

@@ -1,11 +1,16 @@
-"""Regenerates src/lib/game/land.ts: simplified continent outlines for the board map.
+"""Regenerates src/lib/map/land-data.ts: simplified land outlines in longitude/latitude.
 
 Source: Natural Earth 1:110m "Land" (public domain), https://www.naturalearthdata.com/
 Run from frontend/:  uv run --no-project python scripts/build-land.py [path/to/ne_110m_land.geojson]
 
-The outlines are projected with the same equirectangular formula as src/lib/game/map.ts
-(keep the constants below in sync), clipped to the padded map rectangle, simplified and
-written as one compact SVG path of relative integer line segments.
+The outlines are kept as plain lon/lat so every map projection (and the globe) can draw them with
+d3-geo. Rings are simplified, wound the way d3-geo expects (exterior rings clockwise, holes
+counter-clockwise) and written as one string of zigzag varint deltas in tenths of a degree:
+ - polygons are separated by "|", rings inside a polygon by ".";
+ - a ring is a list of (dlon, dlat) pairs, the running position carries over between rings;
+ - the closing point is left out (the decoder closes each ring);
+ - one number is a run of characters from ALPHABET, 5 bits each, least significant first; the
+   characters from index 32 on say "more follows".
 """
 
 import json
@@ -16,49 +21,12 @@ from pathlib import Path
 
 SOURCE = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_land.geojson"
 
-LON_MIN, LON_MAX, LAT_MAX, LAT_MIN = -135, 165, 66, -42
-PAD, PPD = 34, 5.2
-WIDTH = round((LON_MAX - LON_MIN) * PPD + PAD * 2)
-HEIGHT = round((LAT_MAX - LAT_MIN) * PPD + PAD * 2)
+UNIT = 0.1  # degrees per integer step
+EPSILON = 0.07  # simplification tolerance in degrees
+MIN_AREA = 0.45  # drop islands and lakes smaller than this (square degrees)
 
-EPSILON = 0.55  # simplification tolerance in map units
-MIN_AREA = 14.0  # drop islands smaller than this (map units squared)
-
-
-def project(lon, lat):
-    return (PAD + (lon - LON_MIN) * PPD, PAD + (LAT_MAX - lat) * PPD)
-
-
-def clip_edge(points, inside, intersect):
-    out = []
-    for i, cur in enumerate(points):
-        prev = points[i - 1]
-        if inside(cur):
-            if not inside(prev):
-                out.append(intersect(prev, cur))
-            out.append(cur)
-        elif inside(prev):
-            out.append(intersect(prev, cur))
-    return out
-
-
-def clip_rect(points, x0, y0, x1, y1):
-    def at_x(x):
-        return lambda a, b: (x, a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]))
-
-    def at_y(y):
-        return lambda a, b: (a[0] + (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]), y)
-
-    for inside, cross in (
-        (lambda p: p[0] >= x0, at_x(x0)),
-        (lambda p: p[0] <= x1, at_x(x1)),
-        (lambda p: p[1] >= y0, at_y(y0)),
-        (lambda p: p[1] <= y1, at_y(y1)),
-    ):
-        if not points:
-            break
-        points = clip_edge(points, inside, cross)
-    return points
+ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+assert len(ALPHABET) == 64
 
 
 def simplify(points, eps):
@@ -87,6 +55,7 @@ def simplify(points, eps):
 
 
 def simplify_ring(points, eps):
+    """Simplify a closed ring (first point repeated at the end); returns it open."""
     if len(points) > 1 and points[0] == points[-1]:
         points = points[:-1]
     if len(points) < 4:
@@ -97,16 +66,37 @@ def simplify_ring(points, eps):
     return first[:-1] + second[:-1]
 
 
-def area(points):
-    return abs(sum(points[i - 1][0] * p[1] - p[0] * points[i - 1][1] for i, p in enumerate(points))) / 2
+def signed_area(points):
+    """Shoelace area in the lon/lat plane: positive when counter-clockwise."""
+    return sum(points[i - 1][0] * p[1] - p[0] * points[i - 1][1] for i, p in enumerate(points)) / 2
 
 
-def rings_of(geometry):
+def polygons_of(geometry):
     if geometry["type"] == "Polygon":
-        yield geometry["coordinates"][0]
+        yield geometry["coordinates"]
     elif geometry["type"] == "MultiPolygon":
-        for poly in geometry["coordinates"]:
-            yield poly[0]
+        yield from geometry["coordinates"]
+
+
+def zigzag(n):
+    return (n << 1) if n >= 0 else ((-n << 1) - 1)
+
+
+def varint(n):
+    n = zigzag(n)
+    out = []
+    while True:
+        chunk = n & 31
+        n >>= 5
+        if n:
+            out.append(ALPHABET[chunk + 32])
+        else:
+            out.append(ALPHABET[chunk])
+            return "".join(out)
+
+
+def to_units(points):
+    return [(round(lon / UNIT), round(lat / UNIT)) for lon, lat in points]
 
 
 def main():
@@ -116,37 +106,60 @@ def main():
         with urllib.request.urlopen(SOURCE) as resp:
             data = json.load(resp)
 
-    parts = []
+    polygons = []
     total = 0
     for feature in data["features"]:
-        for ring in rings_of(feature["geometry"]):
-            pts = [project(lon, lat) for lon, lat in ring]
-            pts = clip_rect(pts, -3, -3, WIDTH + 3, HEIGHT + 3)
-            if len(pts) < 3:
-                continue
-            pts = simplify_ring(pts, EPSILON)
-            if len(pts) < 3 or area(pts) < MIN_AREA:
-                continue
-            total += len(pts)
-            x, y = round(pts[0][0]), round(pts[0][1])
-            cmd = [f"M{x} {y}l"]
-            for px, py in pts[1:]:
-                nx, ny = round(px), round(py)
-                if (nx, ny) != (x, y):
-                    cmd.append(f"{nx - x} {ny - y}")
-                x, y = nx, ny
-            parts.append(" ".join(cmd).replace("l ", "l") + "z")
+        for poly in polygons_of(feature["geometry"]):
+            rings = []
+            for index, ring in enumerate(poly):
+                pts = simplify_ring([(lon, lat) for lon, lat in ring], EPSILON)
+                if len(pts) < 3 or abs(signed_area(pts)) < MIN_AREA:
+                    if index == 0:
+                        break  # a tiny island: skip it together with its holes
+                    continue
+                clockwise_wanted = index == 0
+                if (signed_area(pts) < 0) != clockwise_wanted:
+                    pts.reverse()
+                units = to_units(pts)
+                # Rounding can collapse neighbours; drop repeats.
+                dedup = [units[0]]
+                for u in units[1:]:
+                    if u != dedup[-1]:
+                        dedup.append(u)
+                if len(dedup) > 1 and dedup[0] == dedup[-1]:
+                    dedup.pop()
+                if len(dedup) < 3:
+                    continue
+                rings.append(dedup)
+                total += len(dedup)
+            if rings and len(rings[0]) >= 3:
+                polygons.append(rings)
 
-    path = "".join(parts)
-    out = Path(__file__).resolve().parent.parent / "src" / "lib" / "game" / "land.ts"
+    x = y = 0
+    encoded = []
+    for rings in polygons:
+        parts = []
+        for ring in rings:
+            chars = []
+            for lon, lat in ring:
+                chars.append(varint(lon - x))
+                chars.append(varint(lat - y))
+                x, y = lon, lat
+            parts.append("".join(chars))
+        encoded.append(".".join(parts))
+    text = "|".join(encoded)
+
+    out = Path(__file__).resolve().parent.parent / "src" / "lib" / "map" / "land-data.ts"
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(
         "// @generated by scripts/build-land.py from Natural Earth 1:110m land (public domain).\n"
-        "// Outlines are in map units (see map.ts); do not edit by hand.\n\n"
-        f"export const LAND_PATH =\n\t'{path}';\n",
+        "// Longitude/latitude outlines, see the script for the encoding. Do not edit by hand.\n\n"
+        f"export const LAND_UNIT = {UNIT};\n\n"
+        f"export const LAND_ENCODED =\n\t'{text}';\n",
         encoding="utf-8",
         newline="\n",
     )
-    print(f"{len(parts)} shapes, {total} points, {len(path)} bytes -> {out}")
+    print(f"{len(polygons)} polygons, {total} points, {len(text)} bytes -> {out}")
 
 
 if __name__ == "__main__":

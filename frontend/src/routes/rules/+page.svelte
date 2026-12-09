@@ -229,6 +229,11 @@
 					page makes no font requests to third parties.
 				</li>
 				<li>
+					Land outlines come from <strong>Natural Earth</strong> (public domain). Map projections
+					and the rotating globe use <strong>d3-geo</strong> and the versor drag technique by Mike
+					Bostock (ISC license); the approach was adapted from the author's own attacks viewer.
+				</li>
+				<li>
 					The full list of assets and licenses is kept in <code>docs/credits.md</code> in the
 					project repository.
 				</li>

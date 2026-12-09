@@ -1,8 +1,7 @@
 <script lang="ts">
 	import { colorKey } from '#lib/fx/geometry.ts';
 	import { fx } from '#lib/fx/player.svelte.ts';
-	import type { BannerCue, BannerTone, CueKind } from '#lib/fx/types.ts';
-	import { motion } from '#lib/motion.svelte.ts';
+	import type { BannerCue, BannerTone } from '#lib/fx/types.ts';
 
 	interface Props {
 		/** Outbreak count to show: the value before the effects that are still to play. */
@@ -11,25 +10,11 @@
 
 	let { outbreaks }: Props = $props();
 
-	const HEAVY: ReadonlySet<CueKind> = new Set(['card', 'ripple', 'travel', 'banner', 'burst', 'shimmer', 'wash']);
-
 	const all = $derived([...fx.active, ...fx.pending]);
 	const banners = $derived(fx.active.filter((c): c is BannerCue => c.kind === 'banner'));
 	const washes = $derived(fx.active.filter((c) => c.kind === 'wash'));
 	const showHud = $derived(all.some((c) => c.kind === 'ripple' || c.kind === 'counter'));
 	const bump = $derived(fx.active.some((c) => c.kind === 'counter'));
-	const heavy = $derived(!motion.reduced && all.some((c) => HEAVY.has(c.kind)));
-
-	// The skip button waits a moment so quick moves never flash it.
-	let showSkip = $state(false);
-	$effect(() => {
-		if (!heavy) {
-			showSkip = false;
-			return;
-		}
-		const timer = setTimeout(() => (showSkip = true), 650);
-		return () => clearTimeout(timer);
-	});
 
 	const cured = $derived(banners.find((b) => b.tone === 'cure')?.detail ?? '');
 	const announce = $derived(
@@ -121,10 +106,6 @@
 			</span>
 			<b>{outbreaks}/8</b>
 		</div>
-	{/if}
-
-	{#if showSkip}
-		<button type="button" class="skip" onclick={skip}>Skip animation <kbd>Esc</kbd></button>
 	{/if}
 
 	<p class="sr-only" aria-live="polite">{announce}</p>
@@ -343,44 +324,6 @@
 		animation: bump 900ms ease-out both;
 	}
 
-	.skip {
-		position: absolute;
-		right: 0.7rem;
-		bottom: 0.7rem;
-		pointer-events: auto;
-		display: inline-flex;
-		align-items: center;
-		gap: 0.5rem;
-		padding: 0.4rem 0.8rem;
-		border-radius: 999px;
-		font: inherit;
-		font-size: 0.82rem;
-		font-weight: 600;
-		color: var(--fg);
-		background: color-mix(in srgb, var(--panel, #141c28) 92%, #000);
-		border: 1px solid var(--border);
-		cursor: pointer;
-		animation: fade 240ms ease-out both;
-	}
-
-	.skip:hover {
-		border-color: var(--accent);
-	}
-
-	.skip:focus-visible {
-		outline: 2px solid var(--accent);
-		outline-offset: 2px;
-	}
-
-	kbd {
-		font: inherit;
-		font-size: 0.7rem;
-		padding: 0 0.35rem;
-		border-radius: 4px;
-		border: 1px solid var(--border);
-		color: var(--muted);
-	}
-
 	@keyframes wash {
 		0% {
 			opacity: 0;
@@ -472,12 +415,6 @@
 		100% {
 			transform: scale(1);
 			box-shadow: 0 0 0 8px transparent;
-		}
-	}
-
-	@keyframes fade {
-		from {
-			opacity: 0;
 		}
 	}
 </style>

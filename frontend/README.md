@@ -78,7 +78,7 @@ Playwright (Chromium only; projects `desktop` 1440x900 and `mobile` 412x915 touc
 
 ```sh
 pnpm e2e:install   # once: downloads Chromium
-pnpm e2e           # smoke, local game, every lab scene, reduced motion, keyboard
+pnpm e2e           # smoke, local game, every lab scene, reduced motion, keyboard, map projections
 pnpm capture       # screenshots + one video per device, into .captures/ (or $VISUALS_DIR)
 ```
 
@@ -91,11 +91,40 @@ game seed is injected by stubbing the two-word `crypto.getRandomValues` draw tha
 watcher skips that folder, while trace snapshots (`.html`) anywhere else under the project would
 trigger full page reloads in every open page.
 
+## Map projections
+
+The board map can be drawn four ways; the choice is display-only (rules, wasm bridge and protocol
+never see it) and is remembered per browser.
+
+| Id | Label | Notes |
+| --- | --- | --- |
+| `classic` | Classic | The original cropped equirectangular map. Pacific wrap routes leave one edge and re-enter the other (dashed purple). |
+| `mercator` | Mercator | Latitudes 66 N to 40 S, seam in the Pacific. |
+| `equal-earth` | Equal Earth | Equal-area, with the sphere outline drawn. |
+| `globe` | Globe | Orthographic. Drag or swipe to rotate, arrow keys turn it (Shift = 30 degrees), `+`/`-` zoom, `Home` turns to your pawn. Routes are great circles; only the near side is drawn. |
+
+- `DEFAULT_PROJECTION` (`src/lib/map/ids.ts`) is the default; it is never `globe`. The choice is
+  stored in `localStorage['pandemic:map-projection']` and validated against the id list: an unknown
+  or unreadable value falls back to the default, and a failing storage keeps working in memory.
+  `src/lib/map/projection.svelte.ts` is the store (it also follows other tabs through `storage`).
+- `src/lib/map/` holds the projection code (`flat.ts` frames, `globe.ts` layout and fly-to,
+  `versor.ts` drag rotation, `land-data.ts` generated land outlines); `src/lib/game/map.ts` lays out
+  the cities for any frame. Land comes from Natural Earth 110m via `scripts/build-land.py`
+  (`uv run --no-project python scripts/build-land.py`). `d3-geo` is imported by name and lives in
+  the game chunk only.
+- UI contract used by tests and captures: a `role="radiogroup"` named "Map projection" with radios
+  named "Classic", "Mercator", "Equal Earth", "Globe"; the map stage carries `data-projection`
+  and, on the globe, `data-rotation="lon,lat"` and `data-zoom`.
+- Reduced motion: turning the globe (Find pawn, keys, the camera following an effect) snaps in one
+  step; there is no inertia and never an idle spin. The "Skip animation" pill sits in the map
+  toolbar, outside the map, in a reserved slot, and is never shown under reduced motion.
+- In e2e, preselect a map with `page.addInitScript(() => localStorage.setItem('pandemic:map-projection', 'globe'))`.
+
 ## Layout
 
 - `src/lib/play/`: protocol types (`types.ts`), REST client, WebSocket client with backoff
   reconnect, session storage, seating helpers, and the online and local controllers.
-- `src/lib/game/`: pure game logic (map projection and layout, legal-action grouping, event log
-  wording).
+- `src/lib/game/`: pure game logic (city layout for each map projection, legal-action grouping, event log
+  wording). `src/lib/map/`: map projections, globe and land data.
 - `src/lib/components/`: the UI (`PlayApp` orchestrates, `GameScreen` is the board).
 - Tests live in `__tests__` folders next to the code they cover.

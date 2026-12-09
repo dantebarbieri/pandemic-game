@@ -1,7 +1,10 @@
 // Geometry for effects that follow the map's routes: pawn glides, outbreak pulses, card flights.
 
-import { MAP_WIDTH, PPD, bendCurve, pawnOffsets, wrapCrossing, type EdgeLine, type MapLayout, type Point, type Quad } from '#lib/game/map.ts';
+import { bendCurve, pawnOffsets, type EdgeLine, type MapLayout, type PathSample, type Point, type Quad } from '#lib/game/map.ts';
+import { flatFrame } from '#lib/map/flat.ts';
 import type { CityId, Color, MapCity, PlayerId } from '#lib/play/types.ts';
+
+export type { PathSample } from '#lib/game/map.ts';
 
 export function quadAt(q: Quad, t: number): Point {
 	const u = 1 - t;
@@ -41,11 +44,11 @@ export function indexEdges(edges: readonly EdgeLine[]): Map<string, EdgeLine> {
 }
 
 /**
- * The curves to follow from `from` to `to`: the drawn route between neighbouring cities,
- * otherwise a flight arc. Either one may leave one edge of the map and re-enter on the other.
+ * The curves to follow from `from` to `to` on a flat map: the drawn route between neighbouring
+ * cities, otherwise a flight arc. Either one may leave one edge of the map and re-enter on the other.
  */
 export function routeQuads(
-	layout: Pick<MapLayout, 'points'>,
+	layout: Pick<MapLayout, 'points' | 'kind'>,
 	cities: readonly MapCity[],
 	edges: ReadonlyMap<string, EdgeLine>,
 	from: CityId,
@@ -66,16 +69,16 @@ export function routeQuads(
 
 	if (!wraps) return [bendCurve(pa, pb, 0.26, 90)];
 	const eastward = cities[from].lon > cities[to].lon;
-	const [east, west] = eastward ? [pa, pb] : [pb, pa];
-	const y = wrapCrossing(east, west);
-	const out: [Point, Point] = eastward ? [pa, { x: MAP_WIDTH, y }] : [pa, { x: 0, y }];
-	const back: [Point, Point] = eastward ? [{ x: 0, y }, pb] : [{ x: MAP_WIDTH, y }, pb];
+	const [east, west] = eastward ? [from, to] : [to, from];
+	const ends = flatFrame(layout.kind === 'globe' ? 'classic' : layout.kind).wrapEnds(
+		cities[east],
+		cities[west],
+		layout.points[east],
+		layout.points[west]
+	);
+	const out: [Point, Point] = eastward ? [pa, ends.right] : [pa, ends.left];
+	const back: [Point, Point] = eastward ? [ends.left, pb] : [ends.right, pb];
 	return [bendCurve(...out, 0.2, 40), bendCurve(...back, 0.2, 40)];
-}
-
-export interface PathSample extends Point {
-	/** Progress along the whole route, 0..1. */
-	offset: number;
 }
 
 /**
@@ -97,9 +100,29 @@ export function sampleRoute(quads: readonly Quad[], stepsPerQuad = 14): PathSamp
 	return out;
 }
 
-/** Horizontal distance in map units that a route around the back of the map covers. */
-export const WRAP_SPAN = 360 * PPD;
+/** The points to follow from `from` to `to` on whichever map is showing (great circles on the globe). */
+export function routeSamples(
+	layout: MapLayout,
+	cities: readonly MapCity[],
+	edges: ReadonlyMap<string, EdgeLine>,
+	from: CityId,
+	to: CityId
+): PathSample[] {
+	if (layout.globe) return layout.globe.routeSamples(from, to);
+	return sampleRoute(routeQuads(layout, cities, edges, from, to));
+}
 
+/** The same route as an SVG path (the visible part of it on the globe). */
+export function routePath(
+	layout: MapLayout,
+	cities: readonly MapCity[],
+	edges: ReadonlyMap<string, EdgeLine>,
+	from: CityId,
+	to: CityId
+): string {
+	if (layout.globe) return layout.globe.routePath(from, to);
+	return routeQuads(layout, cities, edges, from, to).map(quadPath).join('');
+}
 /**
  * Where a pawn stands relative to its city: pawns sharing a city are laid out in seat order.
  * `locations[seat]` is where each pawn is.

@@ -1,9 +1,18 @@
 <svelte:options namespace="svg" />
 
 <script lang="ts">
-	import { LAND_PATH } from '#lib/game/land.ts';
 	import { COLORS } from '#lib/play/types.ts';
-	import { MAP_HEIGHT, MAP_WIDTH } from '#lib/game/map.ts';
+
+	interface Props {
+		/** The land of the active projection; every land layer is a `<use>` of this one path. */
+		landPath: string;
+		/** The sphere outline (Equal Earth), which clips the vignette. */
+		outlinePath?: string | null;
+		/** The globe's disc, which clips the vignette and the glow. */
+		globe?: { cx: number; cy: number; radius: number } | null;
+	}
+
+	let { landPath, outlinePath = null, globe = null }: Props = $props();
 </script>
 
 <defs>
@@ -35,10 +44,35 @@
 			<stop offset="1" style="stop-color: var(--fx-{color.toLowerCase()})" stop-opacity="0" />
 		</radialGradient>
 	{/each}
+	<radialGradient id="fxm-globe-sea" cx="0.38" cy="0.34" r="0.78">
+		<stop offset="0" style="stop-color: var(--fx-globe-a)" />
+		<stop offset="1" style="stop-color: var(--fx-globe-b)" />
+	</radialGradient>
+	<radialGradient id="fxm-globe-limb" cx="0.5" cy="0.5" r="0.5">
+		<stop offset="0.7" style="stop-color: var(--fx-limb)" stop-opacity="0" />
+		<stop offset="0.93" style="stop-color: var(--fx-limb)" stop-opacity="0.45" />
+		<stop offset="1" style="stop-color: var(--fx-limb)" stop-opacity="0.85" />
+	</radialGradient>
+	<radialGradient id="fxm-globe-atmo" cx="0.5" cy="0.5" r="0.5">
+		<stop offset="0.9" style="stop-color: var(--fx-atmo)" stop-opacity="0.5" />
+		<stop offset="0.955" style="stop-color: var(--fx-atmo)" stop-opacity="0.2" />
+		<stop offset="1" style="stop-color: var(--fx-atmo)" stop-opacity="0" />
+	</radialGradient>
+	<radialGradient id="fxm-globe-spec" cx="0.5" cy="0.5" r="0.5">
+		<stop offset="0" stop-color="#fff" stop-opacity="0.2" />
+		<stop offset="1" stop-color="#fff" stop-opacity="0" />
+	</radialGradient>
+	<path id="fxm-land-shape" d={landPath} />
 	<clipPath id="fxm-land-clip">
-		<path d={LAND_PATH} />
+		<use href="#fxm-land-shape" />
 	</clipPath>
-	<clipPath id="fxm-frame">
-		<rect width={MAP_WIDTH} height={MAP_HEIGHT} />
-	</clipPath>
+	{#if outlinePath}
+		<clipPath id="fxm-sphere-clip">
+			<path d={outlinePath} />
+		</clipPath>
+	{:else if globe}
+		<clipPath id="fxm-sphere-clip">
+			<circle cx={globe.cx} cy={globe.cy} r={globe.radius} />
+		</clipPath>
+	{/if}
 </defs>
