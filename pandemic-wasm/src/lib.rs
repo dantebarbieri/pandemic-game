@@ -118,6 +118,17 @@ pub mod api {
         pub fn history_json(&self) -> String {
             serde_json::to_string(&self.game.history()).expect("history serializes")
         }
+
+        /// Number of accepted actions (Undo and Reset included).
+        pub fn revision(&self) -> u32 {
+            u32::try_from(self.game.revision()).unwrap_or(u32::MAX)
+        }
+    }
+
+    /// Turn-rules revision stamped on saved histories; older saves are refused
+    /// by [`LocalGame::from_history`] with a "made with older turn rules" error.
+    pub fn rules_rev() -> u32 {
+        GameHistory::RULES_REV
     }
 
     #[cfg(test)]
@@ -177,6 +188,42 @@ pub mod api {
         }
 
         #[test]
+        fn undo_and_old_saves_are_handled() {
+            let mut g =
+                LocalGame::new(r#"{"players":2,"difficulty":"Standard","seed":"42"}"#).unwrap();
+            let turn = parse(&g.view_json(-1))["turn"].as_i64().unwrap() as usize;
+            assert_eq!(g.revision(), 0);
+            let legal = parse(&g.view_json(turn as i32))["legal"].clone();
+            let mv = legal
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a["type"] == "Move")
+                .unwrap()
+                .to_string();
+            assert_eq!(parse(&g.apply_json(turn, &mv, -1))["ok"], true);
+            let view = parse(&g.view_json(turn as i32));
+            assert_eq!(view["plan"]["undoable"], 1);
+            assert_eq!(view["plan"]["next_undo"]["actor"], turn);
+            assert_eq!(view["victory_pending"], false);
+            let undone = parse(&g.apply_json(turn, r#"{"type":"Undo"}"#, -1));
+            assert_eq!(undone["events"][0]["type"], "PlanUndone");
+            assert_eq!(parse(&g.view_json(turn as i32))["actions_left"], 4);
+            assert_eq!(g.revision(), 2);
+
+            assert_eq!(rules_rev(), GameHistory::RULES_REV);
+            let history = g.history_json();
+            assert_eq!(
+                parse(&history)["rules"].as_u64().unwrap() as u32,
+                rules_rev()
+            );
+            assert!(LocalGame::from_history(&history).is_ok());
+            let old = history.replace(&format!("\"rules\":{},", rules_rev()), "");
+            let err = LocalGame::from_history(&old).err().unwrap();
+            assert!(err.contains("older turn rules"), "{err}");
+        }
+
+        #[test]
         fn bad_input_is_reported_not_panicked() {
             assert!(LocalGame::new("nonsense").is_err());
             assert!(LocalGame::new(r#"{"players":9,"difficulty":"Standard","seed":1}"#).is_err());
@@ -219,6 +266,12 @@ mod bindings {
         api::map_json()
     }
 
+    /// Turn-rules revision of saved histories; older saves cannot be loaded.
+    #[wasm_bindgen]
+    pub fn rules_rev() -> u32 {
+        api::rules_rev()
+    }
+
     /// A game kept in browser memory.
     #[wasm_bindgen]
     pub struct WasmGame {
@@ -256,6 +309,11 @@ mod bindings {
 
         pub fn history(&self) -> String {
             self.inner.history_json()
+        }
+
+        /// Number of accepted actions, Undo and Reset included.
+        pub fn revision(&self) -> u32 {
+            self.inner.revision()
         }
     }
 }

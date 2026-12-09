@@ -128,7 +128,7 @@ async fn handle_text(
         }
         ClientMessage::PromoteHost { slot } => room_guard.promote_host(token, slot),
         ClientMessage::StartGame {} => room_guard.start_game(token),
-        ClientMessage::Action { action } => room_guard.apply_action(token, action),
+        ClientMessage::Action { rev, action } => room_guard.apply_action(token, rev, action),
         ClientMessage::PlayAgain {} => room_guard.play_again(token),
         ClientMessage::ReturnToLobby {} => room_guard.return_to_lobby(token),
     };

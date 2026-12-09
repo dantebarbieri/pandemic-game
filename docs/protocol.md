@@ -61,7 +61,7 @@ Tagged by `"type"`, unknown fields rejected.
 { "type": "KickSpectator", "idx": 0 }                     host, any phase
 { "type": "PromoteHost", "slot": 2 }                      host, any phase; the slot must be occupied
 { "type": "StartGame" }                                   host; needs 2–6 seated players
-{ "type": "Action", "action": <PlayerAction> }            playing; the actor is the connection's seat, never client supplied
+{ "type": "Action", "rev": <u64>, "action": <PlayerAction> } playing; `rev` required (see Turn planning); the actor is the connection's seat, never client supplied
 { "type": "PlayAgain" }                                   host; finished → lobby (same seats)
 { "type": "ReturnToLobby" }                               host; playing/finished → lobby
 { "type": "Ping" }
@@ -73,9 +73,9 @@ Tagged by `"type"`.
 
 ```
 { "type": "RoomState", "state": <RoomLobbyState> }        on connect and after every lobby change
-{ "type": "GameState", "state": <PlayerView> }            on connect/reconnect during a game (and finished)
-{ "type": "GameStarted", "events": [<GameEvent>], "state": <PlayerView> }
-{ "type": "ActionApplied", "player": <PlayerId>, "action": <PlayerAction>, "events": [<GameEvent>], "state": <PlayerView> }
+{ "type": "GameState", "rev": <u64>, "state": <PlayerView> } on connect/reconnect during a game (and finished), and as the resend after StaleState
+{ "type": "GameStarted", "rev": <u64>, "events": [<GameEvent>], "state": <PlayerView> }
+{ "type": "ActionApplied", "rev": <u64>, "player": <PlayerId>, "action": <PlayerAction>, "events": [<GameEvent>], "state": <PlayerView> }
 { "type": "PlayerJoined", "player_index": slot, "name": str }
 { "type": "PlayerLeft", "player_index": slot }
 { "type": "PlayerReconnected", "player_index": slot }
@@ -101,9 +101,89 @@ Ordering and extras:
 - Invalid JSON and unknown fields yield `Error{BadRequest}` and keep the socket open.
   Unit variants are objects too: `{"type":"StartGame"}`, with no extra fields.
 
-Error `code`s: `BadRequest` (unparseable), `NotHost`, `WrongPhase`, `NotSeated`
-(spectator tried to act), `RoomFull`, `NeedPlayers`, and every `pandemic_core::ErrorKind`
+Error `code`s: `BadRequest` (unparseable, including an `Action` without `rev`), `NotHost`,
+`WrongPhase`, `NotSeated` (spectator tried to act), `RoomFull`, `NeedPlayers`, `StaleState`,
+and every `pandemic_core::ErrorKind`
 name for rejected actions (`NotYourTurn`, `WrongPhase`, `MissingCard`, `IllegalAction`, …).
+
+## Turn planning (Undo / Reset / commit)
+
+Within the Actions step a turn is a plan that stays open until the active player
+commits it. These rules are part of the contract.
+
+**Commit.** `EndActions` is the only way out of the Actions step, and it is legal even
+with 0 actions left. Spending the last action no longer draws cards by itself. Committing
+clears the whole plan; after that `Undo` and `Reset` fail with `WrongPhase`, as they do
+during the draw, epidemic, window, hand-limit discard and infect phases.
+
+**Winning.** `DiscoverCure` for the fourth cure leaves `outcome` unset and sets
+`PlayerView.victory_pending = true`; play may continue and the cure can be undone
+(which clears the flag). Committing with the victory pending sets `outcome` to `Won`,
+emits `GameEvent::Won`, and never draws or infects.
+
+**Actions.**
+
+```
+{ "type": "Undo" }    revert the newest plan step
+{ "type": "Reset" }   revert every step back to the plan start (or to just after a barrier)
+```
+
+Undo: allowed for the active player, or for the seat that performed the newest step
+(e.g. a teammate's Airlift or Government Grant). Reset: active player only. Anyone
+else gets `NotYourTurn`. Both fail with `IllegalAction` when there is nothing to revert,
+and with `WrongPhase` when committed, outside the Actions step, while a request is
+pending, or while a Forecast is being ordered. They are allowed while an action-phase
+hand-limit discard is open (a forced discard after Share Knowledge). Undo and Reset
+consume no randomness. Consent flows (Share Knowledge, Dispatcher moves, Airlift of
+another pawn) become a single step when approved; Decline/Cancel leave no step. A
+restored state never carries a pending request.
+
+**Events.**
+
+```
+{ "type": "PlanUndone", "by": <PlayerId>, "actor": <PlayerId>, "action": <PlayerAction> }
+{ "type": "PlanReset", "by": <PlayerId>, "steps": <n>, "barrier": null | <PlanBarrier> }
+```
+
+`actor`/`action` describe the step that was reverted.
+
+**Barrier.** The only information barrier is Forecast: playing it reveals the top of
+the infection deck, so it clears the history and sets a barrier; earlier steps can no
+longer be undone, Reset goes back only to right after the Forecast, and the Forecast
+itself is never undone. `ForecastOrder` is not a step. Other teammate events
+(Airlift, Government Grant, One Quiet Night, Resilient Population) are ordinary steps.
+Only the Forecast player sees `view.forecast`, and `ActionApplied.action` for a
+`ForecastOrder` has its `order` emptied for every recipient except the actor.
+
+**PlayerView additions.**
+
+```
+"plan": { "undoable": <n>, "barrier": null | { "actor": <PlayerId>, "kind": "Forecast" },
+          "next_undo": null | { "actor": <PlayerId>, "action": <PlayerAction> } },
+"victory_pending": <bool>
+```
+
+`legal` lists `Undo`/`Reset` only for seats that may use them. Snapshots, the seed and
+deck order are never serialized into a view.
+
+**Private hands and Share Knowledge.** With private hands, the legal list for a seat
+only offers sharing from its own hand, and a Share Knowledge naming another player's
+hand as giver is checked without disclosing whether that player holds the card unless
+the requester is the giver or hands are open; the giver's Approve is then validated
+strictly.
+
+**Revisions.** `rev` is a room-wide monotonic counter: the number of accepted actions of
+the current game plus a base that jumps forward on each new game in the same room, so a
+value is never reused. `GameStarted`, `GameState` and `ActionApplied` carry it. A client
+must send the `rev` of the newest state it has seen. If it differs from the room's
+current value (checked under the same lock as the apply), nothing is applied: the sender
+receives `Error{code:"StaleState"}` followed by a fresh `GameState`. Undo and Reset
+advance `rev` like any other accepted action.
+
+**Saved games.** `GameHistory` carries `rules` (currently `2`). A history without it (or
+with another value) fails to replay with `ReplayError::Version`, message
+"this saved game was made with older turn rules (rules revision N, expected 2)".
+`pandemic-wasm` exports `rules_rev()` and `WasmGame.revision()`.
 
 ### RoomLobbyState
 

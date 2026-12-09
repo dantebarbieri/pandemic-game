@@ -23,8 +23,9 @@ pub fn city(name: &str) -> CityId {
         .unwrap_or_else(|| panic!("no city named {name}"))
 }
 
-/// Everything that must hold in every reachable state.
-pub fn check_invariants(s: &GameState) {
+/// The parts of [`check_invariants`] that also hold for hand-built scenarios
+/// (which do not keep the card totals intact).
+pub fn check_board_invariants(s: &GameState) {
     for color in Color::ALL {
         let on_board: u32 = s.cities.iter().map(|c| c.cubes[color.index()] as u32).sum();
         assert_eq!(
@@ -51,6 +52,11 @@ pub fn check_invariants(s: &GameState) {
         s.outbreaks <= MAX_OUTBREAKS,
         "outbreak counter past the limit"
     );
+}
+
+/// Everything that must hold in every reachable state.
+pub fn check_invariants(s: &GameState) {
+    check_board_invariants(s);
 
     let held: usize = s
         .players
@@ -99,7 +105,11 @@ pub fn check_invariants(s: &GameState) {
         }
     }
 
-    if s.outcome.is_none() && matches!(s.step, Step::Actions) && s.pending.is_none() {
+    if s.outcome.is_none()
+        && matches!(s.step, Step::Actions)
+        && s.pending.is_none()
+        && s.forced_discard.is_none()
+    {
         for p in &s.players {
             assert!(
                 p.hand.len() <= 7,

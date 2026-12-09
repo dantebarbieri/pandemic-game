@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::action::{Outcome, PlayerAction, WindowKind};
 use crate::config::GameConfig;
+use crate::plan::Plan;
 use crate::rng::GameRng;
 use crate::types::{CityId, Color, CureStatus, EventKind, PlayerCard, PlayerId, Role};
 
@@ -120,6 +121,9 @@ pub struct GameState {
     /// A player who must discard down to the hand limit right now.
     pub forced_discard: Option<PlayerId>,
     pub outcome: Option<Outcome>,
+    /// Undoable history of the action phase; never sent to clients.
+    #[serde(default)]
+    pub(crate) plan: Plan,
 }
 
 impl GameState {

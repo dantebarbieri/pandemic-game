@@ -17,14 +17,24 @@ pub struct LoggedAction {
 /// the accepted actions in order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GameHistory {
+    /// Turn-rules revision the history was recorded under; `0` for old saves.
+    #[serde(default)]
+    pub rules: u32,
     pub config: GameConfig,
     pub actions: Vec<LoggedAction>,
+}
+
+impl GameHistory {
+    /// Bumped whenever a rules change makes older histories replay differently.
+    /// 2 = explicit commit (`EndActions`) plus Undo / Reset.
+    pub const RULES_REV: u32 = 2;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReplayError {
     Config(ConfigError),
     Action { index: usize, error: RuleError },
+    Version { found: u32, expected: u32 },
 }
 
 impl std::fmt::Display for ReplayError {
@@ -32,6 +42,10 @@ impl std::fmt::Display for ReplayError {
         match self {
             ReplayError::Config(e) => write!(f, "invalid config: {e}"),
             ReplayError::Action { index, error } => write!(f, "action {index} rejected: {error}"),
+            ReplayError::Version { found, expected } => write!(
+                f,
+                "this saved game was made with older turn rules (rules revision {found}, expected {expected})"
+            ),
         }
     }
 }
@@ -75,14 +89,26 @@ impl Game {
         Ok(events)
     }
 
+    /// Number of accepted actions (Undo and Reset included): only ever grows.
+    pub fn revision(&self) -> u64 {
+        self.history.len() as u64
+    }
+
     pub fn history(&self) -> GameHistory {
         GameHistory {
+            rules: GameHistory::RULES_REV,
             config: self.state.config.clone(),
             actions: self.history.clone(),
         }
     }
 
     pub fn replay(history: &GameHistory) -> Result<Self, ReplayError> {
+        if history.rules != GameHistory::RULES_REV {
+            return Err(ReplayError::Version {
+                found: history.rules,
+                expected: GameHistory::RULES_REV,
+            });
+        }
         let mut game = Game::new(history.config.clone()).map_err(ReplayError::Config)?;
         for (index, logged) in history.actions.iter().enumerate() {
             game.apply(logged.actor, logged.action.clone())

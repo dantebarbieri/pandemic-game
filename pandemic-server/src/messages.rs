@@ -29,7 +29,10 @@ pub enum ClientMessage {
     },
     StartGame {},
     /// The actor is always the connection's own seat.
+    /// `rev` is the revision of the last state the client saw; a mismatch is
+    /// rejected with `StaleState`.
     Action {
+        rev: u64,
         action: PlayerAction,
     },
     PlayAgain {},
@@ -45,13 +48,16 @@ pub enum ServerMessage {
         state: RoomLobbyState,
     },
     GameState {
+        rev: u64,
         state: Box<PlayerView>,
     },
     GameStarted {
+        rev: u64,
         events: Vec<GameEvent>,
         state: Box<PlayerView>,
     },
     ActionApplied {
+        rev: u64,
         player: PlayerId,
         action: PlayerAction,
         events: Vec<GameEvent>,

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::action::*;
 use crate::config::Difficulty;
 use crate::legal::EventOffer;
+use crate::plan::PlanView;
 use crate::state::*;
 use crate::types::*;
 
@@ -54,6 +55,10 @@ pub struct PlayerView {
     pub outcome: Option<Outcome>,
     pub legal: Vec<PlayerAction>,
     pub event_offers: Vec<EventOffer>,
+    /// Summary of the undoable history; the snapshots themselves are never sent.
+    pub plan: PlanView,
+    /// All four cures are found but the win is not committed yet.
+    pub victory_pending: bool,
 }
 
 impl GameState {
@@ -110,6 +115,24 @@ impl GameState {
             outcome: self.outcome,
             legal,
             event_offers,
+            plan: self.plan_view(),
+            victory_pending: self.victory_pending(),
+        }
+    }
+
+    /// Hide what `viewer` must not learn from an action broadcast to everyone:
+    /// the Forecast order stays with the player who chose it.
+    pub fn redact_action(
+        &self,
+        viewer: Option<PlayerId>,
+        actor: PlayerId,
+        action: &PlayerAction,
+    ) -> PlayerAction {
+        match action {
+            PlayerAction::ForecastOrder { .. } if viewer != Some(actor) => {
+                PlayerAction::ForecastOrder { order: Vec::new() }
+            }
+            other => other.clone(),
         }
     }
 

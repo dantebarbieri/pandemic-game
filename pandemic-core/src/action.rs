@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::plan::PlanBarrier;
 use crate::types::{CityId, Color, EventKind, PlayerCard, PlayerId, Role};
 
 /// How a pawn travels. The actor always pays any card cost from their own hand,
@@ -116,6 +117,10 @@ pub enum PlayerAction {
     ForecastOrder { order: Vec<CityId> },
     /// Decline to play an event in the current window.
     PassWindow,
+    /// Take back the newest planned step of the action phase.
+    Undo,
+    /// Take back every planned step since the start of the turn (or the last reveal).
+    Reset,
 }
 
 /// Moments at which players holding events are asked whether they want to play one.
@@ -251,6 +256,18 @@ pub enum GameEvent {
     Won,
     Lost {
         reason: LossReason,
+    },
+    /// `by` took back the newest planned step, which `actor` had taken.
+    PlanUndone {
+        by: PlayerId,
+        actor: PlayerId,
+        action: PlayerAction,
+    },
+    /// `by` took back `steps` planned steps; `barrier` is the reveal that limited the reset.
+    PlanReset {
+        by: PlayerId,
+        steps: usize,
+        barrier: Option<PlanBarrier>,
     },
 }
 

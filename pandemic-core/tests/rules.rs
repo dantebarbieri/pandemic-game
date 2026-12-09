@@ -496,7 +496,7 @@ fn discovering_a_cure_needs_five_cards_four_for_the_scientist() {
 }
 
 #[test]
-fn the_fourth_cure_wins_immediately() {
+fn the_fourth_cure_wins_when_the_turn_is_committed() {
     let mut s = blank(&[Role::Scientist, Role::Researcher]);
     for color in [Color::Yellow, Color::Black, Color::Red] {
         s.cures[color.index()] = CureStatus::Cured;
@@ -514,6 +514,10 @@ fn the_fourth_cure_wins_immediately() {
             cards: vec![c::ATLANTA, c::CHICAGO, c::MONTREAL, c::NEW_YORK],
         },
     );
+    assert!(!events.contains(&GameEvent::Won));
+    assert_eq!(s.outcome, None);
+    assert!(s.victory_pending());
+    let events = must_apply(&mut s, 0, PlayerAction::EndActions);
     assert!(events.contains(&GameEvent::Won));
     assert_eq!(s.outcome, Some(Outcome::Won));
     assert_eq!(
@@ -579,7 +583,13 @@ fn wrong_player_and_too_many_actions_are_rejected() {
             mv: MoveKind::Drive { to: c::CHICAGO },
         },
     );
-    // The fourth action ended the action phase automatically.
+    // The fourth action no longer ends the phase by itself: more actions are
+    // refused, and the turn passes only after an explicit commit.
+    assert_eq!(s.turn, 0);
+    assert_eq!(s.actions_left, 0);
+    let err = must_reject(&mut s, 0, PlayerAction::Treat { color: Color::Blue });
+    assert_eq!(err.kind, ErrorKind::NoActionsLeft);
+    must_apply(&mut s, 0, PlayerAction::EndActions);
     assert_eq!(s.turn, 1);
 }
 

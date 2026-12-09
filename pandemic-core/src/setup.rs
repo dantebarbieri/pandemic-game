@@ -7,6 +7,7 @@
 use crate::action::GameEvent;
 use crate::config::{ConfigError, GameConfig};
 use crate::data::city::ATLANTA;
+use crate::plan::Plan;
 use crate::rng::GameRng;
 use crate::state::*;
 use crate::types::{CityId, Color, CureStatus, EventKind, PlayerCard, PlayerId, Role};
@@ -98,6 +99,7 @@ impl GameState {
             forecast: None,
             forced_discard: None,
             outcome: None,
+            plan: Plan::default(),
         };
         state.cities[ATLANTA.index()].station = true;
 

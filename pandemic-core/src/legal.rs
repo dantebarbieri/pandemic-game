@@ -149,6 +149,8 @@ impl GameState {
         }
 
         push(PlayerAction::EndActions, &mut out);
+        push(PlayerAction::Undo, &mut out);
+        push(PlayerAction::Reset, &mut out);
         let n = self.players.len();
         let role = self.role(player);
         let my_cards: Vec<CityId> = hand

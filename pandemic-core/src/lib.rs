@@ -15,6 +15,7 @@ pub mod types;
 pub mod view;
 
 mod engine;
+pub mod plan;
 mod rules;
 mod setup;
 
@@ -26,6 +27,7 @@ pub use config::{ConfigError, Difficulty, GameConfig, PlayerCountPolicy};
 pub use data::{CITIES, CITY_COUNT, CityData, city};
 pub use game::{Game, GameHistory, LoggedAction, ReplayError};
 pub use legal::EventOffer;
+pub use plan::{BarrierKind, NextUndo, Plan, PlanBarrier, PlanView};
 pub use state::{GameState, Step};
 pub use types::{CityId, Color, CureStatus, EventKind, PlayerCard, PlayerId, Role};
 pub use view::{PlayerSummary, PlayerView};

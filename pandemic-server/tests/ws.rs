@@ -742,3 +742,106 @@ async fn finished_game_reports_the_outcome_and_play_again_returns_to_the_lobby()
         assert!(state["last_outcome"].is_null());
     }
 }
+
+// ───────────────────────────── turn planning ─────────────────────────────
+
+fn drive_of(view: &Value) -> Value {
+    view["legal"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["type"] == "Drive" || a["type"] == "Move")
+        .expect("a drive is legal at the start of a turn")
+        .clone()
+}
+
+#[tokio::test]
+async fn undo_is_serialized_authorized_and_keeps_revisions_monotonic() {
+    let server = TestServer::start().await;
+    let Game { code, mut seats } = start_game(&server, 2, "Standard", Value::Null).await;
+    let (spectator_token, _) = server.spectate(&code, "Watcher").await;
+    let mut watcher = server.connect(&code, &spectator_token).await;
+    let first = watcher.recv_until("GameState").await;
+    assert_eq!(first["rev"], 0);
+
+    let turn = seats[0].view["turn"].as_u64().unwrap() as usize;
+    let idle = 1 - turn;
+    let drive = drive_of(&seats[turn].view);
+    let fresh_view = seats[turn].view.clone();
+
+    seats[turn].client.send(action_message(drive)).await;
+    let applied = seats[idle].client.recv_until("ActionApplied").await;
+    assert_eq!(applied["rev"], 1);
+    assert_eq!(applied["state"]["plan"]["undoable"], 1);
+    seats[turn].client.recv_until("ActionApplied").await;
+    watcher.recv_until("ActionApplied").await;
+
+    // The other seat and the spectator may not undo someone else's step.
+    seats[idle]
+        .client
+        .send(action_message(json!({ "type": "Undo" })))
+        .await;
+    assert_eq!(
+        seats[idle].client.recv_until("Error").await["code"],
+        "NotYourTurn"
+    );
+    watcher
+        .send(action_message(json!({ "type": "Undo" })))
+        .await;
+    assert_eq!(watcher.recv_until("Error").await["code"], "NotSeated");
+
+    seats[turn]
+        .client
+        .send(action_message(json!({ "type": "Undo" })))
+        .await;
+    let mut undone = Value::Null;
+    for (i, seat) in seats.iter_mut().enumerate() {
+        let applied = seat.client.recv_until("ActionApplied").await;
+        assert_eq!(applied["rev"], 2, "undo advances the revision");
+        assert_eq!(applied["action"], json!({ "type": "Undo" }));
+        assert_eq!(applied["events"][0]["type"], "PlanUndone");
+        assert_eq!(applied["state"]["plan"]["undoable"], 0);
+        let text = applied.to_string();
+        for forbidden in ["snapshots", "staged", "before", "\"seed\"", "deck_order"] {
+            assert!(!text.contains(forbidden), "{forbidden} leaked to seat {i}");
+        }
+        if i == turn {
+            undone = applied["state"].clone();
+        }
+    }
+    let spectator_applied = watcher.recv_until("ActionApplied").await;
+    assert_eq!(spectator_applied["rev"], 2);
+    assert_eq!(undone["actions_left"], fresh_view["actions_left"]);
+    assert_eq!(undone["players"], fresh_view["players"]);
+
+    // A stale revision is refused and the sender is resent the current state.
+    seats[turn]
+        .client
+        .send(json!({ "type": "Action", "rev": 1, "action": { "type": "EndActions" } }))
+        .await;
+    let error = seats[turn].client.recv_until("Error").await;
+    assert_eq!(error["code"], "StaleState");
+    let resent = seats[turn].client.recv_until("GameState").await;
+    assert_eq!(resent["rev"], 2);
+    assert_eq!(resent["state"]["viewer"], turn);
+    seats[idle].client.expect_no_message(QUIET).await;
+
+    // A missing revision is a malformed message.
+    seats[turn]
+        .client
+        .send_raw(r#"{"type":"Action","action":{"type":"EndActions"}}"#)
+        .await;
+    assert_eq!(
+        seats[turn].client.recv_until("Error").await["code"],
+        "BadRequest"
+    );
+
+    // Revisions keep growing across a rematch in the same room.
+    seats[0]
+        .client
+        .send(json!({ "type": "ReturnToLobby" }))
+        .await;
+    seats[0].client.send(json!({ "type": "StartGame" })).await;
+    let restarted = seats[0].client.recv_until("GameStarted").await;
+    assert!(restarted["rev"].as_u64().unwrap() > 2);
+}

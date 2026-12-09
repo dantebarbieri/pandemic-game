@@ -9,6 +9,8 @@ use pandemic_core::{Difficulty, Game, GameHistory, Outcome, PlayerAction, Player
 fn playout(players: usize, difficulty: Difficulty, seed: u64, max_steps: usize) -> Game {
     let mut game = new_game(players, difficulty, seed);
     let mut rng = GameRng::new(seed ^ 0x5eed);
+    let mut trail: Vec<pandemic_core::GameState> = Vec::new();
+    let mut staged: Option<pandemic_core::GameState> = None;
     check_invariants(game.state());
 
     for _ in 0..max_steps {
@@ -36,6 +38,7 @@ fn playout(players: usize, difficulty: Difficulty, seed: u64, max_steps: usize) 
                 PlayerAction::Treat { .. } => 6,
                 PlayerAction::PlayEvent { .. } => 1,
                 PlayerAction::EndActions => 2,
+                PlayerAction::Undo | PlayerAction::Reset => 1,
                 _ => 3,
             })
             .collect();
@@ -62,6 +65,46 @@ fn playout(players: usize, difficulty: Difficulty, seed: u64, max_steps: usize) 
             let _ = game.state().redact_events(Some(viewer), &events);
         }
         assert_ne!(&before, game.state(), "accepted action changed nothing");
+
+        // Mirror the plan: Undo and Reset must restore exactly the earlier state.
+        match action {
+            PlayerAction::Undo => {
+                let expected = trail.pop().expect("undo without a recorded step");
+                assert_eq!(
+                    game.state(),
+                    &expected,
+                    "undo must restore the pre-step state"
+                );
+            }
+            PlayerAction::Reset => {
+                let expected = trail.first().cloned().expect("reset without a step");
+                trail.clear();
+                assert_eq!(game.state(), &expected, "reset must restore the plan start");
+            }
+            _ => {
+                let state = game.state();
+                if state.plan().has_staged() && !before.plan().has_staged() {
+                    staged = Some(before.clone());
+                }
+                if !state.plan().has_staged()
+                    && matches!(action, PlayerAction::Decline | PlayerAction::CancelRequest)
+                {
+                    staged = None;
+                }
+                if state.plan().len() == before.plan().len() + 1 {
+                    let pre = if matches!(action, PlayerAction::Approve) {
+                        staged.take().expect("approved without a staged state")
+                    } else {
+                        before.clone()
+                    };
+                    trail.push(pre);
+                } else if state.plan().is_empty() {
+                    trail.clear();
+                }
+                assert_eq!(trail.len(), state.plan().len());
+            }
+        }
+        assert_eq!(trail.len(), game.state().plan().len());
     }
     game
 }

@@ -115,6 +115,8 @@ impl TestServer {
 
 pub struct Client {
     ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    /// Latest `rev` seen in any server message; added to `Action`s that omit one.
+    pub rev: u64,
 }
 
 impl Client {
@@ -122,10 +124,13 @@ impl Client {
         let (ws, _) = tokio_tungstenite::connect_async(url)
             .await
             .expect("websocket handshake");
-        Self { ws }
+        Self { ws, rev: 0 }
     }
 
-    pub async fn send(&mut self, msg: Value) {
+    pub async fn send(&mut self, mut msg: Value) {
+        if msg["type"] == "Action" && msg.get("rev").is_none() {
+            msg["rev"] = json!(self.rev);
+        }
         self.send_raw(&msg.to_string()).await;
     }
 
@@ -141,7 +146,13 @@ impl Client {
                 .await
                 .ok()?;
             match frame? {
-                Ok(Message::Text(text)) => return Some(serde_json::from_str(&text).unwrap()),
+                Ok(Message::Text(text)) => {
+                    let msg: Value = serde_json::from_str(&text).unwrap();
+                    if let Some(rev) = msg["rev"].as_u64() {
+                        self.rev = rev;
+                    }
+                    return Some(msg);
+                }
                 Ok(Message::Close(_)) | Err(_) => return None,
                 Ok(_) => continue,
             }

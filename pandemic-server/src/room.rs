@@ -168,6 +168,8 @@ pub struct Room {
     pub slots: Vec<Option<Member>>,
     pub spectators: Vec<Member>,
     pub game: Option<Game>,
+    /// Added to the game's revision so revisions never repeat within a room.
+    rev_base: u64,
     /// `PlayerId` -> lobby slot for the current game, ascending by slot.
     pub game_slots: Vec<usize>,
     pub last_outcome: Option<Outcome>,
@@ -191,6 +193,7 @@ impl Room {
             slots,
             spectators: Vec::new(),
             game: None,
+            rev_base: 0,
             game_slots: Vec::new(),
             last_outcome: None,
             last_activity: Instant::now(),
@@ -338,14 +341,7 @@ impl Room {
                 state: self.lobby_state(),
             },
         );
-        if let Some(game) = &self.game {
-            self.send_to(
-                who,
-                ServerMessage::GameState {
-                    state: Box::new(game.state().view(self.viewer_of(who))),
-                },
-            );
-        }
+        self.send_game_state(who);
 
         if let Who::Player(slot) = who {
             self.broadcast(
@@ -355,6 +351,24 @@ impl Room {
         }
         self.broadcast_lobby_state_except(Some(id));
         Some((who, id))
+    }
+
+    /// Current client-visible revision; `None` without a game.
+    pub fn rev(&self) -> Option<u64> {
+        self.game.as_ref().map(|g| self.rev_base + g.revision())
+    }
+
+    /// Send `who` a fresh `GameState` when a game exists.
+    fn send_game_state(&self, who: Who) {
+        if let (Some(game), Some(rev)) = (&self.game, self.rev()) {
+            self.send_to(
+                who,
+                ServerMessage::GameState {
+                    rev,
+                    state: Box::new(game.state().view(self.viewer_of(who))),
+                },
+            );
+        }
     }
 
     /// Mark a socket gone. Returns `None` when it was already replaced or removed.
@@ -662,9 +676,11 @@ impl Room {
         self.touch();
 
         self.broadcast_lobby_state();
+        let rev = self.rev_base;
         self.broadcast_game(|game, viewer| {
             let state = game.state();
             ServerMessage::GameStarted {
+                rev,
                 events: state.redact_events(viewer, game.start_events()),
                 state: Box::new(state.view(viewer)),
             }
@@ -673,26 +689,42 @@ impl Room {
     }
 
     /// Run an action for the connection's own seat and broadcast the result.
-    pub fn apply_action(&mut self, token: &str, action: PlayerAction) -> Result<(), RoomError> {
-        let Some(Who::Player(slot)) = self.who(token) else {
+    /// `rev` must equal the room's current revision, otherwise the sender gets
+    /// a fresh `GameState` and a `StaleState` error.
+    pub fn apply_action(
+        &mut self,
+        token: &str,
+        rev: u64,
+        action: PlayerAction,
+    ) -> Result<(), RoomError> {
+        let Some(who @ Who::Player(slot)) = self.who(token) else {
             return Err(RoomError::not_seated());
         };
         let Some(actor) = self.pid_of_slot(slot) else {
             return Err(RoomError::wrong_phase("No game in progress"));
         };
-        let game = self
-            .game
-            .as_mut()
+        let current = self
+            .rev()
             .ok_or_else(|| RoomError::wrong_phase("No game in progress"))?;
+        if rev != current {
+            self.send_game_state(who);
+            return Err(RoomError::new(
+                "StaleState",
+                "The game changed since you last saw it",
+            ));
+        }
+        let game = self.game.as_mut().expect("checked above");
         let events = game.apply(actor, action.clone())?;
         let outcome = game.state().outcome;
+        let rev = self.rev_base + game.revision();
         self.touch();
 
         self.broadcast_game(|game, viewer| {
             let state = game.state();
             ServerMessage::ActionApplied {
+                rev,
                 player: actor,
-                action: action.clone(),
+                action: state.redact_action(viewer, actor, &action),
                 events: state.redact_events(viewer, &events),
                 state: Box::new(state.view(viewer)),
             }
@@ -729,7 +761,9 @@ impl Room {
     }
 
     fn back_to_lobby(&mut self) {
-        self.game = None;
+        if let Some(game) = self.game.take() {
+            self.rev_base += game.revision() + 1;
+        }
         self.game_slots.clear();
         self.phase = RoomPhase::Lobby;
         // Seats that were waited for during the game get a fresh lobby grace period.
@@ -977,15 +1011,17 @@ mod tests {
                 .expect("a legal action exists while the game runs")
                 .clone();
             let slot = room.game_slots[actor];
-            room.apply_action(&tokens[slot], action).unwrap();
+            let rev = room.rev().unwrap();
+            room.apply_action(&tokens[slot], rev, action).unwrap();
         }
 
         assert_eq!(room.phase, RoomPhase::Finished);
         assert!(room.last_outcome.is_some());
         assert_eq!(room.lobby_state().last_outcome, room.last_outcome);
 
+        let rev = room.rev().unwrap();
         let err = room
-            .apply_action(&tokens[0], PlayerAction::EndActions)
+            .apply_action(&tokens[0], rev, PlayerAction::EndActions)
             .unwrap_err();
         assert_eq!(err.code, "GameOver");
 

@@ -13,7 +13,19 @@ impl GameState {
     ) -> Result<Vec<GameEvent>, RuleError> {
         self.check(actor, action)?;
         let mut events = Vec::new();
-        self.execute(actor, action, &mut events);
+        match action {
+            PlayerAction::Undo => self.plan_undo(actor, &mut events),
+            PlayerAction::Reset => self.plan_reset(actor, &mut events),
+            PlayerAction::EndActions if self.victory_pending() => {
+                self.plan = Default::default();
+                self.outcome = Some(Outcome::Won);
+                events.push(GameEvent::Won);
+            }
+            _ => {
+                self.plan_record(actor, action);
+                self.execute(actor, action, &mut events);
+            }
+        }
         Ok(events)
     }
 
@@ -130,10 +142,6 @@ impl GameState {
                     cards: cards.clone(),
                 });
                 self.medic_sweep(events);
-                if Color::ALL.iter().all(|c| self.cure(*c).is_cured()) {
-                    self.outcome = Some(Outcome::Won);
-                    events.push(GameEvent::Won);
-                }
             }
             PlayerAction::TakeEvent { event } => {
                 let card = PlayerCard::Event(*event);
@@ -167,6 +175,7 @@ impl GameState {
                     w.awaiting.retain(|p| *p != actor);
                 }
             }
+            PlayerAction::Undo | PlayerAction::Reset => {}
             PlayerAction::ForecastOrder { order } => {
                 if let Some(f) = self.forecast.take() {
                     for (i, c) in order.iter().enumerate() {
@@ -299,14 +308,7 @@ impl GameState {
                 return;
             }
             match self.step {
-                Step::Actions => {
-                    let nobody_can_act = (0..self.players.len()).all(|p| !self.holds_any_event(p));
-                    if self.actions_left == 0 && nobody_can_act {
-                        self.start_draw();
-                    } else {
-                        return;
-                    }
-                }
+                Step::Actions => return,
                 Step::Draw => self.draw_card(events),
                 Step::EpidemicInfect => {
                     self.epidemic_increase_and_infect(events);

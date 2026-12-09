@@ -88,19 +88,60 @@ impl GameState {
                 Some(w) if w.awaiting.contains(&actor) => Ok(()),
                 _ => Err(err(ErrorKind::WrongPhase, "there is nothing to pass on")),
             },
-            _ => self.check_turn_action(actor, action),
+            PlayerAction::Undo | PlayerAction::Reset => self.check_plan(actor, action),
+            _ => self.check_turn_action(actor, action, false),
         }
+    }
+
+    /// Undo / Reset: only while planning in the action phase.
+    fn check_plan(&self, actor: PlayerId, action: &PlayerAction) -> Result<(), RuleError> {
+        if self.step != Step::Actions || self.window.is_some() {
+            return Err(err(
+                ErrorKind::WrongPhase,
+                "the turn is committed: nothing can be taken back",
+            ));
+        }
+        let is_undo = matches!(action, PlayerAction::Undo);
+        let newest_actor = self.plan.last().map(|(a, _)| a);
+        let allowed = actor == self.turn || (is_undo && newest_actor == Some(actor));
+        if !allowed {
+            return Err(err(
+                ErrorKind::NotYourTurn,
+                if is_undo {
+                    "only the active player or the author of the newest step can undo"
+                } else {
+                    "only the active player can reset"
+                },
+            ));
+        }
+        if self.plan.is_empty() {
+            return Err(RuleError::illegal(if is_undo {
+                "nothing to undo"
+            } else {
+                "nothing to reset"
+            }));
+        }
+        Ok(())
     }
 
     /// Validate the action stored in a pending request as if it were submitted now.
+    /// Ownership of a card held by another player is always checked here: this is
+    /// the giver's own answer, so it reveals nothing they do not already know.
     fn check_underlying(&self, actor: PlayerId, action: &PlayerAction) -> Result<(), RuleError> {
         match action {
             PlayerAction::PlayEvent { play, source } => self.check_event(actor, play, *source),
-            other => self.check_turn_action(actor, other),
+            other => self.check_turn_action(actor, other, true),
         }
     }
 
-    fn check_turn_action(&self, actor: PlayerId, action: &PlayerAction) -> Result<(), RuleError> {
+    /// `strict` forces the giver-owns-the-card test of Share Knowledge even when a
+    /// private-hands game would otherwise not read another player's hand.
+    fn check_turn_action(
+        &self,
+        actor: PlayerId,
+        action: &PlayerAction,
+        strict: bool,
+    ) -> Result<(), RuleError> {
         if self.forced_discard.is_some() {
             return Err(err(ErrorKind::WrongPhase, "a player must discard first"));
         }
@@ -158,7 +199,8 @@ impl GameState {
                 if self.location(*giver) != self.location(*receiver) {
                     return Err(RuleError::illegal("both players must be in the same city"));
                 }
-                if !self.has_city_card(*giver, *city) {
+                let may_probe = strict || actor == *giver || self.config.hands_are_open();
+                if may_probe && !self.has_city_card(*giver, *city) {
                     return Err(err(
                         ErrorKind::MissingCard,
                         "the giver does not hold that card",
