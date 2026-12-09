@@ -44,7 +44,7 @@ State is held in server memory only. Restarting the backend drops every room; cl
 
 ## Things to be aware of
 
-- **Not built in Docker here.** The development machine had no Docker, so the images were written and reviewed but not built locally. The first image build happens in CI (`.github/workflows/ci.yml`, `docker` job) or on the homeserver.
+- **Images built and smoke-tested locally; not yet behind the homeserver.** Both images (`pandemic-frontend`, `pandemic-server`) were built with Docker (via WSL) and run with `docker-compose.yml` on a spare host port. Through nginx on plain HTTP this was checked: the SPA shell, `/api/health`, the WASM bundle (`application/wasm`, gzip, immutable), the manifest, icons and `/service-worker.js` headers; a WebSocket room with two seats, `rev`-checked actions, Undo and a stale-revision resend; and, in headless Chromium at desktop and phone sizes, local play, offline reload, an online game, the disconnected banner (no actions are sent while down) and the "room no longer exists" message after a backend restart. Not covered: TLS/`wss://`, the real reverse proxy and its WebSocket setting, a physical phone, and Lighthouse. CI (`.github/workflows/ci.yml`, `docker` job) still builds the images too.
 - **Single instance.** Rooms are in process memory, so run exactly one backend replica and keep it sticky behind the proxy.
 - **Updates drop live games.** Redeploying the backend ends in-progress games; pick a quiet moment.
 - **No turn timer.** A per-room timer was deferred; an idle game is cleaned up after the server's stale-room timeout (see `docs/protocol.md`).

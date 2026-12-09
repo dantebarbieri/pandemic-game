@@ -746,11 +746,17 @@ async fn finished_game_reports_the_outcome_and_play_again_returns_to_the_lobby()
 // ───────────────────────────── turn planning ─────────────────────────────
 
 fn drive_of(view: &Value) -> Value {
+    // The viewer's own pawn only: moving a teammate's pawn (Dispatcher) needs their consent
+    // and is staged rather than planned.
+    let me = &view["viewer"];
     view["legal"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|a| a["type"] == "Drive" || a["type"] == "Move")
+        .find(|a| {
+            a["type"] == "Drive"
+                || (a["type"] == "Move" && (a["target"].is_null() || a["target"] == *me))
+        })
         .expect("a drive is legal at the start of a turn")
         .clone()
 }
@@ -844,4 +850,396 @@ async fn undo_is_serialized_authorized_and_keeps_revisions_monotonic() {
     seats[0].client.send(json!({ "type": "StartGame" })).await;
     let restarted = seats[0].client.recv_until("GameStarted").await;
     assert!(restarted["rev"].as_u64().unwrap() > 2);
+}
+
+// ───────────────── Forecast privacy through planning, barriers and resends ─────────────────
+
+/// True when `msg` shows a revealed Forecast: a non-null `forecast` field, an integer array
+/// equal to one of the `secrets`, or a compact JSON rendering of one inside any text.
+fn shows_forecast(msg: &Value, secrets: &[Vec<u64>]) -> bool {
+    fn walk(value: &Value, secrets: &[Vec<u64>]) -> bool {
+        match value {
+            Value::Object(map) => map
+                .iter()
+                .any(|(k, v)| (k == "forecast" && !v.is_null()) || walk(v, secrets)),
+            Value::Array(items) => {
+                let ints: Option<Vec<u64>> = items.iter().map(Value::as_u64).collect();
+                ints.is_some_and(|ints| secrets.contains(&ints))
+                    || items.iter().any(|item| walk(item, secrets))
+            }
+            _ => false,
+        }
+    }
+    let text = msg.to_string();
+    walk(msg, secrets)
+        || secrets
+            .iter()
+            .any(|s| text.contains(&serde_json::to_string(s).unwrap()))
+}
+
+/// Receive until a `ty` message arrives, keeping everything that came in on the way.
+async fn recv_logged(client: &mut Client, ty: &str, log: &mut Vec<Value>) -> Value {
+    loop {
+        let msg = client.recv().await;
+        log.push(msg.clone());
+        if msg["type"] == ty {
+            return msg;
+        }
+    }
+}
+
+/// Every seat of a started game plus a spectator, each with a log of all it has received.
+struct Table {
+    seats: Vec<Seat>,
+    logs: Vec<Vec<Value>>,
+    watcher: Client,
+    watcher_log: Vec<Value>,
+}
+
+impl Table {
+    /// The `ActionApplied` broadcast to every seat (in seat order) and to the spectator.
+    async fn applied(&mut self) -> (Vec<Value>, Value) {
+        let mut per_seat = Vec::new();
+        for (seat, log) in self.seats.iter_mut().zip(&mut self.logs) {
+            per_seat.push(recv_logged(&mut seat.client, "ActionApplied", log).await);
+        }
+        let watcher = recv_logged(&mut self.watcher, "ActionApplied", &mut self.watcher_log).await;
+        (per_seat, watcher)
+    }
+
+    async fn quiet_except(&mut self, who: usize) {
+        for (i, seat) in self.seats.iter_mut().enumerate() {
+            if i != who {
+                seat.client.expect_no_message(QUIET).await;
+            }
+        }
+        self.watcher.expect_no_message(QUIET).await;
+    }
+
+    /// An action the server refuses: only the sender hears about it.
+    async fn rejected(&mut self, who: usize, message: Value) -> Value {
+        self.seats[who].client.send(message).await;
+        let error = recv_logged(&mut self.seats[who].client, "Error", &mut self.logs[who]).await;
+        self.quiet_except(who).await;
+        error
+    }
+
+    /// An action sent with an out-of-date revision: the sender alone gets `StaleState` and a
+    /// fresh `GameState`.
+    async fn stale(&mut self, who: usize, rev: u64, action: Value) -> Value {
+        let message = json!({ "type": "Action", "rev": rev, "action": action });
+        self.seats[who].client.send(message).await;
+        let error = recv_logged(&mut self.seats[who].client, "Error", &mut self.logs[who]).await;
+        assert_eq!(error["code"], "StaleState");
+        let resend = recv_logged(
+            &mut self.seats[who].client,
+            "GameState",
+            &mut self.logs[who],
+        )
+        .await;
+        self.quiet_except(who).await;
+        resend
+    }
+
+    async fn reconnect(&mut self, who: usize, server: &TestServer, code: &str) -> Value {
+        let mut back = server.connect(code, &self.seats[who].token).await;
+        self.seats[who].client.expect_closed().await;
+        let state = recv_logged(&mut back, "GameState", &mut self.logs[who]).await;
+        self.seats[who].client = back;
+        state
+    }
+
+    /// Collect whatever is still in flight (joins, reconnect notices) so it is logged too.
+    async fn settle(&mut self) {
+        for (seat, log) in self.seats.iter_mut().zip(&mut self.logs) {
+            log.extend(seat.client.drain(QUIET).await);
+        }
+        self.watcher_log.extend(self.watcher.drain(QUIET).await);
+    }
+}
+
+fn forecast_cards(view: &Value) -> Vec<u64> {
+    view["forecast"]
+        .as_array()
+        .expect("the player rearranging the cards sees them")
+        .iter()
+        .map(|c| c.as_u64().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn forecast_cards_stay_private_through_undo_reset_stale_and_reconnect_paths() {
+    let server = TestServer::start().await;
+
+    // Seeds come from the OS RNG, so deal fresh private-hand games until a seat holds Forecast.
+    let mut found = None;
+    for _ in 0..80 {
+        let game = start_game(&server, 3, "Standard", Value::Null).await;
+        let holder = game.seats.iter().position(|s| {
+            s.view["event_offers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|o| o["event"] == "Forecast")
+        });
+        if let Some(holder) = holder {
+            found = Some((game, holder));
+            break;
+        }
+    }
+    let (Game { code, seats }, holder) = found.expect("a Forecast was dealt within 80 games");
+    assert_eq!(viewer_of(&seats[holder]) as usize, holder);
+    let turn = seats[0].view["turn"].as_u64().unwrap() as usize;
+    let other = (0..3).find(|i| *i != holder).unwrap();
+    let bystander = (0..3).find(|i| *i != holder && *i != other).unwrap();
+
+    let (spectator_token, _) = server.spectate(&code, "Watcher").await;
+    let mut watcher = server.connect(&code, &spectator_token).await;
+    let mut watcher_log = Vec::new();
+    recv_logged(&mut watcher, "GameState", &mut watcher_log).await;
+    let drive = drive_of(&seats[turn].view);
+    let mut table = Table {
+        logs: vec![Vec::new(); seats.len()],
+        seats,
+        watcher,
+        watcher_log,
+    };
+
+    // A plain planned step first, so the Forecast has something to lock.
+    table.seats[turn].client.send(action_message(drive)).await;
+    let (applied, _) = table.applied().await;
+    assert_eq!(applied[0]["rev"], 1);
+    assert_eq!(applied[turn]["state"]["plan"]["undoable"], 1);
+
+    // The Forecast holder (the active player or a teammate) reveals the top six cards.
+    let play = json!({ "type": "PlayEvent", "play": { "type": "Forecast" }, "source": "Hand" });
+    table.seats[holder].client.send(action_message(play)).await;
+    let (applied, watcher_applied) = table.applied().await;
+    assert_eq!(applied[0]["rev"], 2);
+    let cards = forecast_cards(&applied[holder]["state"]);
+    assert_eq!(cards.len(), 6);
+    let mut reversed = cards.clone();
+    reversed.reverse();
+    let secrets = vec![cards.clone(), reversed.clone()];
+    assert!(
+        shows_forecast(&applied[holder], &secrets),
+        "the detector must see the holder's own cards"
+    );
+    for (i, msg) in applied.iter().chain([&watcher_applied]).enumerate() {
+        assert_eq!(
+            msg["state"]["plan"]["undoable"], 0,
+            "the reveal locks earlier steps"
+        );
+        assert_eq!(
+            msg["state"]["plan"]["barrier"],
+            json!({ "actor": holder, "kind": "Forecast" }),
+            "the barrier is public and carries no cards"
+        );
+        if i == holder {
+            continue;
+        }
+        assert!(msg["state"]["forecast"].is_null(), "recipient {i}");
+        assert_eq!(msg["state"]["legal"], json!([]), "recipient {i} cannot act");
+        assert_eq!(msg["state"]["event_offers"], json!([]), "recipient {i}");
+        assert!(!shows_forecast(msg, &secrets), "recipient {i}: {msg}");
+    }
+
+    // Stale revisions are resent the sender's own view only.
+    let resend = table.stale(other, 1, json!({ "type": "Undo" })).await;
+    assert_eq!(resend["rev"], 2);
+    assert!(resend["state"]["forecast"].is_null());
+    let resend = table
+        .stale(holder, 1, json!({ "type": "EndActions" }))
+        .await;
+    assert_eq!(resend["rev"], 2);
+    assert_eq!(
+        forecast_cards(&resend["state"]),
+        cards,
+        "the holder keeps their cards"
+    );
+
+    // Nothing else can be done while the cards are being rearranged, and refusals are private.
+    let undo = table
+        .rejected(turn, action_message(json!({ "type": "Undo" })))
+        .await;
+    assert_eq!(undo["code"], "WrongPhase");
+    let reset = table
+        .rejected(turn, action_message(json!({ "type": "Reset" })))
+        .await;
+    assert_eq!(reset["code"], "WrongPhase");
+    let forged = table
+        .rejected(
+            other,
+            action_message(json!({ "type": "ForecastOrder", "order": reversed })),
+        )
+        .await;
+    assert_eq!(forged["code"], "NotYourTurn");
+    let spectator_undo = {
+        table
+            .watcher
+            .send(action_message(json!({ "type": "Undo" })))
+            .await;
+        recv_logged(&mut table.watcher, "Error", &mut table.watcher_log).await
+    };
+    assert_eq!(spectator_undo["code"], "NotSeated");
+    let short = cards[1..].to_vec();
+    let bad = table
+        .rejected(
+            holder,
+            action_message(json!({ "type": "ForecastOrder", "order": short })),
+        )
+        .await;
+    assert_eq!(bad["code"], "IllegalAction");
+
+    // Reconnecting mid-Forecast restores each seat's own view, and a late spectator sees none.
+    let back = table.reconnect(other, &server, &code).await;
+    assert_eq!(back["rev"], 2);
+    assert!(back["state"]["forecast"].is_null());
+    let back = table.reconnect(holder, &server, &code).await;
+    assert_eq!(forecast_cards(&back["state"]), cards);
+    let (late_token, _) = server.spectate(&code, "Late").await;
+    let mut late = server.connect(&code, &late_token).await;
+    let mut late_log = Vec::new();
+    let joined = recv_logged(&mut late, "GameState", &mut late_log).await;
+    assert_eq!(joined["rev"], 2);
+    assert!(joined["state"]["forecast"].is_null());
+    table.settle().await;
+
+    // The holder commits an order; everyone else only learns that it happened.
+    let order = json!({ "type": "ForecastOrder", "order": reversed });
+    table.seats[holder].client.send(action_message(order)).await;
+    let (applied, watcher_applied) = table.applied().await;
+    assert_eq!(applied[0]["rev"], 3);
+    assert_eq!(applied[holder]["action"]["order"], json!(reversed));
+    for (i, msg) in applied.iter().chain([&watcher_applied]).enumerate() {
+        assert!(msg["state"]["forecast"].is_null(), "recipient {i}");
+        assert_eq!(
+            msg["state"]["plan"]["undoable"], 0,
+            "the order is never a step"
+        );
+        if i != holder {
+            assert_eq!(msg["action"]["order"], json!([]), "recipient {i}");
+            assert!(!shows_forecast(msg, &secrets), "recipient {i}: {msg}");
+        }
+    }
+
+    // After the barrier only later work can be taken back, and the reveal is never rewound.
+    let next_drive = drive_of(&applied[turn]["state"]);
+    table.seats[turn]
+        .client
+        .send(action_message(next_drive.clone()))
+        .await;
+    let (applied, _) = table.applied().await;
+    assert_eq!(applied[0]["rev"], 4);
+    assert_eq!(applied[turn]["state"]["plan"]["undoable"], 1);
+    table.seats[turn]
+        .client
+        .send(action_message(json!({ "type": "Undo" })))
+        .await;
+    let (applied, _) = table.applied().await;
+    assert_eq!(applied[0]["rev"], 5, "undo moves the revision forward");
+    assert_eq!(applied[0]["events"][0]["type"], "PlanUndone");
+    assert_eq!(applied[turn]["state"]["plan"]["undoable"], 0);
+    let nothing = table
+        .rejected(turn, action_message(json!({ "type": "Undo" })))
+        .await;
+    assert_eq!(
+        nothing["code"], "IllegalAction",
+        "undo cannot cross the reveal"
+    );
+
+    table.seats[turn]
+        .client
+        .send(action_message(next_drive))
+        .await;
+    table.applied().await;
+    table.seats[turn]
+        .client
+        .send(action_message(json!({ "type": "Reset" })))
+        .await;
+    let (applied, watcher_applied) = table.applied().await;
+    assert_eq!(applied[0]["rev"], 7);
+    assert_eq!(applied[0]["events"][0]["type"], "PlanReset");
+    assert_eq!(applied[0]["events"][0]["steps"], 1);
+    assert_eq!(applied[0]["events"][0]["barrier"]["kind"], "Forecast");
+    for (i, msg) in applied.iter().chain([&watcher_applied]).enumerate() {
+        assert!(
+            msg["state"]["forecast"].is_null(),
+            "no pre-reveal state returns ({i})"
+        );
+        assert!(
+            msg["state"]["player_discard"]
+                .to_string()
+                .contains("Forecast"),
+            "the played Forecast stays spent after Reset ({i})"
+        );
+    }
+    assert!(
+        !applied[holder]["state"]["players"][holder]["hand"]
+            .to_string()
+            .contains("Forecast"),
+        "Reset does not hand the Forecast card back"
+    );
+
+    // A very old revision after the reset still resends only the sender's own, current view.
+    let resend = table.stale(bystander, 2, json!({ "type": "Reset" })).await;
+    assert_eq!(resend["rev"], 7);
+    assert!(resend["state"]["forecast"].is_null());
+    assert_eq!(resend["state"]["plan"]["undoable"], 0);
+    let resend = table.stale(holder, 2, json!({ "type": "Reset" })).await;
+    assert!(
+        resend["state"]["forecast"].is_null(),
+        "the holder is not handed the cards again"
+    );
+    table.settle().await;
+    late_log.extend(late.drain(QUIET).await);
+
+    // Everything every non-holder received over the whole scenario stays free of the cards,
+    // and revisions never move backwards.
+    let watching: Vec<(String, &Vec<Value>)> = (0..table.seats.len())
+        .filter(|i| *i != holder)
+        .map(|i| (format!("seat {i}"), &table.logs[i]))
+        .chain([
+            ("spectator".to_string(), &table.watcher_log),
+            ("late spectator".to_string(), &late_log),
+        ])
+        .collect();
+    for (who, log) in &watching {
+        assert!(
+            log.len() >= 4,
+            "{who} received too little to prove anything"
+        );
+        for msg in log.iter() {
+            assert!(
+                !shows_forecast(msg, &secrets),
+                "{who} saw the Forecast: {msg}"
+            );
+        }
+    }
+    for (who, log) in table
+        .logs
+        .iter()
+        .enumerate()
+        .map(|(i, l)| (format!("seat {i}"), l))
+        .chain([("spectator".to_string(), &table.watcher_log)])
+    {
+        let mut last = 0;
+        for msg in log {
+            if let Some(rev) = msg["rev"].as_u64() {
+                assert!(rev >= last, "{who}: revision went backwards: {msg}");
+                if msg["type"] == "ActionApplied" {
+                    assert!(rev > last, "{who}: revision repeated: {msg}");
+                }
+                last = rev;
+            }
+        }
+    }
+    let holder_proofs = table.logs[holder]
+        .iter()
+        .filter(|m| shows_forecast(m, &secrets))
+        .count();
+    assert!(
+        holder_proofs >= 3,
+        "the holder did receive their cards ({holder_proofs})"
+    );
 }

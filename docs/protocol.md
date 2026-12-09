@@ -153,7 +153,12 @@ longer be undone, Reset goes back only to right after the Forecast, and the Fore
 itself is never undone. `ForecastOrder` is not a step. Other teammate events
 (Airlift, Government Grant, One Quiet Night, Resilient Population) are ordinary steps.
 Only the Forecast player sees `view.forecast`, and `ActionApplied.action` for a
-`ForecastOrder` has its `order` emptied for every recipient except the actor.
+`ForecastOrder` has its `order` emptied for every recipient except the actor. Every
+other path that sends a state (a `StaleState` resend, a reconnect, a spectator joining
+mid-Forecast, the broadcasts after Undo or Reset) builds it with the same per-viewer
+`view()`, so the revealed cards never reach anyone else and are never put back into a
+state that Undo or Reset could restore (`forecast_cards_stay_private_through_undo_reset_stale_and_reconnect_paths`
+in `pandemic-server/tests/ws.rs`).
 
 **PlayerView additions.**
 
