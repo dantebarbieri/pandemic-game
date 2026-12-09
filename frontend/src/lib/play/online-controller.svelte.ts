@@ -9,6 +9,7 @@ import { toasts } from './toasts.svelte.ts';
 import type { Difficulty, GameEvent, MapCity, PlayerAction, PlayerView } from './types';
 import {
 	RoomWsClient,
+	STALE_STATE_TOAST,
 	type ClientMessage,
 	type RoomLobbyState,
 	type ServerMessage,
@@ -30,6 +31,8 @@ export class OnlineController implements GameSource {
 	ended = $state<string | null>(null);
 	session: OnlineSession;
 
+	/** Revision of the newest game state received; `null` until one arrives. */
+	#rev: number | null = null;
 	#ws: RoomWsClient | null = null;
 	#batchId = 0;
 	#startAfterLobby = false;
@@ -202,14 +205,17 @@ export class OnlineController implements GameSource {
 			}
 			case 'GameState':
 				this.view = msg.state;
+				this.#rev = msg.rev;
 				break;
 			case 'GameStarted':
 				this.view = msg.state;
+				this.#rev = msg.rev;
 				this.batches = [];
 				this.#pushBatch(null, msg.events);
 				break;
 			case 'ActionApplied':
 				this.view = msg.state;
+				this.#rev = msg.rev;
 				this.#pushBatch(msg.player, msg.events);
 				break;
 			case 'PlayerJoined':
@@ -228,15 +234,21 @@ export class OnlineController implements GameSource {
 				this.#end(`You were removed from the room${msg.reason ? `: ${msg.reason}` : '.'}`);
 				break;
 			case 'Error':
-				toasts.error(msg.message || msg.code);
+				// The fresh GameState that follows a stale action resyncs the view and the revision.
+				toasts.error(msg.code === 'StaleState' ? STALE_STATE_TOAST : msg.message || msg.code);
 				break;
 			case 'Pong':
 				break;
 		}
 	}
 
+	/** Every action carries the revision of the newest state this client has seen. */
 	submit(action: PlayerAction) {
-		this.#send({ type: 'Action', action });
+		if (this.#rev === null) {
+			toasts.error('The game has not loaded yet. Try again in a moment.');
+			return;
+		}
+		this.#send({ type: 'Action', rev: this.#rev, action });
 	}
 
 	setDifficulty(difficulty: Difficulty) {

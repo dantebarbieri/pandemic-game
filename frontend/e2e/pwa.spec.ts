@@ -88,7 +88,7 @@ test('a local game is played offline and survives an offline reload', async ({ p
 	await expect(page.getByTestId('offline-banner')).toBeVisible();
 
 	const turn = await turnNumber(page);
-	await page.getByRole('button', { name: 'End actions early' }).click();
+	await page.getByRole('button', { name: 'End turn' }).click();
 	await finishTurn(page, turn);
 	const after = await turnNumber(page);
 

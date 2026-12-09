@@ -68,6 +68,7 @@ built from real WASM views (fixed seeds, real legal actions, a few edited counte
 | `epidemic` | Draw, increase, infect, intensify. |
 | `cure`, `eradicated` | A cure discovered / a disease eradicated. |
 | `won`, `lost-outbreaks`, `lost-cubes`, `lost-deck` | The four end-of-game outcomes. |
+| `planning`, `forecast-barrier`, `victory-pending` | Turn planning: two steps with undo history (playable); a Forecast barrier (playable); all four cures found and the win waiting to be claimed (scripted: Undo and Claim victory switch between prepared views). |
 
 Query parameters: `autoplay=1` shows the "before" state and feeds the event batch in after
 about half a second, so effects play live; `clean=1` hides the lab toolbar. Event scenes have a
@@ -90,6 +91,34 @@ game seed is injected by stubbing the two-word `crypto.getRandomValues` draw tha
 `.captures/` and `test-results/` are git-ignored. Playwright's output must stay in `test-results/`: Vite's
 watcher skips that folder, while trace snapshots (`.html`) anywhere else under the project would
 trigger full page reloads in every open page.
+
+## Turn planning: Undo, Reset, End turn
+
+Nothing in the action phase is final until the player ends the turn. After the fourth action the
+board stays in the planning step (0 actions left) and **End turn** is the only way on; it is the
+commit, and the draw, epidemic and infection steps run only then. When all four cures are found
+the button reads **Claim victory** and ends the game with no further draws.
+
+- **Undo** (`Ctrl/Cmd+Z`, ignored while typing in a field or while a dialog is open) takes back the
+  newest step; its label names that step. The active player, or whoever made the newest step
+  (a teammate's event), may use it.
+- **Reset** (no shortcut) goes back to the start of the turn after an inline "Reset turn? Confirm /
+  Keep plan" step. A Forecast reveals hidden cards, so it locks everything before it: Undo stops
+  there and Reset reads "Reset to after Forecast".
+- Both buttons are always shown while planning, disabled with a visible reason when unavailable
+  (nothing to undo, locked by a reveal, pending request, Forecast being ordered, committed, not
+  your step/turn). Availability comes only from the authoritative `legal` list.
+- Pressing End turn sets a local commit lock (`src/lib/game/plan.ts`) that disables Undo, Reset and
+  the shortcut at once and keeps them disabled through the draw/infection animations; it lifts
+  when the new state has settled, or when the commit was refused.
+- `PlanUndone`/`PlanReset` events mean "state restored": the animation director snaps to the new
+  state (no replay of movement or draws) with a brief rewind flash, static under reduced motion.
+
+Online, every `Action` frame carries the `rev` of the latest `GameState`/`GameStarted`/
+`ActionApplied`. A stale `rev` is answered with `Error{StaleState}` plus a fresh `GameState`: the
+client shows "The board changed: check it and try again" and the new view replaces the old one;
+nothing is queued while disconnected. A local save made under older turn rules (`GameHistory.rules`
+is now 2) fails to replay; it is cleared and the setup screen explains why.
 
 ## Map projections
 

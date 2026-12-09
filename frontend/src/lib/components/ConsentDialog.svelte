@@ -12,9 +12,11 @@
 		names: readonly string[];
 		onapprove: () => void;
 		ondecline: () => void;
+		/** False when the engine will not accept Approve (the giver does not hold the card). */
+		canApprove?: boolean;
 	}
 
-	let { pending, ctx, names, onapprove, ondecline }: Props = $props();
+	let { pending, ctx, names, onapprove, ondecline, canApprove = true }: Props = $props();
 </script>
 
 <Modal title="Approval needed" dismissible={false} size="sm">
@@ -25,14 +27,28 @@
 		<strong>{seatName(names, pending.requester)}</strong> would like to
 		{describeAction(pending.action, ctx)}.
 	</p>
-	<p class="muted">Declining costs nothing; the request is simply dropped.</p>
+	{#if canApprove}
+		<p class="muted">Declining costs nothing; the request is simply dropped.</p>
+	{:else}
+		<p class="warn" role="status" data-testid="approve-unavailable">
+			You can’t approve this: you don’t hold that card. Decline to drop the request.
+		</p>
+	{/if}
 	{#snippet actions()}
 		<button type="button" class="btn danger" onclick={ondecline}><Icon name="x" size={16} /> Decline</button>
-		<button type="button" class="btn primary" onclick={onapprove}><Icon name="check" size={16} /> Approve</button>
+		{#if canApprove}
+			<button type="button" class="btn primary" onclick={onapprove}><Icon name="check" size={16} /> Approve</button>
+		{/if}
 	{/snippet}
 </Modal>
 
 <style>
+	.warn {
+		margin: 0;
+		font-weight: 650;
+		color: var(--warn);
+	}
+
 	.lead-ic {
 		display: inline-grid;
 		place-items: center;

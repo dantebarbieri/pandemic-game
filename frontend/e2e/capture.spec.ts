@@ -307,11 +307,11 @@ for (const device of ['desktop', 'mobile'] as const) {
 		for (let left = 2; left >= 0; left--) {
 			await actions.getByRole('button', { name: /^Treat .*cubes? here/ }).click();
 			if (left > 0) await expect(actions.getByText(new RegExp(`${left} actions? left`))).toBeVisible();
-			else await expect(actions.getByRole('button', { name: /continue to draw cards/i })).toBeVisible();
+			else await expect(actions.getByRole('button', { name: 'End turn' })).toBeVisible();
 			await pause(1100);
 		}
 
-		await actions.getByRole('button', { name: /continue to draw cards/i }).click();
+		await actions.getByRole('button', { name: 'End turn' }).click();
 		await pause(1500);
 		await revealIfHandoff(page);
 		await finishTurn(page, turn);

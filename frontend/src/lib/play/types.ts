@@ -70,7 +70,9 @@ export type PlayerAction =
 	| { type: 'Decline' }
 	| { type: 'CancelRequest' }
 	| { type: 'ForecastOrder'; order: CityId[] }
-	| { type: 'PassWindow' };
+	| { type: 'PassWindow' }
+	| { type: 'Undo' }
+	| { type: 'Reset' };
 
 export type ActionOf<T extends PlayerAction['type']> = Extract<PlayerAction, { type: T }>;
 
@@ -113,6 +115,8 @@ export type GameEvent =
 	| { type: 'RequestDeclined' }
 	| { type: 'RequestCancelled' }
 	| { type: 'Skipped'; what: string }
+	| { type: 'PlanUndone'; by: PlayerId; actor: PlayerId; action: PlayerAction }
+	| { type: 'PlanReset'; by: PlayerId; steps: number; barrier: PlanBarrier | null }
 	| { type: 'Won' }
 	| { type: 'Lost'; reason: LossReason };
 
@@ -123,6 +127,20 @@ export type Waiting =
 	| { type: 'Window'; kind: WindowKind; players: PlayerId[] }
 	| { type: 'Forecast'; player: PlayerId }
 	| { type: 'Finished'; outcome: Outcome };
+
+/** Why earlier steps of the plan can no longer be undone. */
+export interface PlanBarrier {
+	actor: PlayerId;
+	kind: 'Forecast';
+}
+
+export interface PlanView {
+	/** Steps the active turn could still take back. */
+	undoable: number;
+	barrier: PlanBarrier | null;
+	/** The step the next Undo would reverse. */
+	next_undo: { actor: PlayerId; action: PlayerAction } | null;
+}
 
 export type ErrorKind =
 	| 'GameOver'
@@ -198,6 +216,9 @@ export interface PlayerView {
 	/** The revealed Forecast cards, top first; only for the player rearranging them. */
 	forecast: CityId[] | null;
 	outcome: Outcome | null;
+	plan: PlanView;
+	/** All four cures are found but the win is only final once the active player ends the turn. */
+	victory_pending: boolean;
 	legal: PlayerAction[];
 	event_offers: EventOffer[];
 }

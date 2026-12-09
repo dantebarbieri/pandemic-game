@@ -207,7 +207,7 @@
 
 	@media (max-width: 520px) {
 		.act {
-			min-height: 2.7rem;
+			min-height: 2.75rem;
 			font-size: 0.92rem;
 			padding-right: 0.8rem;
 		}

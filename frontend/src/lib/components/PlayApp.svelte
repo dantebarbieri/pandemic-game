@@ -485,6 +485,9 @@
 			<button type="button" class="btn primary" onclick={leaveLocal}>Back</button>
 		</section>
 	{:else if ctrl.phase === 'setup'}
+		{#if ctrl.notice}
+			<p class="notice" role="status" data-testid="old-save-notice">{ctrl.notice}</p>
+		{/if}
 		<LocalSetup initial={loadLocalSetup()} onstart={startLocalGame} />
 		<p class="center"><button type="button" class="btn ghost" onclick={leaveLocal}>Back</button></p>
 	{:else if ctrl.view}
@@ -717,6 +720,16 @@
 	.side-panel p {
 		margin: 0;
 		font-size: 0.92rem;
+	}
+
+	.notice {
+		margin: 0 auto 0.8rem;
+		max-width: 40rem;
+		padding: 0.6rem 0.9rem;
+		border-radius: var(--radius-sm);
+		border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border));
+		background: color-mix(in srgb, var(--warn) 12%, var(--bg-elev));
+		font-weight: 600;
 	}
 
 	.center {

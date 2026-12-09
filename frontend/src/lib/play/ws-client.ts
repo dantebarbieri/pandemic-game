@@ -42,6 +42,11 @@ export interface RoomLobbyState {
 	last_outcome: Outcome | null;
 }
 
+/** `StaleState`: the action was made against an older state, nothing was applied. */
+export type ServerErrorCode = 'BadRequest' | 'NotHost' | 'StaleState';
+
+export const STALE_STATE_TOAST = 'The board changed \u2014 check it and try again';
+
 export type ClientMessage =
 	| { type: 'SetDifficulty'; difficulty: Difficulty }
 	| { type: 'SetOpenHands'; open_hands: boolean | null }
@@ -51,17 +56,19 @@ export type ClientMessage =
 	| { type: 'KickSpectator'; idx: number }
 	| { type: 'PromoteHost'; slot: number }
 	| { type: 'StartGame' }
-	| { type: 'Action'; action: PlayerAction }
+	/** `rev` is the revision of the newest state the client has seen; the server rejects a stale one. */
+	| { type: 'Action'; rev: number; action: PlayerAction }
 	| { type: 'PlayAgain' }
 	| { type: 'ReturnToLobby' }
 	| { type: 'Ping' };
 
 export type ServerMessage =
 	| { type: 'RoomState'; state: RoomLobbyState }
-	| { type: 'GameState'; state: PlayerView }
-	| { type: 'GameStarted'; events: GameEvent[]; state: PlayerView }
+	| { type: 'GameState'; rev: number; state: PlayerView }
+	| { type: 'GameStarted'; rev: number; events: GameEvent[]; state: PlayerView }
 	| {
 			type: 'ActionApplied';
+			rev: number;
 			player: PlayerId;
 			action: PlayerAction;
 			events: GameEvent[];
@@ -71,7 +78,7 @@ export type ServerMessage =
 	| { type: 'PlayerLeft'; player_index: number }
 	| { type: 'PlayerReconnected'; player_index: number }
 	| { type: 'Kicked'; reason: string }
-	| { type: 'Error'; code: string; message: string }
+	| { type: 'Error'; code: ServerErrorCode | (string & {}); message: string }
 	| { type: 'Pong' };
 
 export type WsStatus = 'connecting' | 'open' | 'closed' | 'error';

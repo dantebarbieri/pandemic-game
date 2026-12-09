@@ -102,6 +102,25 @@ for (const size of SIZES) {
 			}
 		});
 
+		test('the planning panel, with Undo and the Reset confirm open, fits and is tappable', async ({ page }) => {
+			await startLocalGame(page, { seed: 31 });
+			await setMotion(page, 'reduced');
+			const actions = page.getByRole('region', { name: 'Actions' });
+			await actions.getByRole('button', { name: 'Move…' }).tap();
+			const dialog = page.getByRole('dialog');
+			await dialog.getByRole('button', { name: /drive or ferry|^Drive/i }).first().tap();
+			await expect(actions.getByText(/3 actions left/)).toBeVisible();
+			await actions.getByRole('button', { name: /^Reset to/ }).tap();
+			await expect(actions.getByText('Reset turn?')).toBeVisible();
+			await noSidewaysScroll(page);
+			expect(await smallTargets(page)).toEqual([]);
+			for (const name of ['Confirm', 'Keep plan']) {
+				expect(await isTappable(actions.getByRole('button', { name }))).toBe(true);
+			}
+			await actions.getByRole('button', { name: 'Keep plan' }).tap();
+			expect(await isTappable(actions.getByRole('button', { name: /^Undo/ }))).toBe(true);
+		});
+
 		test('a dialog fits the viewport and can be closed with a finger', async ({ page }) => {
 			await startLocalGame(page, { seed: 31 });
 			await page.getByRole('button', { name: 'Move…' }).tap();

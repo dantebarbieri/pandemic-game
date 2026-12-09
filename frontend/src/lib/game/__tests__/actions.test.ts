@@ -34,7 +34,7 @@ describe('groupLegal', () => {
 		expect(g.moves).toHaveLength(1);
 		expect(g.treats).toHaveLength(1);
 		expect(g.builds).toHaveLength(1);
-		expect(g.canEndActions).toBe(true);
+		expect(g.canEnd).toBe(true);
 		expect(g.canPassWindow).toBe(true);
 		expect(g.canApprove).toBe(true);
 		expect(g.canDecline).toBe(false);
@@ -44,7 +44,7 @@ describe('groupLegal', () => {
 	it('is empty for an empty list', () => {
 		const g = groupLegal([]);
 		expect(g.moves).toEqual([]);
-		expect(g.canEndActions).toBe(false);
+		expect(g.canEnd).toBe(false);
 		expect(g.forecastOrder).toBeNull();
 	});
 });

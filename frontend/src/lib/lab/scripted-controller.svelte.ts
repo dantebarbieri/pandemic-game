@@ -88,6 +88,17 @@ export class ScriptedController implements GameSource {
 		if (!scene) return;
 		this.submitted = [...this.submitted, action];
 		const engine = scene.engine;
+		const scripted = scene.script?.[action.type];
+		if (!engine && scripted) {
+			this.lastEvents = scripted.events;
+			this.batches = appendBatch(this.batches, {
+				id: nextBatchId(this.batches),
+				actor: scene.seat,
+				events: scripted.events
+			});
+			this.view = scripted.view;
+			return;
+		}
 		if (!engine || this.view === null) {
 			toasts.info('Lab scene: this state is scripted, so actions are not applied.');
 			return;

@@ -28,6 +28,8 @@ export class LocalController implements GameSource {
 	/** Seat the device must be handed to before anything private is shown. */
 	handoff = $state<number | null>(null);
 	restored = $state(false);
+	/** Shown on the setup screen when an old save had to be thrown away. */
+	notice = $state<string | null>(null);
 
 	#wasm: WasmApi | null = null;
 	#engine: LocalEngine | null = null;
@@ -68,8 +70,11 @@ export class LocalController implements GameSource {
 				this.#showSeat(awaitedSeat(first.waiting), this.#isPrivate(first));
 				this.phase = 'playing';
 				return;
-			} catch {
+			} catch (e) {
 				clearLocalSave();
+				const why = e instanceof Error ? e.message : String(e);
+				this.notice = `Your saved game could not be resumed and was cleared (${why}). Start a new game below.`;
+				toasts.error(this.notice);
 			}
 		}
 		this.phase = 'setup';

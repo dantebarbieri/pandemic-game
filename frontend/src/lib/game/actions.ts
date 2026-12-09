@@ -30,7 +30,9 @@ export interface LegalGroups {
 	takeEvents: ActionOf<'TakeEvent'>[];
 	discards: ActionOf<'Discard'>[];
 	forecastOrder: ActionOf<'ForecastOrder'> | null;
-	canEndActions: boolean;
+	canEnd: boolean;
+	canUndo: boolean;
+	canReset: boolean;
 	canApprove: boolean;
 	canDecline: boolean;
 	canCancel: boolean;
@@ -47,7 +49,9 @@ export function groupLegal(legal: readonly PlayerAction[]): LegalGroups {
 		takeEvents: [],
 		discards: [],
 		forecastOrder: null,
-		canEndActions: false,
+		canEnd: false,
+		canUndo: false,
+		canReset: false,
 		canApprove: false,
 		canDecline: false,
 		canCancel: false,
@@ -80,7 +84,13 @@ export function groupLegal(legal: readonly PlayerAction[]): LegalGroups {
 				g.forecastOrder = a;
 				break;
 			case 'EndActions':
-				g.canEndActions = true;
+				g.canEnd = true;
+				break;
+			case 'Undo':
+				g.canUndo = true;
+				break;
+			case 'Reset':
+				g.canReset = true;
 				break;
 			case 'Approve':
 				g.canApprove = true;

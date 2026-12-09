@@ -15,6 +15,8 @@ class FxPlayer {
 	pending = $state.raw<readonly Cue[]>([]);
 	/** Cues running right now. */
 	active = $state.raw<readonly Cue[]>([]);
+	/** Counts snap-backs (undo/reset), so the board can show a brief cue. */
+	rewind = $state(0);
 
 	#director = new Director();
 	#timer: ReturnType<typeof setTimeout> | null = null;
@@ -42,6 +44,14 @@ class FxPlayer {
 	/** Play a batch of events once; later offers of the same array are ignored. */
 	offer(events: readonly GameEvent[], ctx: TimelineContext): void {
 		if (events.length === 0 || this.#director.hasSeen(events)) return;
+		// An undo or reset restores an earlier state: snap to it, never replay anything forward.
+		if (events.some((e) => e.type === 'PlanUndone' || e.type === 'PlanReset')) {
+			this.#director.skip();
+			this.#director.markSeen(events);
+			this.#sync();
+			this.rewind += 1;
+			return;
+		}
 		const quiet = events.some((e) => e.type === 'GameStarted') || (typeof document !== 'undefined' && document.hidden);
 		if (quiet) {
 			this.#director.markSeen(events);

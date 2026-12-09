@@ -1,7 +1,16 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
 /** Scenes without an event batch: the final state is shown as soon as the page is ready. */
-export const STATIC_SCENES = ['lobby', 'local-setup', 'board', 'hand', 'discard'] as const;
+export const STATIC_SCENES = [
+	'lobby',
+	'local-setup',
+	'board',
+	'hand',
+	'discard',
+	'planning',
+	'forecast-barrier',
+	'victory-pending'
+] as const;
 /** Scenes that deliver an event batch, so the effects can be watched with `autoplay=1`. */
 export const EVENT_SCENES = [
 	'outbreak',
@@ -141,10 +150,12 @@ export async function turnNumber(page: Page): Promise<number> {
  */
 export async function finishTurn(page: Page, from: number): Promise<void> {
 	const pass = page.getByRole('button', { name: 'Pass', exact: true });
+	const end = page.getByRole('button', { name: /^(End turn|Claim victory)$/ });
 	await expect
 		.poll(
 			async () => {
 				await revealIfHandoff(page);
+				if (await end.isVisible()) await end.click();
 				if (await pass.isVisible()) await pass.click();
 				return turnNumber(page);
 			},

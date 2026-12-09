@@ -11,42 +11,71 @@ const CODE = 'ABCD';
 interface RawGame {
 	view(viewer: number): string;
 	start_events(viewer: number): string;
+	apply(actor: number, action_json: string, viewer: number): string;
+	revision(): number;
 }
 
 let ready = false;
-function engine(): RawGame {
+function engine(seed: number): RawGame {
 	if (!ready) {
 		const bytes = readFileSync(fileURLToPath(new URL('../src/lib/pkg/pandemic_wasm_bg.wasm', import.meta.url)));
 		(glue as unknown as { initSync(o: { module: Uint8Array }): void }).initSync({ module: bytes });
 		ready = true;
 	}
 	const Game = (glue as unknown as { WasmGame: new (c: string) => RawGame }).WasmGame;
-	return new Game(JSON.stringify({ players: 2, difficulty: 'Introductory', seed: '777', open_hands: true }));
+	return new Game(JSON.stringify({ players: 2, difficulty: 'Introductory', seed: String(seed), open_hands: true }));
 }
 
 export interface FakeRoom {
 	/** While false, every socket attempt is closed at once, like an unreachable server. */
 	up: boolean;
 	/** Frames the page sent, in order (Ping frames excluded). */
-	received: { type: string }[];
+	received: { type: string; rev?: number; action?: { type: string } }[];
 	/** Sockets opened so far. */
 	connections: number;
 	/** Close the live socket, as a dropped connection would. */
 	drop(): void;
+	/** Apply an action as the other seat (a teammate), pushing the result to the page. */
+	teammate(action: unknown): void;
+	/** Revision the room is at (what the next accepted action must carry). */
+	rev(): number;
+	/** Pretend the board moved on without the page knowing: the next page action will be stale. */
+	bumpSilently(): void;
 }
 
-export async function installFakeRoom(page: Page): Promise<FakeRoom> {
-	const game = engine();
+export async function installFakeRoom(page: Page, seed = 777): Promise<FakeRoom> {
+	const game = engine(seed);
 	const probe = JSON.parse(game.view(0)) as { turn: number };
 	const seat = probe.turn;
-	const view = JSON.parse(game.view(seat));
 	const events = JSON.parse(game.start_events(seat));
+	let rev = 1;
 
 	const room: FakeRoom = {
 		up: true,
 		received: [],
 		connections: 0,
-		drop: () => live?.close()
+		drop: () => live?.close(),
+		teammate: (action) => {
+			const other = 1 - seat;
+			const reply = JSON.parse(game.apply(other, JSON.stringify(action), seat));
+			if (reply.ok) {
+				rev++;
+				live?.send(
+					JSON.stringify({
+						type: 'ActionApplied',
+						rev,
+						player: other,
+						action,
+						events: reply.events,
+						state: JSON.parse(game.view(seat))
+					})
+				);
+			}
+		},
+		rev: () => rev,
+		bumpSilently: () => {
+			rev++;
+		}
 	};
 	let live: WebSocketRoute | null = null;
 
@@ -66,8 +95,31 @@ export async function installFakeRoom(page: Page): Promise<FakeRoom> {
 		room.connections++;
 		live = ws;
 		ws.onMessage((raw) => {
-			const msg = JSON.parse(String(raw)) as { type: string };
-			if (msg.type !== 'Ping') room.received.push(msg);
+			const msg = JSON.parse(String(raw)) as { type: string; rev?: number; action?: { type: string } };
+			if (msg.type === 'Ping') return;
+			room.received.push(msg);
+			if (msg.type !== 'Action') return;
+			if (msg.rev !== rev) {
+				ws.send(JSON.stringify({ type: 'Error', code: 'StaleState', message: 'stale' }));
+				ws.send(JSON.stringify({ type: 'GameState', rev, state: JSON.parse(game.view(seat)) }));
+				return;
+			}
+			const reply = JSON.parse(game.apply(seat, JSON.stringify(msg.action), seat));
+			if (!reply.ok) {
+				ws.send(JSON.stringify({ type: 'Error', code: 'BadRequest', message: reply.error.message ?? 'rejected' }));
+				return;
+			}
+			rev++;
+			ws.send(
+				JSON.stringify({
+					type: 'ActionApplied',
+					rev,
+					player: seat,
+					action: msg.action,
+					events: reply.events,
+					state: JSON.parse(game.view(seat))
+				})
+			);
 		});
 		ws.onClose(() => {
 			if (live === ws) live = null;
@@ -94,7 +146,7 @@ export async function installFakeRoom(page: Page): Promise<FakeRoom> {
 				}
 			})
 		);
-		ws.send(JSON.stringify({ type: 'GameStarted', events, state: view }));
+		ws.send(JSON.stringify({ type: 'GameStarted', rev, events, state: JSON.parse(game.view(seat)) }));
 	});
 	return room;
 }

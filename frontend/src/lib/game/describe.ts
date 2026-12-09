@@ -76,5 +76,78 @@ export function describeAction(action: PlayerAction, ctx: LogContext): string {
 			return 'put the Forecast cards back';
 		case 'PassWindow':
 			return 'pass';
+		case 'Undo':
+			return 'take back the last step';
+		case 'Reset':
+			return 'reset the turn';
+	}
+}
+
+/** Short past-tense wording for a step that was taken (or can be taken back), e.g. "drove to Atlanta". */
+export function describeStep(action: PlayerAction, ctx: LogContext, actorSeat?: number): string {
+	const c = ctx.city;
+	const s = ctx.seat;
+	switch (action.type) {
+		case 'Move': {
+			const mv = action.mv;
+			const other = action.target !== actorSeat && actorSeat !== undefined ? ` (${s(action.target)}\u2019s pawn)` : '';
+			const verb =
+				mv.type === 'Drive'
+					? 'drove'
+					: mv.type === 'Direct'
+						? 'flew direct'
+						: mv.type === 'Charter'
+							? 'took a charter flight'
+							: mv.type === 'Shuttle'
+								? 'took a shuttle flight'
+								: mv.type === 'Join'
+									? 'joined another pawn'
+									: 'flew (operations)';
+			return `${verb} to ${c(mv.to)}${other}`;
+		}
+		case 'BuildStation':
+			return 'built a research station';
+		case 'Treat':
+			return `treated ${diseaseName(action.color).toLowerCase()}`;
+		case 'ShareKnowledge':
+			return `shared the ${c(action.city)} card (${s(action.giver)} to ${s(action.receiver)})`;
+		case 'DiscoverCure':
+			return `discovered the ${diseaseName(action.color).toLowerCase()} cure`;
+		case 'TakeEvent':
+			return `set aside ${eventName(action.event)}`;
+		case 'PlayEvent': {
+			const p = action.play;
+			switch (p.type) {
+				case 'Airlift':
+					return `airlifted ${s(p.target)} to ${c(p.to)}`;
+				case 'Forecast':
+					return 'played Forecast';
+				case 'GovernmentGrant':
+					return `built a station in ${c(p.to)} (Government Grant)`;
+				case 'OneQuietNight':
+					return 'played One Quiet Night';
+				case 'ResilientPopulation':
+					return `played Resilient Population on ${c(p.city)}`;
+			}
+			return 'played an event';
+		}
+		case 'Discard':
+			return `discarded ${cardText(action.card, ctx)}`;
+		case 'ForecastOrder':
+			return 'reordered the Forecast cards';
+		case 'EndActions':
+			return 'ended the turn';
+		case 'Approve':
+			return 'approved the request';
+		case 'Decline':
+			return 'declined the request';
+		case 'CancelRequest':
+			return 'withdrew the request';
+		case 'PassWindow':
+			return 'passed';
+		case 'Undo':
+			return 'took back a step';
+		case 'Reset':
+			return 'reset the turn';
 	}
 }

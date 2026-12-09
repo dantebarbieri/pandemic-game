@@ -14,7 +14,7 @@ test.describe('local game', () => {
 		const actions = page.getByRole('region', { name: 'Actions' });
 		await expect(actions.getByText(/4 actions left/)).toBeVisible();
 		const turn = await turnNumber(page);
-		await actions.getByRole('button', { name: /end actions early/i }).click();
+		await actions.getByRole('button', { name: 'End turn' }).click();
 		await finishTurn(page, turn);
 		await revealIfHandoff(page);
 		// The next turn belongs to somebody else and starts with a full set of actions.

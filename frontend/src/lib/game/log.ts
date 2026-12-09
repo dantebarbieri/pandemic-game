@@ -2,6 +2,7 @@
 
 import type { CityId, GameEvent, PlayerCard } from '#lib/play/types.ts';
 import { diseaseName, eventName, lossText } from '#lib/game/info.ts';
+import { describeStep } from '#lib/game/describe.ts';
 
 export type LogTone = 'info' | 'turn' | 'good' | 'bad' | 'warn';
 
@@ -135,6 +136,18 @@ export function describeEvent(ev: GameEvent, ctx: LogContext): LogLine {
 			};
 		case 'Won':
 			return { text: 'All four diseases are cured. The team wins!', tone: 'good' };
+		case 'PlanUndone': {
+			const by = ev.by === ev.actor ? '' : ` (undone by ${s(ev.by)})`;
+			return {
+				text: `${s(ev.actor)} took back: ${describeStep(ev.action, ctx, ev.actor)}${by}.`,
+				tone: 'warn'
+			};
+		}
+		case 'PlanReset':
+			return {
+				text: `${s(ev.by)} reset ${ev.steps} step${ev.steps === 1 ? '' : 's'}${ev.barrier ? ' (back to just after the Forecast)' : ''}.`,
+				tone: 'warn'
+			};
 		case 'Lost':
 			return { text: `The team loses. ${lossText(ev.reason)}`, tone: 'bad' };
 	}

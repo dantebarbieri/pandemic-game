@@ -84,7 +84,7 @@ describe('real wasm: local game', () => {
 		expect(cubes).toBe(18);
 		expect(view.waiting).toEqual({ type: 'Actions', player: view.turn });
 		expect(view.actions_left).toBe(4);
-		expect(groupLegal(game.view(view.turn).legal).canEndActions).toBe(true);
+		expect(groupLegal(game.view(view.turn).legal).canEnd).toBe(true);
 		expect(game.startEvents(0).some((e) => e.type === 'GameStarted')).toBe(true);
 		game.dispose();
 	});

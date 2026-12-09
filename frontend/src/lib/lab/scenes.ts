@@ -2,7 +2,8 @@
 // legal actions with a seeded bot; the event-driven scenes then edit a copy of one such view and
 // pair it with a hand-written event batch, so animations can be replayed on demand.
 
-import type { LogBatch } from '#lib/game/log.ts';
+import { appendBatch, type LogBatch } from '#lib/game/log.ts';
+import { awaitedSeat } from '#lib/play/seating.ts';
 import {
 	LocalEngine,
 	loadMap,
@@ -13,6 +14,7 @@ import type {
 	GameConfig,
 	GameEvent,
 	MapCity,
+	PlayerAction,
 	PlayerView
 } from '#lib/play/types.ts';
 import { HAND_LIMIT } from '#lib/play/types.ts';
@@ -48,7 +50,10 @@ export const SCENE_NAMES = [
 	'won',
 	'lost-outbreaks',
 	'lost-cubes',
-	'lost-deck'
+	'lost-deck',
+	'planning',
+	'forecast-barrier',
+	'victory-pending'
 ] as const;
 export type SceneName = (typeof SCENE_NAMES)[number];
 
@@ -78,7 +83,19 @@ export const SCENE_INFO: Record<SceneName, { title: string; description: string 
 	won: { title: 'Victory', description: 'The fourth cure is found.' },
 	'lost-outbreaks': { title: 'Defeat: outbreaks', description: 'The eighth outbreak.' },
 	'lost-cubes': { title: 'Defeat: cubes', description: 'No Red cubes left to place.' },
-	'lost-deck': { title: 'Defeat: deck', description: 'The player deck cannot be drawn from.' }
+	'lost-deck': { title: 'Defeat: deck', description: 'The player deck cannot be drawn from.' },
+	planning: {
+		title: 'Planning with undo history',
+		description: 'Two drives planned: Undo, Reset and End turn are available. Real engine, playable.'
+	},
+	'forecast-barrier': {
+		title: 'Forecast barrier',
+		description: 'A Forecast was played, then a drive: earlier steps are locked. Real engine, playable.'
+	},
+	'victory-pending': {
+		title: 'Victory pending',
+		description: 'All four cures found; Claim victory ends the game, Undo takes the cure back. Scripted.'
+	}
 };
 
 export interface GameScene {
@@ -97,6 +114,8 @@ export interface GameScene {
 	seat: number;
 	/** Live engine for scenes that are pure play: actions can be applied for real. */
 	engine: LocalEngine | null;
+	/** Scripted answers for scenes without an engine: the next view (and events) per action type. */
+	script: Partial<Record<PlayerAction['type'], { view: PlayerView; events: GameEvent[] }>> | null;
 }
 
 export interface PageScene {
@@ -228,8 +247,115 @@ function liveScene(name: SceneName, played: Played, names: string[]): GameScene 
 		events: [],
 		history: played.batches,
 		seat: played.seat,
-		engine: played.engine
+		engine: played.engine,
+		script: null
 	};
+}
+
+// ----- Turn planning ---------------------------------------------------------------------
+
+function seatOfEngine(engine: LocalEngine): number {
+	const seat = awaitedSeat(engine.view(null).waiting);
+	if (seat === null) throw new Error('the scene game is already over');
+	return seat;
+}
+
+function step(engine: LocalEngine, batches: LogBatch[], action: PlayerAction): LogBatch[] {
+	const seat = seatOfEngine(engine);
+	const reply = engine.apply(seat, action, null);
+	if (!reply.ok) throw new Error(`scene step failed: ${reply.error.message}`);
+	return appendBatch(batches, { id: nextBatchId(batches), actor: seat, events: reply.events });
+}
+
+function firstDrive(engine: LocalEngine): PlayerAction {
+	const seat = seatOfEngine(engine);
+	const drive = engine
+		.view(seat)
+		.legal.find((a) => a.type === 'Move' && a.target === seat && a.mv.type === 'Drive');
+	if (!drive) throw new Error('scene: no drive available');
+	return drive;
+}
+
+export const PLANNING_SEED = '5';
+
+/** Two players, open hands: two drives are planned, so Undo and Reset both have history. */
+export function playPlanning(wasm: WasmApi, seed = PLANNING_SEED): Played {
+	const { engine, batches: first } = start(wasm, { players: 2, difficulty: 'Introductory', seed, open_hands: true });
+	let batches = first;
+	for (let i = 0; i < 2; i++) batches = step(engine, batches, firstDrive(engine));
+	const seat = seatOfEngine(engine);
+	return { engine, seat, view: engine.view(seat), batches };
+}
+
+/** The first seed (searching upwards) whose active player starts the turn holding Forecast. */
+export function playForecastBarrier(wasm: WasmApi): Played {
+	for (let n = 1; n <= 400; n++) {
+		const { engine, batches: first } = start(wasm, {
+			players: 2,
+			difficulty: 'Introductory',
+			seed: String(n),
+			open_hands: true
+		});
+		const seat = seatOfEngine(engine);
+		const offer = engine.view(seat).event_offers.find((o) => o.event === 'Forecast');
+		if (!offer) {
+			engine.dispose();
+			continue;
+		}
+		let batches = step(engine, first, { type: 'PlayEvent', play: { type: 'Forecast' }, source: offer.source });
+		const order = engine.view(seat).legal.find((a) => a.type === 'ForecastOrder');
+		if (!order) throw new Error('scene: Forecast did not ask for an order');
+		batches = step(engine, batches, order);
+		batches = step(engine, batches, firstDrive(engine));
+		return { engine, seat, view: engine.view(seat), batches };
+	}
+	throw new Error('scene "forecast-barrier": no seed with Forecast in the opening hand');
+}
+
+/** All four cures found, win not claimed yet. Scripted: Undo and Claim victory move between views. */
+function victoryPending(wasm: WasmApi, map: readonly MapCity[]): GameScene {
+	const base = playBoard(wasm);
+	try {
+		const seat = base.seat;
+		const undone = cloneView(base.view);
+		undone.cities[undone.players[seat].location].station = true;
+		undone.cures = ['Cured', 'Cured', 'Cured', 'Uncured'];
+		undone.outbreaks = Math.min(undone.outbreaks, 3);
+		const cards = giveCureHand(undone, map, seat, 'Red');
+		undone.victory_pending = false;
+		undone.plan = { undoable: 0, barrier: null, next_undo: null };
+		undone.legal = [{ type: 'EndActions' }];
+
+		const pending = cloneView(undone);
+		discardCityCards(pending, seat, cards);
+		pending.cures = ['Cured', 'Cured', 'Cured', 'Cured'];
+		pending.actions_left = 3;
+		pending.victory_pending = true;
+		const cure: PlayerAction = { type: 'DiscoverCure', color: 'Red', cards };
+		pending.plan = { undoable: 1, barrier: null, next_undo: { actor: seat, action: cure } };
+		pending.legal = [{ type: 'Undo' }, { type: 'Reset' }, { type: 'EndActions' }];
+
+		const won = draft(pending, map);
+		winGame(won);
+		won.view.plan = { undoable: 0, barrier: null, next_undo: null };
+		return {
+			kind: 'game',
+			name: 'victory-pending',
+			names: NAMES,
+			before: pending,
+			after: pending,
+			events: [],
+			history: base.batches,
+			seat,
+			engine: null,
+			script: {
+				Undo: { view: undone, events: [{ type: 'PlanUndone', by: seat, actor: seat, action: cure }] },
+				EndActions: { view: won.view, events: won.events }
+			}
+		};
+	} finally {
+		base.engine.dispose();
+	}
 }
 
 // ----- Event-driven scenes: edited copies of the board view ------------------------------
@@ -381,6 +507,9 @@ export function buildScene(name: SceneName, wasm: WasmApi): Scene {
 	if (name === 'board') return liveScene(name, playBoard(wasm), NAMES);
 	if (name === 'hand') return liveScene(name, playHand(wasm), NAMES.slice(0, 3));
 	if (name === 'discard') return liveScene(name, playDiscard(wasm), NAMES.slice(0, 2));
+	if (name === 'planning') return liveScene(name, playPlanning(wasm), NAMES.slice(0, 2));
+	if (name === 'forecast-barrier') return liveScene(name, playForecastBarrier(wasm), NAMES.slice(0, 2));
+	if (name === 'victory-pending') return victoryPending(wasm, map);
 	const edit = EDITS[name];
 	if (!edit) throw new Error(`unknown scene: ${name}`);
 	const base = playBoard(wasm);
@@ -395,7 +524,8 @@ export function buildScene(name: SceneName, wasm: WasmApi): Scene {
 			events: result.events,
 			history: base.batches,
 			seat: base.seat,
-			engine: null
+			engine: null,
+			script: null
 		};
 	} finally {
 		base.engine.dispose();

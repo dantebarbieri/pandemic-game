@@ -427,6 +427,9 @@
 </script>
 
 <div class="wrap">
+	{#if fx.rewind > 0 && !motion.reduced}
+		{#key fx.rewind}<span class="rewind" aria-hidden="true"></span>{/key}
+	{/if}
 	<div class="tools">
 		<!-- svelte-ignore a11y_interactive_supports_focus -->
 		<div
@@ -680,9 +683,29 @@
 
 <style>
 	.wrap {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		gap: 0.4rem;
+	}
+
+	.rewind {
+		position: absolute;
+		inset: 0;
+		z-index: 5;
+		pointer-events: none;
+		border-radius: var(--radius);
+		box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--warn) 70%, transparent);
+		animation: rewind-cue 0.5s ease-out forwards;
+	}
+
+	@keyframes rewind-cue {
+		from {
+			opacity: 1;
+		}
+		to {
+			opacity: 0;
+		}
 	}
 
 	.tools {

@@ -10,6 +10,8 @@
 	} from '#lib/game/actions.ts';
 	import { eventName, roleName } from '#lib/game/info.ts';
 	import { highlightCities, type LogBatch, type LogContext } from '#lib/game/log.ts';
+	import { commitLockCleared, planControls, type CommitLock } from '#lib/game/plan.ts';
+	import { fx } from '#lib/fx/player.svelte.ts';
 	import { seatName } from '#lib/play/seating.ts';
 	import type {
 		CityId,
@@ -72,6 +74,13 @@
 	});
 
 	const groups = $derived(groupLegal(view.legal));
+
+	/** Set when End turn is pressed; keeps Undo/Reset locked until the commit has fully played out. */
+	let commit = $state.raw<CommitLock | null>(null);
+	const plan = $derived(planControls(view, groups, ctx, commit !== null));
+	$effect(() => {
+		if (commit && commitLockCleared(commit, view, groups, fx.busy)) commit = null;
+	});
 	const viewerHand = $derived(view.viewer !== null ? view.players[view.viewer].hand : null);
 	const options = $derived(moveOptions(groups.moves, viewerHand));
 	const pawns = $derived(movablePawns(groups.moves));
@@ -117,8 +126,21 @@
 	});
 
 	function submit(action: PlayerAction) {
+		if (action.type === 'EndActions') commit = { view, turn: view.turn_number };
+		else if (commit && (action.type === 'Undo' || action.type === 'Reset')) return;
 		dialog = null;
 		onaction(action);
+	}
+
+	function onKey(e: KeyboardEvent) {
+		if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'z') return;
+		const t = e.target as HTMLElement | null;
+		if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+		if (activeDialog || groups.canApprove || groups.canDecline || groups.forecastOrder) return;
+		if (typeof document !== 'undefined' && document.querySelector('dialog[open], [role="dialog"]')) return;
+		if (!plan.show || plan.undoReason) return;
+		e.preventDefault();
+		submit({ type: 'Undo' });
 	}
 
 	function pickCity(id: CityId) {
@@ -181,6 +203,8 @@
 		dialog = { kind };
 	}
 </script>
+
+<svelte:window onkeydown={onKey} />
 
 <div class="game" class:stale data-stale={stale ? 'true' : undefined}>
 	<header class="turnbar" class:over={view.waiting.type === 'Finished'} aria-label="Turn">
@@ -255,6 +279,7 @@
 		<ActionBar
 			{view}
 			{groups}
+			{plan}
 			{cities}
 			{names}
 			{ctx}
@@ -293,11 +318,12 @@
 	</div>
 </div>
 
-{#if groups.canApprove && view.pending}
+{#if (groups.canApprove || groups.canDecline) && view.pending}
 	<ConsentDialog
 		pending={view.pending}
 		{ctx}
 		{names}
+		canApprove={groups.canApprove}
 		onapprove={() => onaction({ type: 'Approve' })}
 		ondecline={() => onaction({ type: 'Decline' })}
 	/>

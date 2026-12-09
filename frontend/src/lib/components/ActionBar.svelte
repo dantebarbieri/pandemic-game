@@ -5,6 +5,7 @@
 <script lang="ts">
 	import type { LegalGroups } from '#lib/game/actions.ts';
 	import { describeAction } from '#lib/game/describe.ts';
+	import type { PlanControls } from '#lib/game/plan.ts';
 	import { DISEASES, EVENT_INFO, colorIndex, diseaseName } from '#lib/game/info.ts';
 	import type { LogContext } from '#lib/game/log.ts';
 	import type { IconName } from '#lib/art/icons.ts';
@@ -25,6 +26,7 @@
 	interface Props {
 		view: PlayerView;
 		groups: LegalGroups;
+		plan: PlanControls;
 		cities: readonly MapCity[];
 		names: readonly string[];
 		ctx: LogContext;
@@ -33,7 +35,7 @@
 		onevent: (offer: EventOffer) => void;
 	}
 
-	let { view, groups, cities, names, ctx, onaction, onopen, onevent }: Props = $props();
+	let { view, groups, plan, cities, names, ctx, onaction, onopen, onevent }: Props = $props();
 
 	const me = $derived(view.viewer !== null ? view.players[view.viewer] : null);
 	const waiting = $derived(view.waiting);
@@ -44,7 +46,7 @@
 			groups.shares.length +
 			groups.cures.length +
 			groups.takeEvents.length >
-			0 || (waiting.type === 'Actions' && groups.canEndActions)
+			0 || (waiting.type === 'Actions' && groups.canEnd)
 	);
 	// Greyed-out actions (with reasons) only make sense while it is my turn and I can still act.
 	const showBlocked = $derived(
@@ -61,6 +63,27 @@
 	});
 
 	let blockedNote = $state('');
+	let announce = $state('');
+	let confirmReset = $state(false);
+	let confirmBtn = $state<HTMLButtonElement>();
+	let keepBtn = $state<HTMLButtonElement>();
+	let planEl = $state<HTMLDivElement>();
+
+	$effect(() => {
+		if (confirmReset && keepBtn) keepBtn.focus();
+	});
+	$effect(() => {
+		// The plan changed under the open confirmation (a teammate acted, the lock arrived): drop it.
+		void view.legal;
+		confirmReset = false;
+	});
+
+	function doReset() {
+		confirmReset = false;
+		planEl?.focus();
+		announce = 'Turn reset.';
+		onaction({ type: 'Reset' });
+	}
 	$effect(() => {
 		// Any change in whose turn it is, or in the legal options, clears an old explanation.
 		void view.legal;
@@ -127,7 +150,7 @@
 		<div class="buttons">
 			<ActionButton label="Withdraw request" icon="x" onclick={() => onaction({ type: 'CancelRequest' })} />
 		</div>
-	{:else if groups.canApprove}
+	{:else if groups.canApprove || groups.canDecline}
 		<p class="line" aria-live="polite">
 			{@render banner('shield', 'alert')}
 			<span class="msg">Answer the approval request to continue.</span>
@@ -243,14 +266,6 @@
 				<ActionButton icon="event" label="Set aside an event…" onclick={() => onopen('takeEvent')} />
 			{/if}
 			{@render eventButtons()}
-			{#if groups.canEndActions}
-				<ActionButton
-					variant={view.actions_left === 0 ? 'primary' : 'default'}
-					icon="end"
-					label={view.actions_left === 0 ? 'Continue to draw cards' : 'End actions early'}
-					onclick={() => onaction({ type: 'EndActions' })}
-				/>
-			{/if}
 		</div>
 		{#if blockedNote}
 			<p class="why" role="status"><Icon name="info" size={15} /> {blockedNote}</p>
@@ -267,6 +282,73 @@
 			<div class="buttons">{@render eventButtons()}</div>
 		{/if}
 	{/if}
+
+	{#if plan.show}
+		<div class="plan" class:victory={plan.victory} data-testid="plan-panel" tabindex="-1" bind:this={planEl}>
+			<p class="caption" data-testid="plan-caption">
+				<Icon name={plan.victory ? 'cure' : 'info'} size={15} />
+				{#if plan.victory}
+					All four cures are found. Claim victory ends the game, with no further draws.
+				{:else}
+					Planning: nothing is final until you end the turn.
+				{/if}
+			</p>
+			<div class="buttons">
+				{#if plan.canEnd}
+					<ActionButton
+						variant="primary"
+						icon={plan.victory ? 'cure' : 'end'}
+						label={plan.endLabel}
+						onclick={() => {
+							announce = plan.victory ? 'Victory claimed.' : 'Turn ended.';
+							onaction({ type: 'EndActions' });
+						}}
+					/>
+				{/if}
+				<ActionButton
+					icon="undo"
+					label={plan.undoLabel}
+					reason={plan.undoReason}
+					onclick={() => {
+						announce = `Took back the last step. ${plan.undoLabel.replace(/^Undo: /, '')}.`;
+						onaction({ type: 'Undo' });
+					}}
+				/>
+				<ActionButton
+					icon="reset"
+					label={plan.resetLabel}
+					reason={plan.resetReason}
+					onclick={() => (confirmReset = true)}
+				/>
+			</div>
+			{#if confirmReset && !plan.resetReason}
+				<div class="confirm" role="group" aria-label="Confirm reset">
+					<span class="q">Reset turn?</span>
+					<button type="button" class="btn danger" bind:this={confirmBtn} onclick={doReset}>Confirm</button>
+					<button type="button" class="btn" bind:this={keepBtn} onclick={() => (confirmReset = false)}>
+						Keep plan
+					</button>
+				</div>
+			{/if}
+			{#if plan.undoReason || plan.resetReason}
+				<p class="why" data-testid="plan-reasons">
+					<Icon name="info" size={15} />
+					<span>
+						{#if plan.undoReason && plan.undoReason === plan.resetReason}
+							Undo and Reset unavailable: {plan.undoReason}
+						{:else}
+							{#if plan.undoReason}<span>Undo unavailable: {plan.undoReason}</span>{/if}
+							{#if plan.resetReason}<span>Reset unavailable: {plan.resetReason}</span>{/if}
+						{/if}
+					</span>
+				</p>
+			{/if}
+			{#if plan.barrierNote}
+				<p class="muted note" data-testid="plan-barrier">{plan.barrierNote}</p>
+			{/if}
+		</div>
+	{/if}
+	<p class="sr-only" role="status" aria-live="polite">{announce}</p>
 </section>
 
 <style>
@@ -407,5 +489,54 @@
 	.why :global(svg) {
 		flex: none;
 		color: var(--warn);
+	}
+
+	.plan {
+		display: grid;
+		gap: 0.55rem;
+		padding-top: 0.6rem;
+		border-top: 1px dashed var(--border-strong);
+		outline: none;
+	}
+
+	.caption {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		font-size: 0.86rem;
+		font-weight: 650;
+		color: var(--muted);
+	}
+
+	.plan.victory .caption {
+		color: var(--good, var(--accent-text));
+	}
+
+	.confirm {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.55rem;
+		padding: 0.5rem 0.7rem;
+		border-radius: var(--radius-sm);
+		border: 1px solid color-mix(in srgb, var(--bad) 55%, var(--border));
+		background: color-mix(in srgb, var(--bad) 10%, var(--bg-elev));
+	}
+
+	.confirm .q {
+		font-weight: 750;
+	}
+
+	.confirm .btn {
+		min-height: 2.75rem;
+	}
+
+	.why span > span {
+		display: block;
+	}
+
+	.note {
+		font-size: 0.84rem;
+		line-height: 1.35;
 	}
 </style>
