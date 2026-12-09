@@ -1,6 +1,10 @@
 # Homeserver handoff
 
-Checklist for putting Pandemic on the website later. **Nothing in this document has been applied.** The homeserver repository was not changed by this work, and no deployment has been done. It is a coordinated follow-up for whoever owns the homeserver.
+Deployment contract for Pandemic at the canonical host **`pandemic.danteb.com`**. Deploying there is approved. The homeserver side (compose services, reverse proxy, Homepage tile, rollout) belongs to the homeserver deployment; this repository never changes the homeserver.
+
+**Distribution is a source build**, the same pattern the homeserver uses for Sorry (`SORRY_PATH`) and Skyjo (`SKYJO_PATH`): check out a published commit of this repository on `main` and build both images from the repository root. No registry images are published. Release candidates are announced by full commit SHA; pin the checkout to that SHA rather than following a moving branch.
+
+This release has no accounts, ratings or public matchmaking. Hosted play is local pass-and-play plus private friend rooms joined by code or link.
 
 ## What this repository provides
 
@@ -26,27 +30,45 @@ Health checks use `127.0.0.1` (not `localhost`) so they do not depend on IPv6 re
 
 State is held in server memory only. Restarting the backend drops every room; clients get a "room not found" and return to the landing page. There is no database or volume to provision.
 
-## Homeserver-side work (to do later)
+### Build and network summary
 
-1. **Build context.** Expose this repo to the homeserver compose, for example `PANDEMIC_PATH=/path/to/pandemic-game` in `docker/sample.env`.
+| | Frontend | Backend |
+|---|---|---|
+| Build context | repository root (`${PANDEMIC_PATH}`) | repository root (`${PANDEMIC_PATH}`) |
+| Dockerfile | `docker/frontend.Dockerfile` (final stage `runtime`, the default) | `docker/backend.Dockerfile` (final stage `runtime`, the default) |
+| Build args | `VITE_SERVER_URL` empty (same-origin) | none |
+| Listens on | `80` (nginx, IPv4 and IPv6) | `8080` (`PANDEMIC_PORT`) |
+| Networks | dedicated internal network **and** `proxy` | dedicated internal network only, alias **`backend`** |
+| Healthcheck (baked in) | `wget --spider http://127.0.0.1/` | bash `/dev/tcp/127.0.0.1/8080` |
+| HTTP health | `GET /` returns the app shell | `GET /api/health` returns `ok` (also reachable through the frontend) |
+
+The frontend's nginx hard-codes the upstream `backend:8080`, so the backend must carry the network alias `backend` on a network it shares with the frontend. Use a network dedicated to this pair so that alias does not collide with other games' backends. Publish no host ports; the reverse proxy reaches the frontend on the `proxy` network. A short proxy-network alias such as `pandemic` for the frontend is the suggested reverse-proxy upstream (`pandemic:80`); the exact service and alias names are the homeserver's choice.
+
+## Homeserver-side work (owned by the homeserver deployment)
+
+1. **Build context.** Expose a checkout of this repository, pinned to the announced release SHA, to the homeserver compose, for example `PANDEMIC_PATH=/path/to/pandemic-game` in `docker/sample.env`.
 2. **`compose.websites.yml`.** Add two services modelled on the existing Sorry / Skyjo entries:
-   - `pandemic-server`: `build.context: ${PANDEMIC_PATH}`, `dockerfile: docker/backend.Dockerfile`, explicit `image: pandemic-server`, `restart: unless-stopped`, environment `PANDEMIC_PORT=8080`, `PANDEMIC_CORS_ORIGIN=` (empty), `RUST_LOG`; attach to the internal game network with the network alias `backend`.
-   - `pandemic-frontend`: `dockerfile: docker/frontend.Dockerfile`, explicit `image: pandemic-frontend`, attached to the internal network (to reach `backend`) **and** the `proxy` network; no published host port; `depends_on` the backend being healthy.
-   - Use a dedicated internal network for this pair so the `backend` alias does not collide with other games' backends.
-3. **Reverse proxy.** Add a proxy host `pandemic.danteb.com` to the frontend container on port 80. **Turn WebSockets support on.** The existing wildcard DNS means no new DNS record; no Authelia, because this is a public, accountless game.
+   - backend (for example `pandemic_server`): `build.context: ${PANDEMIC_PATH}`, `dockerfile: docker/backend.Dockerfile`, explicit `image: pandemic-server`, `restart: unless-stopped`, environment `PANDEMIC_PORT=8080`, `PANDEMIC_CORS_ORIGIN=` (empty), `RUST_LOG`; attach to the internal game network with the network alias `backend`. No volume or database.
+   - frontend (for example `pandemic`): `dockerfile: docker/frontend.Dockerfile`, explicit `image: pandemic-frontend`, attached to the internal network (to reach `backend`) **and** the `proxy` network; no published host port; `depends_on` the backend being healthy.
+3. **Reverse proxy.** Add a proxy host `pandemic.danteb.com` to the frontend container on port 80. **Turn WebSockets support on** (the game socket is `/api/rooms/<code>/ws`). Do not cache `/service-worker.js`, `/manifest.webmanifest` or HTML responses at the proxy. The existing wildcard DNS means no new DNS record; no Authelia, because this is a public, accountless game.
 4. **Homepage.** Add a "Board Game" tile to `homepage/services.yaml` with a `siteMonitor` for the new hostname.
 5. **Deploy** with the usual compose flow (`dcu` / `deploy-update.sh pandemic`), then smoke-test:
    - `https://pandemic.danteb.com/` loads and `/rules` renders;
    - `curl https://pandemic.danteb.com/api/health` returns `ok`;
+   - `curl -sI https://pandemic.danteb.com/service-worker.js` and `/manifest.webmanifest` show `Cache-Control: no-cache`, and a `/_app/immutable/...` asset shows `public, immutable`;
    - create a room in one browser, join from another via the share link, start a game, and confirm each browser only shows its own hand (Standard or Heroic);
-   - refresh a player tab mid-game: it should reconnect to the same seat.
+   - take an action, then Undo it: both browsers follow; End turn commits;
+   - refresh a player tab mid-game: it should reconnect to the same seat over `wss://`;
+   - on a phone, install the app (Add to Home Screen), launch it standalone, start a local game, go offline and reload: the local game continues and says it is offline;
+   - in an online room, stopping the backend shows the disconnected banner and disables actions; after a restart the room is gone ("Connection lost"), as expected for memory-only rooms.
 6. **Optional.** List the game on the portfolio site.
 
 ## Things to be aware of
 
-- **Images built and smoke-tested locally; not yet behind the homeserver.** Both images (`pandemic-frontend`, `pandemic-server`) were built with Docker (via WSL) and run with `docker-compose.yml` on a spare host port. Through nginx on plain HTTP this was checked: the SPA shell, `/api/health`, the WASM bundle (`application/wasm`, gzip, immutable), the manifest, icons and `/service-worker.js` headers; a WebSocket room with two seats, `rev`-checked actions, Undo and a stale-revision resend; and, in headless Chromium at desktop and phone sizes, local play, offline reload, an online game, the disconnected banner (no actions are sent while down) and the "room no longer exists" message after a backend restart. Not covered: TLS/`wss://`, the real reverse proxy and its WebSocket setting, a physical phone, and Lighthouse. CI (`.github/workflows/ci.yml`, `docker` job) still builds the images too.
+- **Images built and smoke-tested locally; production rollout belongs to the homeserver deployment.** Both images (`pandemic-frontend`, `pandemic-server`) were built with Docker (via WSL) from the release tree and run with `docker-compose.yml` on a spare host port. Through nginx on plain HTTP this was checked: the SPA shell, `/api/health`, the WASM bundle (`application/wasm`, gzip, immutable), the manifest, icons and `/service-worker.js` headers; a WebSocket room with two seats, `rev`-checked actions, Undo and a stale-revision resend; and, in headless Chromium at desktop and phone sizes, local play, offline reload, an online game, the disconnected banner (no actions are sent while down) and the "room no longer exists" message after a backend restart. Not covered: TLS/`wss://`, the real reverse proxy and its WebSocket setting, a physical phone, and Lighthouse. CI (`.github/workflows/ci.yml`) runs the Rust, frontend and `docker` image-build jobs on every push to `main`.
 - **Single instance.** Rooms are in process memory, so run exactly one backend replica and keep it sticky behind the proxy.
-- **Updates drop live games.** Redeploying the backend ends in-progress games; pick a quiet moment.
+- **Memory-only rooms, bounded.** At most 100 rooms (`MAX_ROOMS`), 2-6 seats and 32 spectators each. Cleanup runs every minute: any room with nobody connected and no activity for 10 minutes is closed; an unstarted lobby also closes after 30 idle minutes, and a finished game 30 minutes after its last activity. A game in progress keeps a disconnected player's seat so they can reconnect; in the lobby a disconnected seat is released after 60 s. WebSocket heartbeats run every 30 s with a 90 s timeout, well under the 24 h proxy read timeout.
+- **Updates drop live games.** Redeploying or restarting the backend ends in-progress games (clients see "Connection lost — this room no longer exists"); pick a quiet moment. Local pass-and-play games live in the browser and are unaffected.
 - **No turn timer.** A per-room timer was deferred; an idle game is cleaned up after the server's stale-room timeout (see `docs/protocol.md`).
 - **Rules provenance.** See `docs/rules-trace.md` for the player-count house rule (`initial_hand = 6 - N`, 2-6 players).
 - **Installable PWA.** The frontend ships a web manifest and a service worker (`/service-worker.js`). Installing and service workers need HTTPS; the homeserver's TLS proxy already provides it. `docker/nginx.conf` serves `/service-worker.js`, `/manifest.webmanifest` and the HTML shell with `Cache-Control: no-cache`; any outer proxy or CDN must not cache them (or updates will not be noticed) and must keep passing `Service-Worker-Allowed` through. `/_app/` stays immutable. `/api/` and the WebSocket proxying are unchanged, and the worker never caches or intercepts them. No new homeserver configuration is required.
