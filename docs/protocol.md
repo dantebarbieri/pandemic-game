@@ -13,7 +13,8 @@ Every game message is filtered per recipient with `GameState::view(viewer)` and
 
 ## Rooms and seats
 
-- A room has a 4-letter code (uppercase consonants/digits, no ambiguous characters).
+- A room has a 4-character code (uppercase consonants/digits, no ambiguous characters).
+  Lookups trim whitespace and ignore case.
 - There are 6 stable **slots** (0–5) in the lobby. A human takes one slot. Spectators
   are listed separately and have no slot.
 - When the host starts the game, occupied slots are sorted ascending and become the
@@ -22,7 +23,10 @@ Every game message is filtered per recipient with `GameState::view(viewer)` and
   is the receiver's `PlayerId`.
 - No bots. A disconnected player keeps their seat; the game waits for them (the host
   may `ReturnToLobby`). Reconnecting is done by opening the WebSocket again with the
-  same session token.
+  same session token; that replaces any older socket for the seat (the old one is
+  closed). In the lobby a seat disconnected for 60 s is released; spectators are
+  dropped after 5 minutes away. If the host stays away for 30 s, host passes to the
+  next connected player (in any phase).
 - Phases: `lobby` → `playing` → `finished`. `PlayAgain` / `ReturnToLobby` go back to
   `lobby` with the same people seated.
 - Roles are dealt at random from the seed. The only lobby options are
@@ -53,8 +57,9 @@ Tagged by `"type"`, unknown fields rejected.
 { "type": "SetOpenHands", "open_hands": null | true | false } host, lobby only
 { "type": "TakeSlot", "slot": 3 }                         lobby; move to an empty slot (players and spectators)
 { "type": "BecomeSpectator" }                             lobby; give up the seat
-{ "type": "KickPlayer", "slot": 2 }                       host, lobby only (spectators: "KickSpectator" with "idx")
-{ "type": "PromoteHost", "slot": 2 }                      host
+{ "type": "KickPlayer", "slot": 2 }                       host, lobby only
+{ "type": "KickSpectator", "idx": 0 }                     host, any phase
+{ "type": "PromoteHost", "slot": 2 }                      host, any phase; the slot must be occupied
 { "type": "StartGame" }                                   host; needs 2–6 seated players
 { "type": "Action", "action": <PlayerAction> }            playing; the actor is the connection's seat, never client supplied
 { "type": "PlayAgain" }                                   host; finished → lobby (same seats)
@@ -83,6 +88,19 @@ Tagged by `"type"`.
 everyone but the drawer unless hands are open). `state` is the recipient's own
 `PlayerView` (spectators get `viewer: null`).
 
+Ordering and extras:
+
+- `RoomState` is also sent on connect (before `GameState`) and re-broadcast whenever
+  a member connects, disconnects, or is released.
+- `StartGame`: `RoomState` (phase `playing`, `player_id`s set), then `GameStarted`.
+- A finishing action: `ActionApplied` (its `state.outcome` is set), then `RoomState`
+  (phase `finished`, `last_outcome` set).
+- `PlayerReconnected` is also sent when a member connects for the first time.
+- The server sends WebSocket ping frames every 30 s and drops a socket that is
+  silent for 90 s; `Ping` / `Pong` messages are optional.
+- Invalid JSON and unknown fields yield `Error{BadRequest}` and keep the socket open.
+  Unit variants are objects too: `{"type":"StartGame"}`, with no extra fields.
+
 Error `code`s: `BadRequest` (unparseable), `NotHost`, `WrongPhase`, `NotSeated`
 (spectator tried to act), `RoomFull`, `NeedPlayers`, and every `pandemic_core::ErrorKind`
 name for rejected actions (`NotYourTurn`, `WrongPhase`, `MissingCard`, `IllegalAction`, …).
@@ -99,10 +117,13 @@ name for rejected actions (`NotYourTurn`, `WrongPhase`, `MissingCard`, `IllegalA
   "difficulty": "Standard",
   "open_hands": null,
   "creator": 0,                     // slot of the host
-  "idle_timeout_secs": 600,
+  "idle_timeout_secs": null | 600,  // seconds until an idle lobby is dropped; null outside the lobby
   "last_outcome": null | { "Won": ... } as pandemic_core::Outcome
 }
 ```
+
+`player_id` is `null` until a game exists. `last_outcome` stays set in the lobby after
+`PlayAgain` / `ReturnToLobby`, and is cleared when the next game starts.
 
 ## Operational behaviour
 

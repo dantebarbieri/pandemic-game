@@ -1,1 +1,183 @@
-// Filled in by the server milestone.
+//! Multiplayer server for online Pandemic: REST for lobby management and a
+//! WebSocket per player for everything that happens inside a room.
+
+pub mod lobby;
+pub mod messages;
+pub mod room;
+pub mod session;
+pub mod ws;
+
+use std::sync::Arc;
+
+use axum::extract::ws::rejection::WebSocketUpgradeRejection;
+use axum::extract::{DefaultBodyLimit, Path, Query, State, WebSocketUpgrade};
+use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use pandemic_core::Difficulty;
+use serde::Deserialize;
+use tower_http::compression::CompressionLayer;
+use tower_http::cors::CorsLayer;
+
+use crate::lobby::{Lobby, LobbyError};
+use crate::messages::{
+    CreateRoomRequest, CreateRoomResponse, JoinRoomRequest, JoinRoomResponse, MetaResponse,
+    RoomInfoResponse, SpectateRoomRequest, SpectateRoomResponse,
+};
+use crate::room::{MAX_PLAYERS, MIN_PLAYERS};
+
+pub struct AppStateInner {
+    pub lobby: Lobby,
+}
+
+pub type AppState = Arc<AppStateInner>;
+
+const MAX_WS_MESSAGE_BYTES: usize = 64 * 1024;
+const MAX_REST_BODY_BYTES: usize = 4 * 1024;
+
+pub fn build_app(state: AppState, cors_origin: Option<HeaderValue>) -> Router {
+    let api = Router::new()
+        .route("/rooms", post(create_room))
+        .route("/rooms/{code}", get(get_room_info))
+        .route("/rooms/{code}/join", post(join_room))
+        .route("/rooms/{code}/spectate", post(spectate_room))
+        .route("/rooms/{code}/ws", get(ws_upgrade))
+        .route("/meta", get(meta))
+        .route("/health", get(health));
+
+    let mut app = Router::new()
+        .nest("/api", api)
+        .layer(DefaultBodyLimit::max(MAX_REST_BODY_BYTES))
+        .layer(CompressionLayer::new())
+        .with_state(state);
+
+    if let Some(origin) = cors_origin {
+        app = app.layer(
+            CorsLayer::new()
+                .allow_origin(origin)
+                .allow_methods([Method::GET, Method::POST])
+                .allow_headers([header::CONTENT_TYPE]),
+        );
+    }
+    app
+}
+
+async fn health() -> &'static str {
+    "ok"
+}
+
+async fn meta() -> Json<MetaResponse> {
+    Json(MetaResponse {
+        min_players: MIN_PLAYERS,
+        max_players: MAX_PLAYERS,
+        difficulties: vec![
+            Difficulty::Introductory,
+            Difficulty::Standard,
+            Difficulty::Heroic,
+        ],
+    })
+}
+
+async fn create_room(
+    State(state): State<AppState>,
+    Json(req): Json<CreateRoomRequest>,
+) -> Result<Json<CreateRoomResponse>, LobbyError> {
+    let (room_code, token, player_index) = state.lobby.create_room(&req.player_name)?;
+    schedule_initial_reap(&state, &room_code, false);
+    Ok(Json(CreateRoomResponse {
+        room_code,
+        session_token: token.to_string(),
+        player_index,
+    }))
+}
+
+async fn get_room_info(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+) -> Result<Json<RoomInfoResponse>, LobbyError> {
+    let room = state.lobby.get_room(&code).ok_or(LobbyError::NotFound)?;
+    let room = room.lock().await;
+    Ok(Json(RoomInfoResponse {
+        room_code: room.code.clone(),
+        players_joined: room.seated_count(),
+        max_players: MAX_PLAYERS,
+        difficulty: room.difficulty,
+        phase: room.phase,
+    }))
+}
+
+async fn join_room(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+    Json(req): Json<JoinRoomRequest>,
+) -> Result<Json<JoinRoomResponse>, LobbyError> {
+    let (token, player_index) = state.lobby.join_room(&code, &req.player_name).await?;
+    schedule_initial_reap(&state, &code, false);
+    Ok(Json(JoinRoomResponse {
+        session_token: token.to_string(),
+        player_index,
+    }))
+}
+
+async fn spectate_room(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+    Json(req): Json<SpectateRoomRequest>,
+) -> Result<Json<SpectateRoomResponse>, LobbyError> {
+    let (token, spectator_index) = state.lobby.spectate_room(&code, &req.player_name).await?;
+    schedule_initial_reap(&state, &code, true);
+    Ok(Json(SpectateRoomResponse {
+        session_token: token.to_string(),
+        spectator_index,
+    }))
+}
+
+/// A seat created over REST that never opens its socket must still time out.
+fn schedule_initial_reap(state: &AppState, code: &str, spectator: bool) {
+    let Some(room) = state.lobby.get_room(code) else {
+        return;
+    };
+    let timings = state.lobby.timings;
+    let delay = if spectator {
+        timings.spectator_grace
+    } else {
+        timings.disconnect_grace
+    };
+    ws::schedule_reap(state, &room, delay);
+}
+
+#[derive(Debug, Deserialize)]
+struct WsQuery {
+    token: Option<String>,
+}
+
+/// The upgrade extractor is last so that 401/403/404 are decided first and are
+/// reported as plain HTTP errors.
+async fn ws_upgrade(
+    State(state): State<AppState>,
+    Path(code): Path<String>,
+    Query(query): Query<WsQuery>,
+    ws: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
+) -> Response {
+    let Some(room) = state.lobby.get_room(&code) else {
+        return LobbyError::NotFound.into_response();
+    };
+    let Some(token) = query.token.filter(|t| !t.is_empty()) else {
+        return (StatusCode::UNAUTHORIZED, "Missing session token").into_response();
+    };
+    let Some(session) = state.lobby.get_session(&token) else {
+        return (StatusCode::UNAUTHORIZED, "Invalid session token").into_response();
+    };
+    if session.code != lobby::normalize_code(&code) {
+        return (StatusCode::FORBIDDEN, "Session belongs to a different room").into_response();
+    }
+
+    match ws {
+        Ok(ws) => ws
+            .max_message_size(MAX_WS_MESSAGE_BYTES)
+            .max_frame_size(MAX_WS_MESSAGE_BYTES)
+            .on_upgrade(move |socket| ws::handle_socket(socket, state, room, token)),
+        Err(rejection) => rejection.into_response(),
+    }
+}

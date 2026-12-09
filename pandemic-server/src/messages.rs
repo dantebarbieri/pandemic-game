@@ -1,0 +1,183 @@
+use pandemic_core::{Difficulty, GameEvent, Outcome, PlayerAction, PlayerId, PlayerView};
+use serde::{Deserialize, Serialize};
+
+/// Client → server WebSocket messages. Tagged by `"type"` and reject unknown
+/// fields so protocol drift surfaces loudly in development.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", deny_unknown_fields)]
+pub enum ClientMessage {
+    SetDifficulty {
+        difficulty: Difficulty,
+    },
+    SetOpenHands {
+        open_hands: Option<bool>,
+    },
+    /// Move to an empty slot. Seated players and spectators; lobby only.
+    TakeSlot {
+        slot: usize,
+    },
+    /// Give up the seat and watch instead. Lobby only.
+    BecomeSpectator {},
+    KickPlayer {
+        slot: usize,
+    },
+    KickSpectator {
+        idx: usize,
+    },
+    PromoteHost {
+        slot: usize,
+    },
+    StartGame {},
+    /// The actor is always the connection's own seat.
+    Action {
+        action: PlayerAction,
+    },
+    PlayAgain {},
+    ReturnToLobby {},
+    Ping {},
+}
+
+/// Server → client WebSocket messages.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type")]
+pub enum ServerMessage {
+    RoomState {
+        state: RoomLobbyState,
+    },
+    GameState {
+        state: Box<PlayerView>,
+    },
+    GameStarted {
+        events: Vec<GameEvent>,
+        state: Box<PlayerView>,
+    },
+    ActionApplied {
+        player: PlayerId,
+        action: PlayerAction,
+        events: Vec<GameEvent>,
+        state: Box<PlayerView>,
+    },
+    PlayerJoined {
+        player_index: usize,
+        name: String,
+    },
+    PlayerLeft {
+        player_index: usize,
+    },
+    PlayerReconnected {
+        player_index: usize,
+    },
+    Kicked {
+        reason: String,
+    },
+    Error {
+        code: String,
+        message: String,
+    },
+    Pong,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RoomPhase {
+    Lobby,
+    Playing,
+    Finished,
+}
+
+impl RoomPhase {
+    pub fn label(self) -> &'static str {
+        match self {
+            RoomPhase::Lobby => "lobby",
+            RoomPhase::Playing => "playing",
+            RoomPhase::Finished => "finished",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LobbyPlayer {
+    pub slot: usize,
+    /// The engine seat; `None` until a game exists.
+    pub player_id: Option<PlayerId>,
+    pub name: String,
+    pub connected: bool,
+    pub disconnect_secs: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LobbySpectator {
+    pub idx: usize,
+    pub name: String,
+    pub connected: bool,
+    pub disconnect_secs: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RoomLobbyState {
+    pub room_code: String,
+    pub phase: RoomPhase,
+    pub players: Vec<LobbyPlayer>,
+    pub spectators: Vec<LobbySpectator>,
+    pub min_players: usize,
+    pub max_players: usize,
+    pub difficulty: Difficulty,
+    pub open_hands: Option<bool>,
+    /// Slot of the host.
+    pub creator: usize,
+    /// Seconds until an untouched lobby is dropped; `null` outside the lobby.
+    pub idle_timeout_secs: Option<u64>,
+    pub last_outcome: Option<Outcome>,
+}
+
+// REST DTOs
+
+#[derive(Debug, Deserialize)]
+pub struct CreateRoomRequest {
+    pub player_name: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CreateRoomResponse {
+    pub room_code: String,
+    pub session_token: String,
+    pub player_index: usize,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct JoinRoomRequest {
+    pub player_name: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct JoinRoomResponse {
+    pub session_token: String,
+    pub player_index: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RoomInfoResponse {
+    pub room_code: String,
+    pub players_joined: usize,
+    pub max_players: usize,
+    pub difficulty: Difficulty,
+    pub phase: RoomPhase,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SpectateRoomRequest {
+    pub player_name: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SpectateRoomResponse {
+    pub session_token: String,
+    pub spectator_index: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MetaResponse {
+    pub min_players: usize,
+    pub max_players: usize,
+    pub difficulties: Vec<Difficulty>,
+}
