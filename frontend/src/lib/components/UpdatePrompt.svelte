@@ -21,16 +21,14 @@
 
 <style>
 	.region {
-		position: fixed;
-		left: max(0.8rem, env(safe-area-inset-left));
-		bottom: max(0.8rem, env(safe-area-inset-bottom));
-		z-index: 190;
-		max-width: min(30rem, calc(100vw - 1.6rem));
+		max-width: min(30rem, 100%);
 		pointer-events: none;
 	}
 
 	.update {
 		pointer-events: auto;
+		/* Space below any toasts stacked above it (see .notices in +layout.svelte). */
+		margin-top: 0.5rem;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;

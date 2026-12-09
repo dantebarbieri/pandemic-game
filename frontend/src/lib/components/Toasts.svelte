@@ -5,7 +5,7 @@
 
 <div class="toasts" aria-live="polite" aria-atomic="false">
 	{#each toasts.items as t (t.id)}
-		<div class="toast {t.kind}" role={t.kind === 'error' ? 'alert' : 'status'}>
+		<div class="toast {t.kind}" role={t.kind === 'error' ? 'alert' : 'status'} data-testid="toast">
 			<span class="ic" aria-hidden="true">
 				<Icon name={t.kind === 'error' ? 'warn' : t.kind === 'success' ? 'check' : 'info'} size={17} />
 			</span>
@@ -19,14 +19,11 @@
 
 <style>
 	.toasts {
-		position: fixed;
-		right: 0.8rem;
-		bottom: 0.8rem;
-		z-index: 200;
+		margin-left: auto;
 		display: flex;
 		flex-direction: column;
 		gap: 0.5rem;
-		max-width: min(26rem, calc(100vw - 1.6rem));
+		max-width: min(26rem, 100%);
 		pointer-events: none;
 	}
 

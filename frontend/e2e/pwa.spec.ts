@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { finishTurn, revealIfHandoff, startLocalGame, turnNumber } from './helpers';
 
 // Runs against a production build (see playwright.pwa.config.ts and `pnpm e2e:pwa`).
@@ -134,3 +134,71 @@ test('a new version waits behind an "Update available" prompt until the player r
 	await expect(page.getByTestId('update-prompt')).toHaveCount(0);
 	await controlled(page);
 });
+
+/** True when the centre and four inset points of `button` all land on the button itself. */
+async function unobstructed(button: Locator): Promise<boolean> {
+	return button.evaluate((el) => {
+		const r = el.getBoundingClientRect();
+		if (r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) return false;
+		const points = [
+			[0.5, 0.5],
+			[0.15, 0.2],
+			[0.85, 0.2],
+			[0.15, 0.8],
+			[0.85, 0.8]
+		];
+		return points.every(([x, y]) => {
+			const hit = document.elementFromPoint(r.left + r.width * x, r.top + r.height * y);
+			return !!hit && (hit === el || el.contains(hit));
+		});
+	});
+}
+
+function overlaps(a: { x: number; y: number; width: number; height: number }, b: typeof a): boolean {
+	return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+for (const size of [
+	{ width: 360, height: 740 },
+	{ width: 412, height: 915 },
+	{ width: 844, height: 390 }
+]) {
+	test(`at ${size.width}x${size.height} Reload and Later stay clear of a toast shown at the same time`, async ({
+		page,
+		request
+	}) => {
+		await page.setViewportSize(size);
+		await startLocalGame(page, { seed: 31 });
+		await page.evaluate(() => navigator.serviceWorker.ready);
+		await page.reload();
+		await controlled(page);
+
+		await request.get('/__bump');
+		await page.evaluate(async () => {
+			await (await navigator.serviceWorker.getRegistration())?.update();
+		});
+		await expect(page.getByTestId('update-prompt')).toBeVisible({ timeout: 20_000 });
+
+		// Reopening with a game in progress and a new version waiting raises both notices at once.
+		await page.reload();
+		const toast = page.getByTestId('toast').filter({ hasText: 'Continuing the game' });
+		const prompt = page.getByTestId('update-prompt');
+		await expect(toast).toBeVisible();
+		await expect(prompt).toBeVisible();
+
+		const toastBoxes = await Promise.all((await page.getByTestId('toast').all()).map((t) => t.boundingBox()));
+		for (const name of ['Reload', 'Later']) {
+			const button = prompt.getByRole('button', { name });
+			const box = await button.boundingBox();
+			expect(box, name).not.toBeNull();
+			for (const t of toastBoxes) expect(overlaps(box!, t!), `${name} under a toast`).toBe(false);
+			expect(await unobstructed(button), `${name} tappable`).toBe(true);
+		}
+		await expect(toast).toBeVisible();
+
+		// A short timeout: if a toast covered Later, the tap would only land after the toast expired.
+		await prompt.getByRole('button', { name: 'Later' }).tap({ timeout: 1500 });
+		await expect(prompt).toHaveCount(0);
+		await expect(toast).toBeVisible();
+	});
+}

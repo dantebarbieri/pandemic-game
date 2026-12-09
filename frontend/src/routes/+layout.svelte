@@ -134,8 +134,10 @@
 			<p class="fine"><a href="/rules#credits">Fonts and credits</a></p>
 		</footer>
 	{/if}
-	<Toasts />
-	<UpdatePrompt />
+	<div class="notices">
+		<UpdatePrompt />
+		<Toasts />
+	</div>
 </div>
 
 <style>
@@ -160,6 +162,25 @@
 
 	.skip:focus {
 		left: 0.5rem;
+	}
+
+	/* The update prompt (left) and toasts (right) share one bottom stack. Side by side when both
+	   fit; otherwise wrap-reverse puts the toasts on a row above, so they never cover Reload/Later. */
+	.notices {
+		position: fixed;
+		left: max(0.8rem, env(safe-area-inset-left));
+		right: max(0.8rem, env(safe-area-inset-right));
+		bottom: max(0.8rem, env(safe-area-inset-bottom));
+		z-index: 200;
+		display: flex;
+		flex-wrap: wrap-reverse;
+		justify-content: space-between;
+		/* With wrap-reverse the cross-start edge is the bottom. */
+		align-items: flex-start;
+		/* No row gap: the update prompt adds its own top margin, so an empty prompt region never
+		   lifts the toasts off the bottom edge. */
+		gap: 0 0.5rem;
+		pointer-events: none;
 	}
 
 	.nav {
