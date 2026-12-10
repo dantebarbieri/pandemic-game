@@ -32,12 +32,12 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 clap = { version = "4", features = ["derive", "env"] }
 futures = "0.3"
 zstd = "0.14.5"
-game-accounts = { git = "https://github.com/dantebarbieri/game-accounts", rev = "6194a7ba1f4d4a6a951710d1d68f4920ecfd5de4" }
+game-accounts = { git = "https://github.com/dantebarbieri/game-accounts", rev = "5f7fc296a6e68623dd903b05ce1fc00abdc0505a" }
 sqlx = { version = "0.8", default-features = false, features = ["any", "sqlite", "runtime-tokio-rustls"] }
 base64 = "0.22"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 
 [dev-dependencies]
-game-accounts = { git = "https://github.com/dantebarbieri/game-accounts", rev = "6194a7ba1f4d4a6a951710d1d68f4920ecfd5de4", features = ["dev-fake"] }
+game-accounts = { git = "https://github.com/dantebarbieri/game-accounts", rev = "5f7fc296a6e68623dd903b05ce1fc00abdc0505a", features = ["dev-fake"] }
 tokio-tungstenite = "0.24"
 tempfile = "3.27.0"

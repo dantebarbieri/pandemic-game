@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const DEFAULT_REV = '6194a7ba1f4d4a6a951710d1d68f4920ecfd5de4';
+const DEFAULT_REV = '5f7fc296a6e68623dd903b05ce1fc00abdc0505a';
 const rev = process.argv[2] ?? DEFAULT_REV;
 if (!/^[0-9a-f]{40}$/.test(rev)) throw new Error(`pin a full commit SHA, not ${rev}`);
 

@@ -23,7 +23,7 @@ Some things never move in a live game:
 - **Virtual opponents are fixed.** Their ratings come from calibration (below), not from player results, so the game cannot be "farmed" into getting easier.
 - **Bot accounts are fixed.** Their ratings come from calibration and never change in live play.
 
-**Rated games are humans only.** Bots never play in a rated game: adding a bot teammate turns the room casual, so a human-plus-bot team never earns or loses rating points. The bots' ratings are there for comparison, shown on their profiles and seat badges, so you can see how you measure up to them. The one exception is a bot taking over the seat of a player who dropped out mid-game; that seat still belongs to its human, and the game stays rated.
+**Rated games are humans only.** Bots never play in a rated game: adding a bot teammate turns the room casual, so a human-plus-bot team never earns or loses rating points. The bots' ratings are there for comparison, shown on their profiles and seat badges, so you can see how you measure up to them. The one exception is a bot taking over the seat of a player who dropped out mid-game; that seat still belongs to its human, and the game stays rated. The accounts service enforces the same rule on its side: a rated result reported with a bot seat is recorded as casual (reason `bot_present`).
 
 Rated rooms also turn off Undo and Reset, because taking back a move after seeing a card flip would make the result meaningless. Unrated rooms keep them.
 
