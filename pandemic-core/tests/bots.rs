@@ -176,7 +176,10 @@ fn bots_manifest_matches_the_code() {
     for (entry, strategy) in listed.iter().zip(Strategy::OFFERED) {
         assert_eq!(entry["strategy"], strategy.id());
         assert_eq!(entry["strategy_version"], strategy.version());
+        // `version` and `name` are the fields `accounts-admin bots sync` reads.
+        assert_eq!(entry["version"], strategy.version().to_string());
         assert_eq!(entry["account"], strategy.account_name().unwrap());
+        assert_eq!(entry["name"], strategy.account_name().unwrap());
         assert_eq!(entry["default"], strategy == Strategy::DEFAULT);
     }
 }

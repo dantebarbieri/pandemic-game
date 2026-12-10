@@ -17,9 +17,10 @@ A web version of the cooperative board game Pandemic (base game, 2013 rules): a 
 | `pandemic-core/` | Pure Rust rules engine: state machine, setup, roles, events, legal-action generation, filtered views, bots (`bot/`) and replay bundles (`replay.rs`). Seeded and deterministic; no I/O. |
 | `pandemic-wasm/` | `wasm-bindgen` JSON bridge used by the frontend (`WasmGame`, `map_json`, bots, `simulate`). |
 | `pandemic-server/` | axum server: rooms, lobby, WebSocket game loop, server-side bots, and the optional SQLite game log (`store.rs`). |
+| `pandemic-calibrate/` | Bot and virtual-opponent rating calibration for `pandemic:coop`; output committed in `calibration/` (see [ratings-and-bots.md](docs/ratings-and-bots.md)). |
 | `frontend/` | SvelteKit + pnpm static app (lobby, board, rules page, local mode). |
 | `docker/`, `docker-compose.yml` | Production images and a standalone compose file. |
-| `docs/` | [protocol.md](docs/protocol.md) (wire contract), [rules-trace.md](docs/rules-trace.md), [homeserver-handoff.md](docs/homeserver-handoff.md). |
+| `docs/` | [protocol.md](docs/protocol.md) (wire contract), [rules-trace.md](docs/rules-trace.md), [homeserver-handoff.md](docs/homeserver-handoff.md), [ratings-and-bots.md](docs/ratings-and-bots.md) (how ratings, calibration and the bots work). |
 
 ## Develop
 
@@ -69,5 +70,5 @@ in `frontend/vendor/`; `node frontend/scripts/vendor-accounts.mjs <sha>` rebuild
 
 - Only games in progress resume after a restart (and only with `STATE_DIR`); lobbies and finished rooms are dropped.
 - Accounts are optional; ratings record team-vs-game results only for rooms created as rated. No chat or turn timer.
-- The Rollout bot is set for speed (under 1 s per decision on one core, median about 30 ms) and so plays about as well as the Heuristic bot.
+- The Rollout bot is set for speed (under 1 s per decision on one core, median about 9 ms) and so plays about as well as the Heuristic bot.
 - Deployment to the website is a separate, coordinated step: see [docs/homeserver-handoff.md](docs/homeserver-handoff.md).

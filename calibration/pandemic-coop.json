@@ -1,0 +1,626 @@
+{
+  "format_version": 1,
+  "algo_version": "skillratings-0.29.3/adapter-1",
+  "pool": "pandemic:coop",
+  "engine_build": "pandemic-core-src:81d726a22849fa56f28052bc7fb8fa2e99ce5978",
+  "rules_version": "2",
+  "fitting_games": 50000,
+  "held_out_games": 2000,
+  "seeds": [
+    101,
+    202,
+    303,
+    404,
+    505
+  ],
+  "held_out_seed": 606,
+  "spec": {
+    "model": "pandemic",
+    "parameters": [
+      {
+        "id": "heuristic",
+        "kind": "bot"
+      },
+      {
+        "id": "rollout",
+        "kind": "bot"
+      },
+      {
+        "id": "introductory:2",
+        "kind": "opponent"
+      },
+      {
+        "id": "introductory:3",
+        "kind": "opponent"
+      },
+      {
+        "id": "introductory:4",
+        "kind": "opponent"
+      },
+      {
+        "id": "introductory:5",
+        "kind": "opponent"
+      },
+      {
+        "id": "introductory:6",
+        "kind": "opponent"
+      },
+      {
+        "id": "standard:2",
+        "kind": "opponent"
+      },
+      {
+        "id": "standard:3",
+        "kind": "opponent"
+      },
+      {
+        "id": "standard:4",
+        "kind": "opponent"
+      },
+      {
+        "id": "standard:5",
+        "kind": "opponent"
+      },
+      {
+        "id": "standard:6",
+        "kind": "opponent"
+      },
+      {
+        "id": "heroic:2",
+        "kind": "opponent"
+      },
+      {
+        "id": "heroic:3",
+        "kind": "opponent"
+      },
+      {
+        "id": "heroic:4",
+        "kind": "opponent"
+      },
+      {
+        "id": "heroic:5",
+        "kind": "opponent"
+      },
+      {
+        "id": "heroic:6",
+        "kind": "opponent"
+      }
+    ],
+    "anchor": 0
+  },
+  "fit": {
+    "estimates": [
+      {
+        "id": "heuristic",
+        "kind": "bot",
+        "latent": 1500.0,
+        "standard_error": 0.0,
+        "interval_95": [
+          1500.0,
+          1500.0
+        ],
+        "fixed_uncertainty": 30.0
+      },
+      {
+        "id": "rollout",
+        "kind": "bot",
+        "latent": 1457.5266080343335,
+        "standard_error": 7.354895282676896,
+        "interval_95": [
+          1443.111013280287,
+          1471.9422027883802
+        ],
+        "fixed_uncertainty": 30.0
+      },
+      {
+        "id": "introductory:2",
+        "kind": "opponent",
+        "latent": 1586.344485004915,
+        "standard_error": 6.949104407485367,
+        "interval_95": [
+          1572.7242403662437,
+          1599.9647296435862
+        ],
+        "fixed_uncertainty": 30.0
+      },
+      {
+        "id": "introductory:3",
+        "kind": "opponent",
+        "latent": 1722.83968614402,
+        "standard_error": 8.110566442917321,
+        "interval_95": [
+          1706.9429759159023,
+          1738.736396372138
+        ],
+        "fixed_uncertainty": 30.0
+      },
+      {
+        "id": "introductory:4",
+        "kind": "opponent",
+        "latent": 1843.9935212657647,
+        "standard_error": 9.931332290854318,
+        "interval_95": [
+          1824.5281099756903,
+          1863.458932555839
+        ],
+        "fixed_uncertainty": 30.0
+      },
+      {
+        "id": "introductory:5",
+        "kind": "opponent",
+        "latent": 1998.721963295187,
+        "standard_error": 13.963561864253073,
+        "interval_95": [
+          1971.3533820412508,
+          2026.090544549123
+        ],
+        "fixed_uncertainty": 30.0
+      },
+      {
+        "id": "introductory:6",
+        "kind": "opponent",
+        "latent": 2242.216860871414,
+        "standard_error": 27.329821226926743,
+        "interval_95": [
+          2188.6504112666375,
+          2295.7833104761908
+        ],
+        "fixed_uncertainty": 30.0
+      },
+      {
+        "id": "standard:2",
+        "kind": "opponent",
+        "latent": 1810.4199222148068,
+        "standard_error": 9.42320386742009,
+        "interval_95": [
+          1791.9504426346634,
+          1828.8894017949501
+        ],
+        "fixed_uncertainty": 30.0
+      },
+      {
+        "id": "standard:3",
+        "kind": "opponent",
+        "latent": 1938.0455343531771,
+        "standard_error": 12.352297210237664,
+        "interval_95": [
+          1913.8350318211112,
+          1962.256036885243
+        ],
+        "fixed_uncertainty": 30.0
+      },
+      {
+        "id": "standard:4",
+        "kind": "opponent",
+        "latent": 2100.9594099291035,
+        "standard_error": 18.64268789353796,
+        "interval_95": [
+          2064.419741657769,
+          2137.499078200438
+        ],
+        "fixed_uncertainty": 30.0
+      },
+      {
+        "id": "standard:5",
+        "kind": "opponent",
+        "latent": 2232.0961202088524,
+        "standard_error": 26.40933735159226,
+        "interval_95": [
+          2180.3338189997316,
+          2283.858421417973
+        ],
+        "fixed_uncertainty": 30.0
+      },
+      {
+        "id": "standard:6",
+        "kind": "opponent",
+        "latent": 2453.68011633824,
+        "standard_error": 49.49948118858271,
+        "interval_95": [
+          2356.661133208618,
+          2550.699099467862
+        ],
+        "fixed_uncertainty": 49.49948118858271
+      },
+      {
+        "id": "heroic:2",
+        "kind": "opponent",
+        "latent": 1969.9244382926763,
+        "standard_error": 13.031349189563864,
+        "interval_95": [
+          1944.3829938811311,
+          1995.4658827042215
+        ],
+        "fixed_uncertainty": 30.0
+      },
+      {
+        "id": "heroic:3",
+        "kind": "opponent",
+        "latent": 2166.064425077401,
+        "standard_error": 22.0468872312895,
+        "interval_95": [
+          2122.8525261040736,
+          2209.276324050729
+        ],
+        "fixed_uncertainty": 30.0
+      },
+      {
+        "id": "heroic:4",
+        "kind": "opponent",
+        "latent": 2334.5818593410318,
+        "standard_error": 35.43285196734195,
+        "interval_95": [
+          2265.1334694850416,
+          2404.030249197022
+        ],
+        "fixed_uncertainty": 35.43285196734195
+      },
+      {
+        "id": "heroic:5",
+        "kind": "opponent",
+        "latent": 2547.764458643285,
+        "standard_error": 63.84284584156643,
+        "interval_95": [
+          2422.6324807938145,
+          2672.896436492755
+        ],
+        "fixed_uncertainty": 63.84284584156643
+      },
+      {
+        "id": "heroic:6",
+        "kind": "opponent",
+        "latent": 2740.346043068323,
+        "standard_error": 109.90965504965051,
+        "interval_95": [
+          2524.9231191710082,
+          2955.768966965638
+        ],
+        "fixed_uncertainty": 109.90965504965051
+      }
+    ],
+    "iterations": 11,
+    "penalized_log_likelihood": -9955.565769096098
+  },
+  "excluded_strategies": [
+    "random"
+  ],
+  "win_rates": [
+    {
+      "parameter_id": "heuristic",
+      "games": 33449,
+      "wins": 2490.0
+    },
+    {
+      "parameter_id": "rollout",
+      "games": 25000,
+      "wins": 1606.0
+    },
+    {
+      "parameter_id": "random",
+      "games": 1500,
+      "wins": 0.0
+    }
+  ],
+  "acceptance": {
+    "held_out_cells": [
+      {
+        "id": "all",
+        "games": 2000,
+        "observed": 0.0625,
+        "predicted": 0.07063822943057456
+      },
+      {
+        "id": "players:2",
+        "games": 402,
+        "observed": 0.1691542288557214,
+        "predicted": 0.1773943943111845
+      },
+      {
+        "id": "players:3",
+        "games": 406,
+        "observed": 0.07635467980295567,
+        "predicted": 0.09590666275311227
+      },
+      {
+        "id": "players:4",
+        "games": 402,
+        "observed": 0.0472636815920398,
+        "predicted": 0.048876176932101556
+      },
+      {
+        "id": "players:5",
+        "games": 386,
+        "observed": 0.012953367875647668,
+        "predicted": 0.02306777172262763
+      },
+      {
+        "id": "players:6",
+        "games": 404,
+        "observed": 0.0049504950495049506,
+        "predicted": 0.006122337273885702
+      },
+      {
+        "id": "setup:heroic:2",
+        "games": 132,
+        "observed": 0.06060606060606061,
+        "predicted": 0.05741739136345392
+      },
+      {
+        "id": "setup:heroic:3",
+        "games": 134,
+        "observed": 0.0,
+        "predicted": 0.01929748021212045
+      },
+      {
+        "id": "setup:heroic:4",
+        "games": 132,
+        "observed": 0.0,
+        "predicted": 0.007353011358622889
+      },
+      {
+        "id": "setup:heroic:5",
+        "games": 124,
+        "observed": 0.0,
+        "predicted": 0.002171724159108137
+      },
+      {
+        "id": "setup:heroic:6",
+        "games": 134,
+        "observed": 0.0,
+        "predicted": 0.0007228603293672147
+      },
+      {
+        "id": "setup:introductory:2",
+        "games": 126,
+        "observed": 0.30158730158730157,
+        "predicted": 0.35478204103297484
+      },
+      {
+        "id": "setup:introductory:3",
+        "games": 134,
+        "observed": 0.14925373134328357,
+        "predicted": 0.2013664332755567
+      },
+      {
+        "id": "setup:introductory:4",
+        "games": 134,
+        "observed": 0.09701492537313433,
+        "predicted": 0.11120756939889061
+      },
+      {
+        "id": "setup:introductory:5",
+        "games": 144,
+        "observed": 0.020833333333333332,
+        "predicted": 0.049133322539954755
+      },
+      {
+        "id": "setup:introductory:6",
+        "games": 156,
+        "observed": 0.01282051282051282,
+        "predicted": 0.012503667073882748
+      },
+      {
+        "id": "setup:standard:2",
+        "games": 144,
+        "observed": 0.1527777777777778,
+        "predicted": 0.1321591227983712
+      },
+      {
+        "id": "setup:standard:3",
+        "games": 138,
+        "observed": 0.07971014492753623,
+        "predicted": 0.06789232369865798
+      },
+      {
+        "id": "setup:standard:4",
+        "games": 136,
+        "observed": 0.04411764705882353,
+        "predicted": 0.027763318587612384
+      },
+      {
+        "id": "setup:standard:5",
+        "games": 118,
+        "observed": 0.01694915254237288,
+        "predicted": 0.013217522402130514
+      },
+      {
+        "id": "setup:standard:6",
+        "games": 114,
+        "observed": 0.0,
+        "predicted": 0.003736744833236091
+      },
+      {
+        "id": "team:heroic:all-heuristic",
+        "games": 328,
+        "observed": 0.012195121951219513,
+        "predicted": 0.019184022833152323
+      },
+      {
+        "id": "team:heroic:all-rollout",
+        "games": 212,
+        "observed": 0.014150943396226415,
+        "predicted": 0.01457627465603863
+      },
+      {
+        "id": "team:heroic:mixed",
+        "games": 116,
+        "observed": 0.008620689655172414,
+        "predicted": 0.01826881785559252
+      },
+      {
+        "id": "team:introductory:all-heuristic",
+        "games": 347,
+        "observed": 0.11815561959654179,
+        "predicted": 0.14822247956398768
+      },
+      {
+        "id": "team:introductory:all-rollout",
+        "games": 228,
+        "observed": 0.11403508771929824,
+        "predicted": 0.12354743946183677
+      },
+      {
+        "id": "team:introductory:mixed",
+        "games": 119,
+        "observed": 0.07563025210084033,
+        "predicted": 0.13454796161182778
+      },
+      {
+        "id": "team:standard:all-heuristic",
+        "games": 325,
+        "observed": 0.07076923076923076,
+        "predicted": 0.05731174225589963
+      },
+      {
+        "id": "team:standard:all-rollout",
+        "games": 225,
+        "observed": 0.05333333333333334,
+        "predicted": 0.043965312281706706
+      },
+      {
+        "id": "team:standard:mixed",
+        "games": 100,
+        "observed": 0.06,
+        "predicted": 0.05643010739184545
+      }
+    ],
+    "held_out_log_loss": 0.18774076012796695,
+    "equal_strength_log_loss": 0.6931471805599453,
+    "probe": {
+      "parameter_id": "rollout",
+      "games": 400,
+      "final_display": 1408.8703963378575,
+      "fitted_display": 1457.5266080343335,
+      "final_rd": 61.84317436788115
+    },
+    "synthetic_recovery": [
+      {
+        "parameter_id": "heuristic",
+        "truth": 1500.0,
+        "fitted": 1500.0,
+        "standard_error": 0.0
+      },
+      {
+        "parameter_id": "rollout",
+        "truth": 1457.5266080343335,
+        "fitted": 1450.3289327366988,
+        "standard_error": 7.402207291624687
+      },
+      {
+        "parameter_id": "introductory:2",
+        "truth": 1586.344485004915,
+        "fitted": 1595.3196176265856,
+        "standard_error": 7.0061129424898745
+      },
+      {
+        "parameter_id": "introductory:3",
+        "truth": 1722.83968614402,
+        "fitted": 1729.4596580169364,
+        "standard_error": 8.220861781057865
+      },
+      {
+        "parameter_id": "introductory:4",
+        "truth": 1843.9935212657647,
+        "fitted": 1853.1867343921654,
+        "standard_error": 10.171879414929403
+      },
+      {
+        "parameter_id": "introductory:5",
+        "truth": 1998.721963295187,
+        "fitted": 1991.8163333986347,
+        "standard_error": 13.810024954643119
+      },
+      {
+        "parameter_id": "introductory:6",
+        "truth": 2242.216860871414,
+        "fitted": 2231.2813674706895,
+        "standard_error": 26.70379926541296
+      },
+      {
+        "parameter_id": "standard:2",
+        "truth": 1810.4199222148068,
+        "fitted": 1800.8047868358676,
+        "standard_error": 9.295248856076887
+      },
+      {
+        "parameter_id": "standard:3",
+        "truth": 1938.0455343531771,
+        "fitted": 1928.8282979166227,
+        "standard_error": 12.156964671063955
+      },
+      {
+        "parameter_id": "standard:4",
+        "truth": 2100.9594099291035,
+        "fitted": 2092.5461897255823,
+        "standard_error": 18.354180956922647
+      },
+      {
+        "parameter_id": "standard:5",
+        "truth": 2232.0961202088524,
+        "fitted": 2269.3810125457185,
+        "standard_error": 29.502400400355477
+      },
+      {
+        "parameter_id": "standard:6",
+        "truth": 2453.68011633824,
+        "fitted": 2465.7333289127364,
+        "standard_error": 51.59931276732468
+      },
+      {
+        "parameter_id": "heroic:2",
+        "truth": 1969.9244382926763,
+        "fitted": 1954.6104297929924,
+        "standard_error": 12.632771154048813
+      },
+      {
+        "parameter_id": "heroic:3",
+        "truth": 2166.064425077401,
+        "fitted": 2145.099065105289,
+        "standard_error": 20.97331634626318
+      },
+      {
+        "parameter_id": "heroic:4",
+        "truth": 2334.5818593410318,
+        "fitted": 2346.9723108396774,
+        "standard_error": 36.95743667033355
+      },
+      {
+        "parameter_id": "heroic:5",
+        "truth": 2547.764458643285,
+        "fitted": 2523.203356279852,
+        "standard_error": 59.983506653494686
+      },
+      {
+        "parameter_id": "heroic:6",
+        "truth": 2740.346043068323,
+        "fitted": 2679.1383695217924,
+        "standard_error": 93.21022347630519
+      }
+    ],
+    "golden_games": 500,
+    "golden_sha256": "d4c5df6009bd232c165c456d522cd45b03641c0c96789e1907dcbd5768ead421",
+    "repeated_golden_sha256": "d4c5df6009bd232c165c456d522cd45b03641c0c96789e1907dcbd5768ead421",
+    "seed_spreads": [
+      {
+        "parameter_id": "heuristic",
+        "estimates": [
+          1500.0,
+          1500.0,
+          1500.0,
+          1500.0,
+          1500.0
+        ]
+      },
+      {
+        "parameter_id": "rollout",
+        "estimates": [
+          1449.474782041312,
+          1457.7121964150504,
+          1458.5679175267849,
+          1446.8029951729175,
+          1466.9731849673249
+        ]
+      }
+    ]
+  }
+}

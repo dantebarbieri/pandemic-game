@@ -1,7 +1,13 @@
 [workspace]
-members = ["pandemic-core", "pandemic-wasm", "pandemic-server"]
+members = ["pandemic-core", "pandemic-wasm", "pandemic-server", "pandemic-calibrate"]
 resolver = "3"
 
 [profile.release]
 opt-level = "s"
 lto = true
+
+# Long simulation runs (pandemic-calibrate): optimise for speed, not size.
+[profile.calibrate]
+inherits = "release"
+opt-level = 3
+

@@ -58,7 +58,11 @@ impl Strategy {
 
     /// Bumped whenever the strategy's behaviour changes.
     pub fn version(self) -> u32 {
-        1
+        match self {
+            Strategy::Random | Strategy::Heuristic => 1,
+            // 2: cheaper rollouts (8 samples, greedy simulated turns).
+            Strategy::Rollout => 2,
+        }
     }
 
     /// The account the strategy plays as, if it is rated (design doc §12).
@@ -87,7 +91,7 @@ impl Strategy {
             }
             Strategy::Rollout => {
                 "Plays the Heuristic's best few moves forward on many sampled decks and \
-                 keeps the one that turns out best. Slower and stronger."
+                 keeps the one that turns out best. Slower; about as strong as the Heuristic."
             }
         }
     }
@@ -215,13 +219,16 @@ pub struct RolloutBudget {
     pub samples: usize,
     /// Whole turns simulated after the current one.
     pub extra_turns: u32,
+    /// Beam width of the Heuristic turn planner that plays the simulated turns.
+    pub policy_beam: usize,
 }
 
 impl RolloutBudget {
     pub const DEFAULT: RolloutBudget = RolloutBudget {
         candidates: 4,
-        samples: 16,
+        samples: 8,
         extra_turns: 1,
+        policy_beam: 1,
     };
 }
 
@@ -270,7 +277,7 @@ pub(crate) fn rollout_with(
                 continue;
             }
             let mut sim_rng = GameRng::new(noise);
-            simulate(&mut sim, horizon, &mut sim_rng);
+            simulate(&mut sim, horizon, budget.policy_beam, &mut sim_rng);
             *total += heuristic::evaluate(&sim);
         }
     }
@@ -300,7 +307,7 @@ pub(crate) fn rollout_with(
 
 /// Play every seat with the Heuristic until `horizon` turns have started or
 /// the game ends. Runs on a determinized copy.
-fn simulate(sim: &mut GameState, horizon: u32, rng: &mut GameRng) {
+fn simulate(sim: &mut GameState, horizon: u32, beam: usize, rng: &mut GameRng) {
     let all = |_: PlayerId| true;
     for _ in 0..400 {
         if sim.outcome.is_some() || sim.turn_number >= horizon {
@@ -314,7 +321,10 @@ fn simulate(sim: &mut GameState, horizon: u32, rng: &mut GameRng) {
             | Waiting::Forecast { player } => player,
             Waiting::Window { players, .. } => players[0],
         };
-        let Some(choice) = heuristic::ranked(sim, seat, &all, rng).into_iter().next() else {
+        let Some(choice) = heuristic::ranked_with(sim, seat, &all, rng, beam)
+            .into_iter()
+            .next()
+        else {
             return;
         };
         if sim.apply_unplanned(seat, &choice.action).is_err() {

@@ -3,19 +3,23 @@
   "bots": [
     {
       "strategy": "heuristic",
+      "version": "1",
+      "name": "Heuristic-PA",
       "strategy_version": 1,
       "account": "Heuristic-PA",
       "label": "Heuristic",
       "default": true,
-      "description": "Looks one action ahead and picks the move that most improves a weighted score of cures, cubes, outbreaks and positioning. Instant."
+      "description": "Plans the rest of its turn to most improve a weighted score of cures, cubes, outbreaks and positioning. Instant."
     },
     {
       "strategy": "rollout",
-      "strategy_version": 1,
+      "version": "2",
+      "name": "Rollout-PA",
+      "strategy_version": 2,
       "account": "Rollout-PA",
       "label": "Rollout",
       "default": false,
-      "description": "Plays the Heuristic's best few moves forward on many sampled decks and keeps the one that turns out best. Slower and stronger. Budget: 4 candidates x 16 sampled decks, to the end of the next turn; about 30 ms median and under 400 ms worst case per decision on one core."
+      "description": "Plays the Heuristic's best few moves forward on many sampled decks and keeps the one that turns out best. Slower; in testing it plays about as well as the Heuristic. Budget: 4 candidates x 8 sampled decks, simulated greedily to the end of the next turn; about 9 ms median and under 150 ms worst case per decision on one core."
     }
   ]
 }
