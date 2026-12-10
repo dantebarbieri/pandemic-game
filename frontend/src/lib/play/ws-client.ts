@@ -48,7 +48,18 @@ export interface RoomLobbyState {
 }
 
 /** `StaleState`: the action was made against an older state, nothing was applied. */
-export type ServerErrorCode = 'BadRequest' | 'NotHost' | 'StaleState' | 'StorageError';
+/**
+ * `paused`: the server is briefly holding writes for an update; resend after `retry_after_ms`.
+ * `RatedNoUndo`: rated games cannot undo or reset.
+ */
+export type ServerErrorCode =
+	| 'BadRequest'
+	| 'NotHost'
+	| 'StaleState'
+	| 'StorageError'
+	| 'paused'
+	| 'RatedNoUndo'
+	| 'RatedUnavailable';
 
 export const STALE_STATE_TOAST = 'The board changed \u2014 check it and try again';
 
@@ -87,7 +98,9 @@ export type ServerMessage =
 	| { type: 'Replaced' }
 	/** The server is restarting for an update; reconnect with the same token. */
 	| { type: 'Restarting'; reason: string }
-	| { type: 'Error'; code: ServerErrorCode | (string & {}); message: string }
+	| { type: 'Error'; code: ServerErrorCode | (string & {}); message: string; retry_after_ms?: number }
+	/** Reply to a `Hello` sign-in on a socket opened without a room token. */
+	| { type: 'Welcome'; player_index?: number; spectator_index?: number }
 	| { type: 'Pong' };
 
 export type WsStatus = 'connecting' | 'open' | 'closed' | 'error';

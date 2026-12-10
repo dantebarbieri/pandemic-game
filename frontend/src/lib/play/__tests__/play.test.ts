@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { awaitedSeat, awaitedSeats, defaultSeatName, seatName, waitingText } from '../seating';
 import {
 	DEFAULT_LOCAL_SETUP,
@@ -16,7 +16,7 @@ import {
 	type OnlineSession
 } from '../session';
 import { backoffMs, parseServerMessage } from '../ws-client';
-import { normalizeRoomCode, wsUrl } from '../rest-client';
+import { createRoom, joinRoom, myRooms, normalizeRoomCode, wsUrl } from '../rest-client';
 import type { PlayerView } from '#lib/play/types.ts';
 
 function memoryStore(initial: Record<string, string> = {}) {
@@ -122,6 +122,38 @@ describe('seating', () => {
 		expect(waitingText(view, ['Ann', 'Bo'])).toContain('Bo must answer Ann');
 		const over = { actions_left: 0, waiting: { type: 'Finished', outcome: 'Won' } } as PlayerView;
 		expect(waitingText(over, [])).toBe('The game is won.');
+	});
+});
+
+describe('accounts on the REST client', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	function stubFetch(body: unknown) {
+		const calls: { url: string; init: RequestInit }[] = [];
+		vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+			calls.push({ url, init });
+			return new Response(JSON.stringify(body), { status: 200 });
+		});
+		return calls;
+	}
+
+	it('sends a Bearer token only when signed in', async () => {
+		const calls = stubFetch({ room_code: 'ABCD', session_token: 't', player_index: 0 });
+		await createRoom({ player_name: 'Ada', rated: true }, 'http://x', 'jwt');
+		await joinRoom('ABCD', { player_name: 'Bo' }, 'http://x');
+		const headers = calls.map((c) => c.init.headers as Record<string, string>);
+		expect(headers[0]).toEqual({ 'content-type': 'application/json', authorization: 'Bearer jwt' });
+		expect(headers[1]).toEqual({ 'content-type': 'application/json' });
+		expect(JSON.parse(String(calls[0].init.body))).toEqual({ player_name: 'Ada', rated: true });
+	});
+
+	it('lists the account rooms', async () => {
+		const calls = stubFetch([{ room_code: 'WXYZ', session_token: 's', phase: 'playing', spectator: false, rated: true }]);
+		const rooms = await myRooms('jwt', 'http://x');
+		expect(calls[0].url).toBe('http://x/api/me/rooms');
+		expect(calls[0].init.method).toBe('GET');
+		expect((calls[0].init.headers as Record<string, string>).authorization).toBe('Bearer jwt');
+		expect(rooms[0].room_code).toBe('WXYZ');
 	});
 });
 

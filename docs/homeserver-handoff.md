@@ -4,7 +4,7 @@ Deployment contract for Pandemic at the canonical host **`pandemic.danteb.com`**
 
 **Distribution is a source build**, the same pattern the homeserver uses for Sorry (`SORRY_PATH`) and Skyjo (`SKYJO_PATH`): check out a published commit of this repository on `main` and build both images from the repository root. No registry images are published. Release candidates are announced by full commit SHA; pin the checkout to that SHA rather than following a moving branch.
 
-This release has no accounts, ratings or public matchmaking. Hosted play is local pass-and-play plus private friend rooms joined by code or link.
+Hosted play is local pass-and-play plus private friend rooms joined by code or link. Shared accounts (sign-in, cross-device resume, and rated team-vs-game rooms) are optional and switch on only when `ACCOUNTS_INTERNAL_URL` is set; see [Accounts](#accounts). Without it the game behaves exactly as before.
 
 ## What this repository provides
 
@@ -24,6 +24,7 @@ This release has no accounts, ratings or public matchmaking. Hosted play is loca
 | `PANDEMIC_CORS_ORIGIN` | empty in the image | Empty or `none` disables CORS (same-origin through nginx). `*` or an origin enables it. |
 | `STATE_DIR` | `/data` in the image | Directory for `game.db`, the SQLite log of games in progress. Mount a named volume here. |
 | `RUST_LOG` | `pandemic_server=info,tower_http=info` | Log filter. |
+| `PANDEMIC_ADMIN_ADDR` | `127.0.0.1:9090` | Quiesce listener inside the container. Do not publish it. |
 
 Endpoints: `GET /api/health` (returns `ok`), `GET /api/meta`, `POST /api/rooms`, `GET /api/rooms/{code}`, `POST /api/rooms/{code}/join`, `POST /api/rooms/{code}/spectate`, `GET /api/rooms/{code}/ws?token=`, `GET /api/replays/{ref}`.
 
@@ -44,6 +45,27 @@ Rooms are held in server memory, and every accepted action of a game in progress
 | HTTP health | `GET /` returns the app shell | `GET /api/health` returns `ok` (also reachable through the frontend) |
 
 The frontend's nginx hard-codes the upstream `backend:8080`, so the backend must carry the network alias `backend` on a network it shares with the frontend. Use a network dedicated to this pair so that alias does not collide with other games' backends. Publish no host ports; the reverse proxy reaches the frontend on the `proxy` network. A short proxy-network alias such as `pandemic` for the frontend is the suggested reverse-proxy upstream (`pandemic:80`); the exact service and alias names are the homeserver's choice.
+
+### Accounts
+
+To connect the game to the shared accounts service, set on the backend:
+
+| Variable | Value |
+|---|---|
+| `ACCOUNTS_INTERNAL_URL` | the accounts service's internal API, e.g. `http://accounts:8081` |
+| `ACCOUNTS_PUBLIC_URL` | `https://accounts.danteb.com` |
+| `ACCOUNTS_GAME_ID` | `pandemic` |
+| `ACCOUNTS_CREDENTIAL_FILE` | `/run/secrets/pandemic_accounts_credential` |
+| `STATE_DIR` | `/data` (already the image default; the volume is required with accounts) |
+| `PANDEMIC_RATED_ROOMS` | leave unset until rated play is launched; `1` enables it |
+
+- **Secret.** A Docker secret `pandemic_accounts_credential` holding this game's 256-bit hex credential. Register its hash in the accounts service's games file for game id `pandemic` with origin `https://pandemic.danteb.com`.
+- **Network.** Also attach the backend to the accounts service's internal network (`accounts_internal`) so it can reach `ACCOUNTS_INTERNAL_URL`. Browsers talk to `ACCOUNTS_PUBLIC_URL` directly.
+- A missing or unreadable setting makes the backend exit at startup rather than run without accounts. If the accounts service is down, unrated play continues; rated games cannot start until it is healthy again, and finished results are delivered from the outbox in `game.db` later.
+
+### Deploy with quiesce
+
+Before stopping the backend for an update, run `docker exec <backend> game-admin quiesce 120`. It returns once every write is flushed and holds new writes (clients see a short "updating" pause and retry) for up to 120 s. If the deploy is abandoned, run `docker exec <backend> game-admin release`. On SIGTERM the server still tells clients it is restarting and closes their sockets with 1012; on start it resumes every logged game.
 
 ## Homeserver-side work (owned by the homeserver deployment)
 

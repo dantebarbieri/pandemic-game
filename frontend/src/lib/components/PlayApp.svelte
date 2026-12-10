@@ -12,8 +12,11 @@
 		normalizeRoomCode,
 		roomInfo,
 		spectateRoom,
+		type MyRoom,
 		type RoomInfoResponse
 	} from '#lib/play/rest-client.ts';
+	import { accounts } from '#lib/play/accounts.svelte.ts';
+	import { AccountChip, SignInDialog } from '@danteb/accounts-svelte';
 	import { seatName } from '#lib/play/seating.ts';
 	import {
 		cleanName,
@@ -68,6 +71,22 @@
 	let resumeError = $state<string | null>(null);
 	let confirm = $state<Confirm | null>(null);
 	let infoSeq = 0;
+	let rated = $state(false);
+	let signInOpen = $state(false);
+	/** Seats the signed-in account holds, possibly opened on another device. */
+	let mine = $state<MyRoom[]>([]);
+
+	$effect(() => {
+		const account = accounts.account;
+		if (!account) {
+			mine = [];
+			return;
+		}
+		if (!cleanName(untrack(() => name))) name = account.name.slice(0, MAX_NAME_LENGTH);
+		void accounts.rooms().then((rooms) => {
+			if (accounts.account?.id === account.id) mine = rooms.filter((r) => r.phase !== 'finished');
+		});
+	});
 
 	const normalizedCode = $derived(normalizeRoomCode(codeInput));
 
@@ -93,6 +112,7 @@
 	});
 
 	onMount(() => {
+		void accounts.init();
 		if (mode === 'local') {
 			void startLocalMode();
 			return;
@@ -149,7 +169,11 @@
 		if (!n || busy) return;
 		busy = true;
 		try {
-			const res = await createRoom({ player_name: n });
+			const res = await createRoom(
+				{ player_name: n, ...(rated && accounts.canRate ? { rated: true } : {}) },
+				undefined,
+				await accounts.bearer()
+			);
 			const session: OnlineSession = {
 				code: res.room_code,
 				token: res.session_token,
@@ -179,10 +203,10 @@
 		try {
 			let session: OnlineSession;
 			if (spectate) {
-				const res = await spectateRoom(c, { player_name: n });
+				const res = await spectateRoom(c, { player_name: n }, undefined, await accounts.bearer());
 				session = { code: c, token: res.session_token, role: 'spectator', index: res.spectator_index, name: n };
 			} else {
-				const res = await joinRoom(c, { player_name: n });
+				const res = await joinRoom(c, { player_name: n }, undefined, await accounts.bearer());
 				session = { code: c, token: res.session_token, role: 'player', index: res.player_index, name: n };
 			}
 			saveSession(session);
@@ -238,6 +262,19 @@
 		saveSession(seat);
 		resumable = null;
 		enter(seat);
+	}
+
+	/** Reconnect to a seat this account holds; the lobby state corrects the slot once connected. */
+	function resumeMine(room: MyRoom) {
+		const session: OnlineSession = {
+			code: room.room_code,
+			token: room.session_token,
+			role: room.spectator ? 'spectator' : 'player',
+			index: 0,
+			name: accounts.account?.name ?? name
+		};
+		saveSession(session);
+		enter(session);
 	}
 
 	function forgetResumable() {
@@ -338,6 +375,28 @@
 				from a new tab or a later visit.
 			</p>
 
+			{#if accounts.client}
+				<div class="account" data-testid="account">
+					<AccountChip client={accounts.client} onSignIn={() => (signInOpen = true)} />
+					<SignInDialog client={accounts.client} bind:open={signInOpen} />
+				</div>
+				{#if mine.length > 0}
+					<ul class="mine" aria-label="Your rooms" data-testid="my-rooms">
+						{#each mine as room (room.room_code)}
+							<li>
+								<span>
+									Room <strong>{room.room_code}</strong>{room.rated ? ' (rated)' : ''}:
+									{room.phase === 'lobby' ? 'waiting in the lobby' : 'game in progress'}
+								</span>
+								<button type="button" class="btn small" disabled={busy || !connectivity.online} onclick={() => resumeMine(room)}
+									>{room.spectator ? 'Watch' : 'Resume'}</button
+								>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			{/if}
+
 			{#if !connectivity.online}
 				<p class="offline-note" role="status" data-testid="entry-offline">
 					<Icon name="warn" size={16} />
@@ -372,6 +431,12 @@
 						bind:value={name}
 					/>
 				</label>
+				{#if accounts.canRate}
+					<label class="check">
+						<input type="checkbox" bind:checked={rated} data-testid="rated-toggle" />
+						Rated room (counts toward your team rating; no undo or reset)
+					</label>
+				{/if}
 				<button type="submit" class="btn primary big" disabled={busy || !connectivity.online}>
 					<Icon name="plus" size={18} /> Create a room
 				</button>
@@ -807,6 +872,33 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.4rem;
+	}
+
+	.account {
+		margin-top: 0.6rem;
+	}
+
+	.mine {
+		list-style: none;
+		padding: 0;
+		margin: 0.6rem 0 0;
+		display: grid;
+		gap: 0.4rem;
+	}
+
+	.mine li {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.6rem;
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	.check {
+		display: flex;
+		gap: 0.5rem;
+		align-items: center;
+		margin-bottom: 0.6rem;
 	}
 
 	.side-panel {

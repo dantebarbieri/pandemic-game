@@ -30,7 +30,9 @@ ENV PATH=$PNPM_HOME:$PATH
 RUN corepack enable
 WORKDIR /app
 
-COPY frontend/package.json frontend/pnpm-lock.yaml ./
+# vendor/ holds the shared-accounts packages built from a pinned commit (scripts/vendor-accounts.mjs).
+COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
+COPY frontend/vendor/ vendor/
 RUN --mount=type=cache,target=/pnpm/store \
     pnpm install --frozen-lockfile
 

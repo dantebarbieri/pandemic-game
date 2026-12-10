@@ -52,10 +52,22 @@ docker compose up -d --build
 | `PANDEMIC_CORS_ORIGIN` | `http://localhost:5173` (empty in the Docker image) | Allowed CORS origin; empty or `none` disables CORS. |
 | `STATE_DIR` | unset (`/data` in the Docker image) | Directory for `game.db`, the durable action log. Unset keeps games in memory only. |
 | `RUST_LOG` | `pandemic_server=info,tower_http=info` | Log filter. |
+| `PANDEMIC_ADMIN_ADDR` | `127.0.0.1:9090` | Quiesce listener for `game-admin quiesce [TTL]` / `release`; empty or `none` disables it. |
+| `ACCOUNTS_INTERNAL_URL` | unset | Shared accounts service. Unset turns every accounts feature off. When set, the next four are required. |
+| `ACCOUNTS_PUBLIC_URL` | – | Browser-facing accounts origin (token issuer), e.g. `https://accounts.danteb.com`. |
+| `ACCOUNTS_GAME_ID` | – | `pandemic`. |
+| `ACCOUNTS_CREDENTIAL_FILE` | – | File holding this game's accounts credential (a Docker secret). |
+| `STATE_DIR` | – | Required with accounts: it also holds the match ledger and outbox. |
+| `PANDEMIC_RATED_ROOMS` | off | `1` lets full accounts create rated (team-vs-game) rooms. |
+
+The frontend's accounts packages (`@danteb/accounts-client`, `@danteb/accounts-svelte`) are not on
+npm. They are built from a pinned commit of `dantebarbieri/game-accounts` and committed as tarballs
+in `frontend/vendor/`; `node frontend/scripts/vendor-accounts.mjs <sha>` rebuilds them for a new pin
+(then `pnpm install` and commit). The Rust crate is a Cargo git dependency pinned to the same commit.
 
 ## Known limits
 
 - Only games in progress resume after a restart (and only with `STATE_DIR`); lobbies and finished rooms are dropped.
-- No accounts, chat, or turn timer (a timer was considered and deferred).
+- Accounts are optional; ratings record team-vs-game results only for rooms created as rated. No chat or turn timer.
 - The Rollout bot is set for speed (under 1 s per decision on one core, median about 30 ms) and so plays about as well as the Heuristic bot.
 - Deployment to the website is a separate, coordinated step: see [docs/homeserver-handoff.md](docs/homeserver-handoff.md).

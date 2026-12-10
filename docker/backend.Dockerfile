@@ -12,10 +12,13 @@ COPY pandemic-server/ pandemic-server/
 COPY pandemic-wasm/Cargo.toml pandemic-wasm/Cargo.toml
 RUN mkdir -p pandemic-wasm/src && : > pandemic-wasm/src/lib.rs
 
+# game-accounts is a pinned git dependency, so the build fetches it from GitHub.
 RUN --mount=type=cache,id=pandemic-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=pandemic-cargo-git,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=pandemic-server-target,target=/app/target,sharing=locked \
     cargo build --release --package pandemic-server \
-    && cp /app/target/release/pandemic-server /usr/local/bin/pandemic-server
+    && cp /app/target/release/pandemic-server /usr/local/bin/pandemic-server \
+    && cp /app/target/release/game-admin /usr/local/bin/game-admin
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update \
@@ -23,6 +26,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /usr/local/bin/pandemic-server /usr/local/bin/pandemic-server
+# `docker exec <container> game-admin quiesce 120` before a deploy stops this container.
+COPY --from=build /usr/local/bin/game-admin /usr/local/bin/game-admin
 
 # Durable game log (SQLite). Mount a named volume here so games survive a redeploy;
 # without one the log lives in the container and is lost when it is recreated.

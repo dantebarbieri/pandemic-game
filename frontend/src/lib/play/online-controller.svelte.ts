@@ -40,6 +40,9 @@ export class OnlineController implements GameSource {
 	#ws: RoomWsClient | null = null;
 	#batchId = 0;
 	#startAfterLobby = false;
+	/** The last message sent, resent once the server lifts a brief update pause. */
+	#lastSent: ClientMessage | null = null;
+	#pauseRetry: ReturnType<typeof setTimeout> | null = null;
 	#baseUrl: string;
 	#onVisible = () => {
 		if (document.visibilityState === 'visible') this.#ws?.reconnectNow();
@@ -124,6 +127,8 @@ export class OnlineController implements GameSource {
 	}
 
 	disconnect() {
+		if (this.#pauseRetry) clearTimeout(this.#pauseRetry);
+		this.#pauseRetry = null;
 		this.#ws?.dispose();
 		this.#ws = null;
 		if (typeof document !== 'undefined') {
@@ -144,6 +149,7 @@ export class OnlineController implements GameSource {
 
 	/** Actions are never queued: while disconnected they are refused, not buffered. */
 	#send(msg: ClientMessage) {
+		this.#lastSent = msg;
 		if (!this.connected || !this.#ws?.send(msg)) {
 			toasts.error('Not connected to the room. Nothing was sent; try again once it reconnects.');
 		}
@@ -260,6 +266,18 @@ export class OnlineController implements GameSource {
 				this.#end(`You were removed from the room${msg.reason ? `: ${msg.reason}` : '.'}`);
 				break;
 			case 'Error':
+				if (msg.code === 'paused') {
+					// The server holds writes for a few seconds while it updates; nothing was applied.
+					const retry = this.#lastSent;
+					if (retry && !this.#pauseRetry) {
+						toasts.info('The server is updating. Sending that again in a moment.');
+						this.#pauseRetry = setTimeout(() => {
+							this.#pauseRetry = null;
+							this.#send(retry.type === 'Action' ? { ...retry, rev: this.#rev ?? retry.rev } : retry);
+						}, msg.retry_after_ms ?? 1000);
+					}
+					break;
+				}
 				// The fresh GameState that follows a stale action resyncs the view and the revision.
 				toasts.error(msg.code === 'StaleState' ? STALE_STATE_TOAST : msg.message || msg.code);
 				break;
