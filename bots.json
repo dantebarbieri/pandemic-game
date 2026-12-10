@@ -29,7 +29,7 @@
       "account": "Planner-PA",
       "label": "Planner",
       "default": false,
-      "description": "Plans its whole four-action turn with a beam search, then tests its best plans against many sampled decks and the next player's turn before choosing. The strongest; in testing it wins about 1.6 to 3.7 times as often as Rollout with two players. Budget: beam 8, 6 plans x 12 sampled decks, one simulated extra turn; about 8 ms median and under 100 ms worst case per decision on one core (natively or in WASM)."
+      "description": "Plans its whole four-action turn with a beam search, then tests its best plans against many sampled decks and the next player's turn before choosing. The strongest; in testing it wins about 1.5 to 3.7 times as often as Rollout with two players, and never takes a longer route than it needs. Budget: beam 8, 6 plans x 12 sampled decks, one simulated extra turn; about 8 ms median and under 100 ms worst case per decision on one core (natively or in WASM)."
     }
   ]
 }

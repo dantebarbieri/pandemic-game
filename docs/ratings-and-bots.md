@@ -80,7 +80,7 @@ Then commit `calibration/`. On deploy, set `ACCOUNTS_ENGINE_BUILD_PANDEMIC` to t
 All bots follow the same contract (design doc §8.6):
 
 - **They can't cheat.** A bot never sees the real draw piles. Before each decision it is handed a copy of the game where every hidden deck has been reshuffled into an order consistent with what is public (which cards have been seen, and where the epidemics can be). This is called *determinizing*.
-- **Their randomness is their own.** Each decision is seeded from the game seed, the move number and the seat. A bot never touches the game's own random number generator, so seating a bot never changes which cards are dealt, and the same decision is always reproducible.
+- **Their randomness is their own.** Each decision is seeded from the game seed, the move number and the seat (the Planner seeds its own action phase from the turn number instead, so a whole turn is planned on the same samples). A bot never touches the game's own random number generator, so seating a bot never changes which cards are dealt, and the same decision is always reproducible.
 - **Replays never call a bot.** The moves are in the action log.
 
 There are four strategies. Only the three that can win have accounts. From easiest to hardest to play with: Random, Rollout, Heuristic, Planner (Rollout and Heuristic are close; see the fitted ratings).
@@ -128,9 +128,10 @@ The Planner thinks in **whole turns** instead of single actions, and judges a tu
 
 On its own turn it:
 
-1. **Builds whole-turn plans.** A beam search over its remaining actions keeps the 8 best partial turns at each step, ranked by its own board score, until the turn's actions run out. This finds plans that set up a combination, such as walking to a station and then curing, or meeting a teammate and then sharing a card, that a one-action-at-a-time search would miss.
-2. **Tests the 6 best distinct plans on 12 sampled decks.** Each sample is a determinized copy of the game, as above, and every plan faces the same 12 samples so they are compared fairly. In each sample the plan is played out, followed by the card draw and the infection step, and then **one more full turn** by the next player, played by a fast greedy policy. A plan that leaves a city one cube from an outbreak is punished in every sample where that city is drawn.
-3. **Plays the first action** of the plan with the best average score, then plans again from scratch for its next action, so it adapts as soon as anything changes.
+1. **Builds whole-turn plans.** A beam search over its remaining actions keeps the 8 best partial turns at each step, ranked by its own board score, until the turn's actions run out. This finds plans that set up a combination, such as walking to a station and then curing, or meeting a teammate and then sharing a card, that a one-action-at-a-time search would miss. Each step of the search is a single action, **ending the turn early**, or a whole **shortest route** (drives and shuttle flights) to a city that matters: one with cubes, a research station, a teammate, or a city whose card it holds.
+2. **Never wastes moves.** A partial plan that reaches the same position as another plan but with fewer actions to spare is dropped, so the spare actions go to treating, sharing or building along the way (for example *move, treat, move, move*), or the turn simply ends. A plan that spends every action is judged after the card draw and infections, exactly like one that ends early, so walking around for nothing never looks better than stopping. Because it replans after every action, it also reads the moves it already made this turn, and a drive or shuttle that continues that route must keep the whole route a shortest one: it never doubles back or takes a detour across decisions.
+3. **Tests the 6 best distinct plans on 12 sampled decks.** Each sample is a determinized copy of the game, as above, and every plan faces the same 12 samples so they are compared fairly. In each sample the plan is played out, followed by the card draw and the infection step, and then **one more full turn** by the next player, played by a fast greedy policy. A plan that leaves a city one cube from an outbreak is punished in every sample where that city is drawn.
+4. **Plays the first action** of the plan with the best average score, then plans again for its next action, so it adapts as soon as anything changes. All the decisions of one turn use the same sampled decks (the seed is fixed per turn), so it rarely changes its mind halfway.
 
 Its board score builds on the Heuristic's, with additions that matter for longer plans:
 
@@ -144,16 +145,30 @@ Outside its action phase it decides like the Heuristic.
 
 **Strength.** Win rates over 100 games per cell, with every seat played by the same bot on the same seeds:
 
-| Difficulty | Heuristic, 2 players | Rollout, 2 players | Planner, 2 players | Heuristic, 4 players | Rollout, 4 players | Planner, 4 players |
-|---|---:|---:|---:|---:|---:|---:|
-| Introductory | – | 29 % | 46 % | – | 7 % | 11 % |
-| Standard | 13 % | 9 % | 24 % | 4 % | 3 % | 3 % |
-| Heroic | – | 3 % | 11 % | – | 1 % | 1 % |
+| Players | Difficulty | Heuristic | Rollout | Planner |
+|---:|---|---:|---:|---:|
+| 2 | Introductory | 31 % | 29 % | 45 % |
+| 2 | Standard | 13 % | 9 % | 21 % |
+| 2 | Heroic | 9 % | 3 % | 11 % |
+| 3 | Introductory | 17 % | 12 % | 17 % |
+| 3 | Standard | 3 % | 5 % | 9 % |
+| 3 | Heroic | 2 % | 2 % | 6 % |
+| 4 | Introductory | 10 % | 7 % | 12 % |
+| 4 | Standard | 4 % | 3 % | 5 % |
+| 4 | Heroic | 0 % | 1 % | 0 % |
+| 5 | Introductory | 4 % | 3 % | 4 % |
+| 5 | Standard | 0 % | 0 % | 1 % |
+| 5 | Heroic | 0 % | 1 % | 1 % |
+| 6 | Introductory | 2 % | 0 % | 0 % |
+| 6 | Standard | 1 % | 1 % | 1 % |
+| 6 | Heroic | 0 % | 0 % | 0 % |
 
-With two players the Planner wins about 1.6 to 3.7 times as often as Rollout. With four players every bot mostly loses by running out of player cards, and the extra search helps little: tripling the budget only took Standard from 3 to 5 in 100. The fitted ratings in [`calibration/report.md`](../calibration/report.md) are the authoritative comparison. To rerun the table:
+**Where the sweet spot is.** Two players is by far the best setup for every bot, and two extra players cost about as much as going from Introductory to Heroic: two players on Heroic win about as often as four players on Introductory. The easiest combination is two players on Introductory (the Planner wins almost half its games); the hardest are four or more players on Heroic, and five or six players at any difficulty, where every bot wins at most a few games in 100. More players means smaller starting hands (this game deals 6 minus the player count) and fewer turns per player before the deck runs out, so cure sets take longer to collect: the Planner's losses shift from outbreaks to an empty player deck as the table grows. With 100 games per cell, differences of a few points are noise.
+
+With two players the Planner wins about 1.5 to 3.7 times as often as Rollout, and it is the strongest bot in most cells with any real chance of winning. With four or more players every bot mostly loses, and the extra search helps little. The fitted ratings in [`calibration/report.md`](../calibration/report.md) are the authoritative comparison. To rerun the table (it takes a few minutes on all cores; the times it prints are under full load, so they are higher than single-core times):
 
 ```sh
-cargo run -q --release -p pandemic-core --example bot_bench -- heuristic,rollout,planner 2,4 100 introductory,standard,heroic 1000000
+cargo run -q --release -p pandemic-core --example bot_bench -- heuristic,rollout,planner 2,3,4,5,6 100 introductory,standard,heroic 1000000
 ```
 
 **Time budget.** A decision takes about 8 ms median and under 100 ms worst case on one core in a native release build (`cargo test --release -p pandemic-core --test bots -- --ignored planner_time`), and about 10 ms median and under 60 ms worst case in WebAssembly under Node. In the browser, bot moves in a local game are chosen in a web worker from the game's history and applied on the page, so a slow decision never freezes the board. The budget lives in `PlannerBudget::DEFAULT`; changing it needs a `strategy_version` bump and a recalibration.

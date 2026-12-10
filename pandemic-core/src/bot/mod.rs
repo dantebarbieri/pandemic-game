@@ -162,9 +162,9 @@ pub fn strategy_seed(game_seed: u64, action_idx: u64, seat: PlayerId) -> u64 {
 
 /// The Planner's seed. In its own action phase it is fixed for the whole turn
 /// (game seed, turn number and seat), so every action of the turn is planned
-/// on the same sampled decks and the bot keeps to one plan instead of changing
-/// its mind on fresh samples halfway along a route. Otherwise it is the usual
-/// per-decision seed.
+/// on the same sampled decks and the bot rarely changes its mind on fresh
+/// samples halfway through. (Routes are kept shortest by the search itself.)
+/// Otherwise it is the usual per-decision seed.
 fn planner_seed(state: &GameState, ctx: &BotContext) -> u64 {
     const TURN: u64 = 1 << 63;
     let own_turn = matches!(state.waiting_for(), Waiting::Actions { player } if player == ctx.seat);

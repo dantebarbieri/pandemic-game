@@ -72,5 +72,5 @@ in `frontend/vendor/`; `node frontend/scripts/vendor-accounts.mjs <sha>` rebuild
 - Only games in progress resume after a restart (and only with `STATE_DIR`); lobbies and finished rooms are dropped.
 - Accounts are optional; ratings record team-vs-game results only for rooms created as rated. No chat or turn timer.
 - The Rollout bot is set for speed (under 1 s per decision on one core, median about 9 ms) and so plays about as well as the Heuristic bot.
-- The Planner bot is the strongest (about 1.6 to 3.7 times Rollout's two-player win rate) but still loses most games at four players, mostly by running out of player cards. See [docs/ratings-and-bots.md](docs/ratings-and-bots.md).
+- The Planner bot is the strongest (about 1.5 to 3.7 times Rollout's two-player win rate) but still loses most games at four players, mostly by running out of player cards. See [docs/ratings-and-bots.md](docs/ratings-and-bots.md).
 - Deployment to the website is a separate, coordinated step: see [docs/homeserver-handoff.md](docs/homeserver-handoff.md).
