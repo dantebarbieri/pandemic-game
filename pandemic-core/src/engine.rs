@@ -29,6 +29,26 @@ impl GameState {
         Ok(events)
     }
 
+    /// Like [`apply`](Self::apply) but without undo bookkeeping, for bot
+    /// simulations on throwaway copies. `Undo` and `Reset` are not supported.
+    pub(crate) fn apply_unplanned(
+        &mut self,
+        actor: PlayerId,
+        action: &PlayerAction,
+    ) -> Result<(), RuleError> {
+        if matches!(action, PlayerAction::Undo | PlayerAction::Reset) {
+            return Err(RuleError::illegal("simulations cannot undo"));
+        }
+        self.check(actor, action)?;
+        if matches!(action, PlayerAction::EndActions) && self.victory_pending() {
+            self.outcome = Some(Outcome::Won);
+            return Ok(());
+        }
+        let mut events = Vec::new();
+        self.execute(actor, action, &mut events);
+        Ok(())
+    }
+
     /// Run an already-validated action and then advance the turn machine until
     /// the game needs somebody's input again.
     pub(crate) fn execute(
