@@ -10,7 +10,7 @@ use rand::Rng;
 use tokio::sync::{Mutex, watch};
 
 use crate::room::{
-    Identity, Room, RoomSnapshot, Services, SharedRoom, Timings, Who, validate_name,
+    Identity, Room, RoomPhase, RoomSnapshot, Services, SharedRoom, Timings, Who, validate_name,
 };
 use crate::session::SessionToken;
 use crate::store::{Store, StoredGame};
@@ -43,6 +43,8 @@ pub enum LobbyError {
     BadRequest(String),
     /// Quiesced for a deploy; retry after this many milliseconds.
     Paused(u64),
+    /// Draining before a deploy: no new rooms until it is over.
+    Draining,
     /// A bearer token was sent but is not valid.
     Unauthorized,
 }
@@ -53,6 +55,9 @@ impl std::fmt::Display for LobbyError {
             LobbyError::NotFound => f.write_str("Room not found"),
             LobbyError::BadRequest(msg) => f.write_str(msg),
             LobbyError::Paused(_) => f.write_str("updating"),
+            LobbyError::Draining => {
+                f.write_str("The server is about to update. Try again in a few minutes.")
+            }
             LobbyError::Unauthorized => f.write_str("Sign in again"),
         }
     }
@@ -72,6 +77,14 @@ impl IntoResponse for LobbyError {
             LobbyError::NotFound => StatusCode::NOT_FOUND,
             LobbyError::BadRequest(_) => StatusCode::BAD_REQUEST,
             LobbyError::Unauthorized => StatusCode::UNAUTHORIZED,
+            LobbyError::Draining => {
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    [(axum::http::header::RETRY_AFTER, "60".to_string())],
+                    self.to_string(),
+                )
+                    .into_response();
+            }
             LobbyError::Paused(ms) => {
                 let secs = ms.div_ceil(1000).max(1).to_string();
                 return (
@@ -157,6 +170,18 @@ impl Lobby {
         for room in rooms {
             room.lock().await.credit_pause(paused);
         }
+    }
+
+    /// Rooms with a game in progress.
+    pub async fn games_in_progress(&self) -> usize {
+        let rooms: Vec<SharedRoom> = self.rooms.iter().map(|e| e.value().clone()).collect();
+        let mut n = 0;
+        for room in rooms {
+            if room.lock().await.phase == RoomPhase::Playing {
+                n += 1;
+            }
+        }
+        n
     }
 
     /// Tell every socket the server is restarting; they close with code 1012.
@@ -267,6 +292,9 @@ impl Lobby {
         rated: bool,
     ) -> Result<(String, SessionToken, usize), LobbyError> {
         self.check_paused()?;
+        if self.services.draining() {
+            return Err(LobbyError::Draining);
+        }
         let name = validate_name(player_name)?;
         if self.rooms.len() >= self.max_rooms {
             return Err(LobbyError::BadRequest(

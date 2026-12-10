@@ -102,6 +102,8 @@ pub struct LoggedRow {
 /// One live game as it was last committed.
 pub struct StoredGame {
     pub game_id: String,
+    /// One of [`status`].
+    pub status: String,
     pub room_code: String,
     pub rev_base: u64,
     pub rules_rev: u32,
@@ -478,8 +480,29 @@ impl Store {
 
     /// Every game still marked live, with its logged actions in order.
     pub fn live_games(&self) -> Result<Vec<StoredGame>, StoreError> {
-        self.run(|store| async move {
-            let mut rooms = store.active_rooms().await?;
+        self.games(true)
+    }
+
+    /// Every stored game, live or not, oldest first.
+    pub fn all_games(&self) -> Result<Vec<StoredGame>, StoreError> {
+        self.games(false)
+    }
+
+    fn games(&self, live_only: bool) -> Result<Vec<StoredGame>, StoreError> {
+        self.run(move |store| async move {
+            let mut rooms = if live_only {
+                store.active_rooms().await?
+            } else {
+                let rows = sqlx::query("SELECT body FROM game_rooms")
+                    .fetch_all(store.pool())
+                    .await?;
+                rows.into_iter()
+                    .map(|r| {
+                        let body: String = r.try_get("body")?;
+                        Ok(serde_json::from_str::<GameRoom>(&body)?)
+                    })
+                    .collect::<Result<Vec<_>, StoreError>>()?
+            };
             rooms.sort_by_key(|r| {
                 serde_json::from_value::<RoomBody>(r.config.clone())
                     .map(|b| b.created_at)
@@ -522,6 +545,7 @@ impl Store {
                 });
                 games.push(StoredGame {
                     game_id,
+                    status: room.status,
                     room_code: room.room_code,
                     rev_base: body.rev_base,
                     rules_rev: room.rules_rev,
@@ -551,6 +575,34 @@ impl Store {
             })
             .transpose()
     }
+}
+
+/// Copy the live `dir/game.db` into `into/game.db` without writing to it
+/// (`VACUUM INTO` over a read-only connection gives a consistent snapshot even
+/// while the server is running). The copy can then be opened with
+/// [`Store::open`], which may migrate it.
+pub async fn snapshot(dir: &Path, into: &Path) -> Result<(), StoreError> {
+    use sqlx::Connection;
+    let path = dir.join("game.db");
+    if !path.exists() {
+        return Err(StoreError(format!("{} does not exist", path.display())));
+    }
+    std::fs::create_dir_all(into)?;
+    let target = into.join("game.db");
+    if target.exists() {
+        std::fs::remove_file(&target)?;
+    }
+    let url = format!(
+        "sqlite:{}?mode=ro",
+        path.display().to_string().replace('\\', "/")
+    );
+    let mut conn = sqlx::SqliteConnection::connect(&url).await?;
+    sqlx::query("VACUUM INTO ?")
+        .bind(target.display().to_string())
+        .execute(&mut conn)
+        .await?;
+    conn.close().await?;
+    Ok(())
 }
 
 /// A terminal ledger item staged when a live game ends without a final move.

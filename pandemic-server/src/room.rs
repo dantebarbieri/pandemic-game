@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use game_accounts::{AccountId, MatchResult, MatchSource, OpenMatch, Placement, Seat, TimeControl};
@@ -260,6 +261,15 @@ pub struct Room {
 pub struct Services {
     pub accounts: Option<Arc<Accounts>>,
     pub quiesce: Arc<Quiesce>,
+    /// Set by `game-admin drain on` before a rules-changing deploy: games in
+    /// progress carry on, but no new room or game may start (§8.5).
+    pub drain: Arc<AtomicBool>,
+}
+
+impl Services {
+    pub fn draining(&self) -> bool {
+        self.drain.load(Ordering::Relaxed)
+    }
 }
 
 /// Who is asking for a place in a room, when they signed in.
@@ -1229,6 +1239,12 @@ impl Room {
             return Err(RoomError::wrong_phase("A game is already in progress"));
         }
         self.check_paused()?;
+        if self.services.draining() {
+            return Err(RoomError::new(
+                "Draining",
+                "The server is about to update. New games can start after the update.",
+            ));
+        }
         let seated: Vec<usize> = self
             .slots
             .iter()

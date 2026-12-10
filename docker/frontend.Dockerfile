@@ -3,6 +3,8 @@
 #   1. wasm-build  - Rust -> wasm32 via wasm-pack, output the glue JS + .wasm
 #                    into `frontend/src/lib/pkg/` so Vite can resolve it.
 #   2. frontend    - pnpm install + SvelteKit static build.
+#   (replay-check  - `--target replay-check` only: the deploy gate's replay
+#                    check, run against `game-admin export-replays` output.)
 #   3. runtime     - nginx:alpine serving the static bundle and proxying
 #                    `/api/*` (REST + WebSocket) to the `backend` service.
 
@@ -46,6 +48,13 @@ ENV VITE_SERVER_URL=${VITE_SERVER_URL}
 
 # The wasm package was built in the previous stage, so skip the wasm step.
 RUN pnpm exec vite build
+
+# Deploy gate (design doc §8.6): decode and render every exported replay with this
+# build. `docker build --target replay-check -t pandemic-replay-check .` then
+# `docker run --rm -v /tmp/replays:/replays:ro pandemic-replay-check /replays`.
+FROM frontend AS replay-check
+RUN pnpm exec vite build --config vite.replay-check.config.ts --logLevel warn
+ENTRYPOINT ["node", "build-replay-check/main.js"]
 
 # Track nginx's maintained *stable* branch; bump when a new stable line ships.
 FROM nginx:1.30-alpine AS runtime

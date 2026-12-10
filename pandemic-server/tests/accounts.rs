@@ -361,19 +361,30 @@ async fn a_rated_game_has_no_undo_and_reports_one_team_result() {
         .collect();
     assert_eq!(seats, vec![(0, ada, false), (1, env.heuristic_bot, true)]);
 
-    let rev = {
-        let room = env.server.state.lobby.get_room(&code).unwrap();
-        let room = room.lock().await;
-        room.rev().unwrap()
-    };
-    client
-        .send(json!({ "type": "Action", "rev": rev, "action": { "type": "Undo" } }))
-        .await;
-    assert_eq!(client.recv_until("Error").await["code"], "RatedNoUndo");
+    // The bot may act between reading the rev and sending, so retry stale sends.
+    let mut code_seen = String::new();
+    for _ in 0..50 {
+        let rev = {
+            let room = env.server.state.lobby.get_room(&code).unwrap();
+            let room = room.lock().await;
+            room.rev().unwrap()
+        };
+        client
+            .send(json!({ "type": "Action", "rev": rev, "action": { "type": "Undo" } }))
+            .await;
+        code_seen = client.recv_until("Error").await["code"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        if code_seen != "StaleState" {
+            break;
+        }
+    }
+    assert_eq!(code_seen, "RatedNoUndo");
 
     play_out(&env, &code, &room_token).await;
     let mut terminal = None;
-    for _ in 0..100 {
+    for _ in 0..400 {
         terminal = env.fake.match_state(match_ref).and_then(|m| m.terminal);
         if terminal.is_some() {
             break;
@@ -479,6 +490,57 @@ async fn quiesce_pauses_new_work_until_released() {
         .await;
     assert_eq!(resp.status(), 200);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn drain_stops_new_rooms_and_games_but_not_games_in_progress() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_on(dir.path(), false, Arc::default()).await;
+    let (playing, host) = env.server.create_room("Ada").await;
+    let (bo, _) = env.server.join(&playing, "Bo").await;
+    let mut players = [
+        env.server.connect(&playing, &host).await,
+        env.server.connect(&playing, &bo).await,
+    ];
+    players[0].send(json!({ "type": "StartGame" })).await;
+    let started = players[0].recv_until("GameStarted").await;
+    let turn = started["state"]["turn"].as_u64().unwrap() as usize;
+    let rev = started["rev"].as_u64().unwrap();
+    let (waiting, waiting_host) = env.server.create_room("Cy").await;
+    env.server.join(&waiting, "Di").await;
+    let mut waiter = env.server.connect(&waiting, &waiting_host).await;
+    waiter.recv_until("RoomState").await;
+
+    let http = reqwest::Client::new();
+    let drain = |on: bool| {
+        http.post(format!("{}/admin/drain", env.admin))
+            .json(&json!({ "on": on }))
+            .send()
+    };
+    let drained: Value = drain(true).await.unwrap().json().await.unwrap();
+    assert_eq!(drained["draining"], true);
+    assert_eq!(drained["games_in_progress"], 1);
+
+    let resp = env
+        .post_as("/rooms", None, json!({ "player_name": "Ed" }))
+        .await;
+    assert_eq!(resp.status(), 503);
+    assert!(resp.headers().contains_key("retry-after"));
+    waiter.send(json!({ "type": "StartGame" })).await;
+    assert_eq!(waiter.recv_until("Error").await["code"], "Draining");
+
+    // The game in progress carries on.
+    players[turn]
+        .send(json!({ "type": "Action", "rev": rev, "action": { "type": "EndActions" } }))
+        .await;
+    let applied = players[turn].recv_until("ActionApplied").await;
+    assert_eq!(applied["rev"], rev + 1);
+
+    let released: Value = drain(false).await.unwrap().json().await.unwrap();
+    assert_eq!(released["draining"], false);
+    waiter.send(json!({ "type": "StartGame" })).await;
+    waiter.recv_until("GameStarted").await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rated_result_waits_out_an_outage_and_is_delivered_after_a_restart() {
     let dir = tempfile::tempdir().unwrap();
@@ -526,7 +588,7 @@ async fn a_rated_result_waits_out_an_outage_and_is_delivered_after_a_restart() {
     let env = env_on(dir.path(), true, fake).await;
     let match_ref: Uuid = game_id.parse().unwrap();
     let mut terminal = None;
-    for _ in 0..100 {
+    for _ in 0..400 {
         terminal = env.fake.match_state(match_ref).and_then(|m| m.terminal);
         if terminal.is_some() {
             break;

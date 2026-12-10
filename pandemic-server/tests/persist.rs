@@ -9,9 +9,10 @@ use std::time::Duration;
 use common::{Client, TestServer};
 use pandemic_core::PlayerId;
 use pandemic_core::bot::{self, BotContext, Strategy};
+use pandemic_server::compat;
 use pandemic_server::lobby::Lobby;
 use pandemic_server::room::Timings;
-use pandemic_server::store::{Store, status};
+use pandemic_server::store::{self, Store, status};
 use pandemic_server::{AppStateInner, resume_games};
 use serde_json::{Value, json};
 
@@ -421,4 +422,117 @@ async fn without_a_state_dir_there_are_no_replays() {
     let room = server.state.lobby.get_room(&code).unwrap();
     assert!(room.lock().await.replay_ref().is_none());
     assert_eq!(replay_status(&server, "nope").await.status(), 404);
+}
+
+/// What a candidate build sees: a read-only snapshot of the live log.
+async fn candidate_view(live: &Path, scratch: &Path) -> Store {
+    store::snapshot(live, scratch).await.unwrap();
+    Store::open(scratch).unwrap()
+}
+
+#[tokio::test]
+async fn check_compat_replays_every_step_of_every_active_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = server_on(dir.path()).await;
+    let (code, mut clients, _) = room_with(&server, 2, 0).await;
+    play_humans(&server, &code, &mut clients, 5).await;
+    let game_id = snapshot(&server, &code).await.game_id;
+
+    // While the server runs, against a snapshot.
+    server.state.lobby.store.as_ref().unwrap().barrier().await;
+    let scratch = tempfile::tempdir().unwrap();
+    let games = compat::check_compat(&candidate_view(dir.path(), scratch.path()).await).unwrap();
+    assert_eq!(games.len(), 1);
+    assert!(games[0].compatible, "{:?}", games[0].reason);
+    assert_eq!(games[0].game_id, game_id);
+    drop(clients);
+    drop(server);
+
+    // A hash in the middle of the log: resume only checks the last one, the
+    // deploy gate checks every step.
+    let db = open_db(dir.path()).await;
+    sqlx::query(
+        "UPDATE game_actions SET body = json_set(body, '$.state_hash', '0000000000000000')
+         WHERE local_ref = ?1 AND idx = (SELECT MIN(idx) FROM game_actions WHERE local_ref = ?1)",
+    )
+    .bind(&game_id)
+    .execute(&db)
+    .await
+    .unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let games = compat::check_compat(&candidate_view(dir.path(), scratch.path()).await).unwrap();
+    assert!(!games[0].compatible);
+    assert!(
+        games[0]
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("after action 0"),
+        "{:?}",
+        games[0].reason
+    );
+
+    sqlx::query(
+        "UPDATE game_rooms SET body = json_set(body, '$.rules_rev', 1) WHERE local_ref = ?1",
+    )
+    .bind(&game_id)
+    .execute(&db)
+    .await
+    .unwrap();
+    db.close().await;
+    let scratch = tempfile::tempdir().unwrap();
+    let games = compat::check_compat(&candidate_view(dir.path(), scratch.path()).await).unwrap();
+    assert!(games[0].reason.as_deref().unwrap().contains("rules_rev 1"));
+}
+
+#[tokio::test]
+async fn export_replays_writes_stored_bundles_and_rebuilds_missing_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = server_on(dir.path()).await;
+    let (code, mut clients, _) = room_with(&server, 1, 1).await;
+    play_humans(&server, &code, &mut clients, usize::MAX).await;
+    let game_id = snapshot(&server, &code).await.game_id;
+    let stored: Value = replay_status(&server, &game_id).await.json().await.unwrap();
+    // A live game is not exported.
+    let (live_code, mut live_clients, _) = room_with(&server, 2, 0).await;
+    play_humans(&server, &live_code, &mut live_clients, 2).await;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let report = compat::export_replays(
+        &candidate_view(dir.path(), scratch.path()).await,
+        out.path(),
+    )
+    .unwrap();
+    assert_eq!((report.stored, report.rebuilt), (1, 0));
+    let file = out.path().join(format!("{game_id}.json"));
+    let exported: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(exported, stored);
+    drop(live_clients);
+    drop(clients);
+    drop(server);
+
+    let db = open_db(dir.path()).await;
+    sqlx::query("DELETE FROM game_replays")
+        .execute(&db)
+        .await
+        .unwrap();
+    db.close().await;
+    let scratch = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let report = compat::export_replays(
+        &candidate_view(dir.path(), scratch.path()).await,
+        out.path(),
+    )
+    .unwrap();
+    assert_eq!(
+        (report.stored, report.rebuilt),
+        (0, 1),
+        "{:?}",
+        report.failed
+    );
+    let file = out.path().join(format!("{game_id}.json"));
+    let rebuilt: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(rebuilt["steps"], stored["steps"]);
+    assert_eq!(rebuilt["seed"], stored["seed"]);
 }

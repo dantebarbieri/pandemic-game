@@ -1,3 +1,4 @@
 .captures/
 playwright-report/
 test-results/
+build-replay-check/
