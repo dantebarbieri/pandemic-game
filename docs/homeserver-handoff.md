@@ -61,6 +61,7 @@ To connect the game to the shared accounts service, set on the backend:
 
 - **Secret.** A Docker secret `pandemic_accounts_credential` holding this game's 256-bit hex credential. Register its hash in the accounts service's games file for game id `pandemic` with origin `https://pandemic.danteb.com`.
 - **Network.** Also attach the backend to the accounts service's internal network (`accounts_internal`) so it can reach `ACCOUNTS_INTERNAL_URL`. Browsers talk to `ACCOUNTS_PUBLIC_URL` directly.
+- **Bots and calibration (accounts service side).** Before rated play, set on the accounts service `ACCOUNTS_ENGINE_BUILD_PANDEMIC` to the `engine_build` in [`calibration/pandemic-coop.json`](../calibration/pandemic-coop.json) (it is also what `cargo run -p pandemic-calibrate -- engine-build` prints at the deployed SHA) and `ACCOUNTS_RULES_VERSION_PANDEMIC=2`, then run in the accounts container `accounts-admin bots sync --manifest bots.json` and `accounts-admin calibration import pandemic-coop.json` with this repo's [`bots.json`](../bots.json) and calibration file. The import refuses a calibration whose build does not match. See [ratings-and-bots.md](ratings-and-bots.md).
 - A missing or unreadable setting makes the backend exit at startup rather than run without accounts. If the accounts service is down, unrated play continues; rated games cannot start until it is healthy again, and finished results are delivered from the outbox in `game.db` later.
 
 ### Deploy with quiesce

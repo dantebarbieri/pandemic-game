@@ -21,6 +21,13 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: Calibration staleness (warning only)
+        continue-on-error: true
+        run: |
+          if ! cargo run -q -p pandemic-calibrate -- check calibration/pandemic-coop.json; then
+            echo "::warning file=calibration/pandemic-coop.json::Calibration is stale for this pandemic-core/src; recalibrate (docs/ratings-and-bots.md)."
+            exit 1
+          fi
 
   frontend:
     runs-on: ubuntu-latest

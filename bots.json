@@ -9,7 +9,7 @@
       "account": "Heuristic-PA",
       "label": "Heuristic",
       "default": true,
-      "description": "Looks one action ahead and picks the move that most improves a weighted score of cures, cubes, outbreaks and positioning. Instant."
+      "description": "Plans the rest of its turn to most improve a weighted score of cures, cubes, outbreaks and positioning. Instant."
     },
     {
       "strategy": "rollout",

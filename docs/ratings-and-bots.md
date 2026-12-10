@@ -1,0 +1,125 @@
+# How Pandemic ratings and bots work
+
+This explains, without formulas where possible, how a Pandemic rating is earned, where the numbers for "the game" come from, and how the computer players decide what to do. The shared accounts design doc (§7.6, §7.7) is the specification; this page is the plain-language tour. The current fitted numbers are in [`calibration/report.md`](../calibration/report.md).
+
+## 1. Ratings: your team against the game
+
+Pandemic is cooperative, so there is no opposing player. A rated game is instead treated as **your team playing a match against the game itself**. The "game" is a *virtual opponent* with its own rating, and there is a different one for every difficulty and player count. A 4-player Heroic game is a much tougher opponent than a 2-player Introductory game, so each of the 15 setups (3 difficulties x 2–6 players) gets its own number. Their ids are `introductory:2` … `heroic:6`, and together they form the rating pool `pandemic:coop`.
+
+Ratings use Glicko-2, the system behind many chess and online-game ladders. Each account has:
+
+- a **rating**, which starts at 1500 and is what the leaderboard shows;
+- a **rating deviation (RD)**, which says how unsure the system still is. It starts high, shrinks as you play, and grows slowly while you are away.
+
+After a rated game:
+
+1. The team's strength is the **average** of its members' ratings.
+2. The system works out how likely that team was to beat this setup's virtual opponent. A 400-point gap means about 10:1 odds.
+3. Win or lose, each human's rating moves by how surprising the result was: a win against long odds moves you a lot, and a loss you were expected to suffer moves you little. Each player is compared against the opponent shifted by the gap between them and their team average, so a strong player carried by a weak team is not over-rewarded, and the reverse.
+4. A high RD means a bigger move. Newcomers settle quickly and veterans move slowly.
+
+Some things never move in a live game:
+
+- **Virtual opponents are fixed.** Their ratings come from calibration (below), not from player results, so the game cannot be "farmed" into getting easier.
+- **Bot accounts are fixed.** A bot seated in a rated game counts towards the team average with its calibrated rating, but its own rating doesn't change.
+
+Rated rooms also turn off Undo and Reset, because taking back a move after seeing a card flip would make the result meaningless. Unrated rooms keep them.
+
+## 2. Calibration: where the opponent ratings come from
+
+The virtual opponents need ratings before any human plays. We get them by having the bots play thousands of games at every setup and fitting all the ratings at once. This is the `pandemic-calibrate` crate.
+
+### The fit
+
+Every game is one observation: "this team of bots, against this setup, won or lost." All the unknowns (each bot's rating and each setup's opponent rating) are fitted together by maximum likelihood with the same win-probability curve that live play uses. One anchor fixes the scale: the default bot, **Heuristic**, is pinned at exactly 1500. Everything else is measured relative to it. So "Standard, 4 players: 1980" means a team of four Heuristic bots beats it about 1 time in 15.
+
+The fit only uses bots that can actually win sometimes. A strategy whose win rate is below 1% (the Random bot, which never wins) is listed as excluded instead of being given a meaningless rating.
+
+### How games are scheduled
+
+Each run plays games in *pairs* on the same setup and the same shuffled decks. In each pair:
+
+- one game is played by an all-Heuristic team;
+- the other has Rollout on every seat (two pairs in three), or on a random mix of seats (one in three).
+
+Playing both on identical decks makes luck mostly cancel when the two bots are compared, which is what makes the fit affordable. Heuristic games cost almost nothing, while Rollout games are the expensive part.
+
+The default run is 10,000 games per seed for five independent seeds, plus 2,000 held-out games. If the five per-seed fits disagree by more than 25 points, the run doubles and tries again, at most three passes in all.
+
+### The acceptance tests
+
+The output file is accepted (by `pandemic-calibrate run` itself and again by `accounts-admin calibration import`) only if all of these pass:
+
+| Test | What it checks |
+|---|---|
+| Seed spread | The five per-seed fits of each bot agree within 25 points. |
+| Held-out games | A separate set of games, not used in the fit, are predicted well: overall log-loss beats a coin flip, and each (setup, team mix) cell's win rate is within 3 standard errors (or 3 points) of the prediction. |
+| Live-path probe | A fresh account, playing 400 games alongside the anchor bot through the *live* rating update, ends near the bot's fitted rating (within 2 RD). This checks that the fit and the live updates agree. |
+| Synthetic recovery | Games simulated from the fitted ratings are fitted again, and each rating comes back within 3 standard errors. |
+| Golden replay | The same 500 games, played twice, produce byte-identical results (same hash). |
+| Exclusions | Every listed bot has a win rate; excluded strategies are exactly those below 1%. |
+
+### Staleness
+
+A calibration is tied to the code it measured. Its `engine_build` is `pandemic-core-src:<git tree hash of pandemic-core/src>` (`cargo run -p pandemic-calibrate -- engine-build` prints it), and its `rules_version` is the engine's `GameHistory::RULES_REV`. Any change under `pandemic-core/src`, such as a rules fix or a bot tweak, makes the committed calibration stale: CI warns, and the accounts service refuses to import a file whose build doesn't match `ACCOUNTS_ENGINE_BUILD_PANDEMIC`. Changes to tests or docs don't invalidate it.
+
+To recalibrate after an engine change:
+
+```sh
+git commit ...                       # pandemic-core/src must be clean
+cargo run --profile calibrate -p pandemic-calibrate -- run --out calibration
+cargo run -p pandemic-calibrate -- check calibration/pandemic-coop.json
+```
+
+Then commit `calibration/`. On deploy, set `ACCOUNTS_ENGINE_BUILD_PANDEMIC` to the printed build and `ACCOUNTS_RULES_VERSION_PANDEMIC` to the rules version, and run `accounts-admin bots sync --manifest bots.json` and `accounts-admin calibration import pandemic-coop.json` in the accounts container. The full run takes on the order of an hour or two on a 16-core machine; the Rollout games dominate.
+
+## 3. The bots
+
+All bots follow the same contract (design doc §8.6):
+
+- **They can't cheat.** A bot never sees the real draw piles. Before each decision it is handed a copy of the game where every hidden deck has been reshuffled into an order consistent with what is public (which cards have been seen, and where the epidemics can be). This is called *determinizing*.
+- **Their randomness is their own.** Each decision is seeded from the game seed, the move number and the seat. A bot never touches the game's own random number generator, so seating a bot never changes which cards are dealt, and the same decision is always reproducible.
+- **Replays never call a bot.** The moves are in the action log.
+
+There are three strategies. Only the two that can win have accounts.
+
+### Random (no account)
+
+Picks a uniformly random legal move, never Undo or Reset. It exists for tests and as a "does anything work at all" baseline. It essentially never wins.
+
+### Heuristic: `Heuristic-PA` (the default, anchored at 1500)
+
+The Heuristic bot judges a position with a hand-tuned **score of the whole board** and plans its turn to make that score as high as possible.
+
+The score rewards:
+
+- each cure (large), and an eradicated disease (larger);
+- for each colour, how close the team is to curing it: cards held, a bonus when someone holds enough to cure, and a smaller one the closer they are to a research station;
+- cards of a colour concentrated in one hand, and the chance to pass them on by sharing;
+- research stations, unplayed event cards, and pawns standing near the cities in most danger.
+
+It penalises:
+
+- cubes on the board, weighted steeply by how close each city is to an outbreak (one cube is minor, three cubes is serious). Cubes of a cured colour count half, and cities whose cards are already in the infection discard count a bit less, since they are less likely to come up soon;
+- outbreaks, more steeply near the losing limit;
+- running low on cubes of any colour;
+- being over the hand limit.
+
+On its turn it runs a small **beam search** over the rest of its actions: it tries every sensible first action, keeps the 8 best partial turns at each step, and extends them until the turn's actions run out. It then plays the first action of the best plan. It never looks past the end of its own actions, so it never "peeks" at the card draw. Discards, Forecast orderings, event-card timing and consent requests are handled by scoring each option one step ahead. A tiny random jitter breaks ties. A decision takes well under a millisecond.
+
+### Rollout: `Rollout-PA`
+
+The Rollout bot is a Monte Carlo search on top of the Heuristic. On its own turn it:
+
+1. Takes the Heuristic's **top 4** candidate actions.
+2. For each candidate, imagines **8 possible futures**. Each future is a separately determinized copy of the game, and every candidate is tested against the same 8 futures for fairness.
+3. In each future it applies the candidate, then plays every seat greedily with the Heuristic's evaluation to the end of the next turn, through card draws, epidemics and infections.
+4. It averages the board score at the end of the 8 futures and plays the candidate with the best average.
+
+Outside its action phase it decides like the Heuristic.
+
+**Time budget.** The budget (4 candidates x 8 futures, one extra turn, greedy simulated turns) was chosen so a decision takes about 9 ms median and under 150 ms worst case on one core, comfortably under the 1 s target. Version 1 used 16 futures with the full 8-wide planner in every simulated turn. It was about 2.5 to 5 times slower, and in matched tests it was no stronger. Version 2, the current one, is the cheaper setting. In testing the two bots win at similar rates; the calibration report shows the measured gap. A larger budget is a one-line change (`RolloutBudget::DEFAULT`), but it requires a `strategy_version` bump and a recalibration.
+
+### Bot versions and accounts
+
+`bots.json` lists the rated bots with their strategy id, version, account name and description. `accounts-admin bots sync` reads it. Any behaviour change bumps that bot's `Strategy::version()`, which is checked against `bots.json` by a test, and needs a new calibration.

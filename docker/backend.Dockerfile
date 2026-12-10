@@ -11,6 +11,9 @@ COPY pandemic-core/ pandemic-core/
 COPY pandemic-server/ pandemic-server/
 COPY pandemic-wasm/Cargo.toml pandemic-wasm/Cargo.toml
 RUN mkdir -p pandemic-wasm/src && : > pandemic-wasm/src/lib.rs
+COPY pandemic-calibrate/Cargo.toml pandemic-calibrate/Cargo.toml
+RUN mkdir -p pandemic-calibrate/src && : > pandemic-calibrate/src/lib.rs \
+    && echo "fn main() {}" > pandemic-calibrate/src/main.rs
 
 # game-accounts is a pinned git dependency, so the build fetches it from GitHub.
 RUN --mount=type=cache,id=pandemic-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \

@@ -20,6 +20,9 @@ COPY pandemic-server/Cargo.toml pandemic-server/Cargo.toml
 RUN mkdir -p pandemic-server/src \
     && : > pandemic-server/src/lib.rs \
     && echo "fn main() {}" > pandemic-server/src/main.rs
+COPY pandemic-calibrate/Cargo.toml pandemic-calibrate/Cargo.toml
+RUN mkdir -p pandemic-calibrate/src && : > pandemic-calibrate/src/lib.rs \
+    && echo "fn main() {}" > pandemic-calibrate/src/main.rs
 
 RUN --mount=type=cache,id=pandemic-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=pandemic-wasm-target,target=/app/target,sharing=locked \
