@@ -50,7 +50,7 @@ fn card_key(card: &PlayerCard) -> (u8, u8) {
 }
 
 /// Size (epidemic included) of each epidemic pile, top pile first.
-fn pile_sizes(state: &GameState) -> Vec<usize> {
+pub(crate) fn pile_sizes(state: &GameState) -> Vec<usize> {
     let config = &state.config;
     let piles = config.difficulty.epidemics();
     let all = CityId::all().count() + EventKind::ALL.len();

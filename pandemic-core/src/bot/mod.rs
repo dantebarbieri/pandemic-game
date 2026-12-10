@@ -13,10 +13,13 @@
 
 mod determinize;
 mod heuristic;
+mod planner;
+pub mod planner_eval;
 
 use serde::{Deserialize, Serialize};
 
 pub use determinize::determinize;
+pub use planner::PlannerBudget;
 
 use crate::action::{EventPlay, MoveKind, PlayerAction, Waiting};
 use crate::config::GameConfig;
@@ -36,12 +39,20 @@ pub enum Strategy {
     Heuristic,
     /// Monte Carlo rollouts of the Heuristic over sampled hidden decks.
     Rollout,
+    /// Whole-turn plans tested on sampled decks, with a greedy look at the
+    /// next turn.
+    Planner,
 }
 
 impl Strategy {
-    pub const ALL: [Strategy; 3] = [Strategy::Random, Strategy::Heuristic, Strategy::Rollout];
+    pub const ALL: [Strategy; 4] = [
+        Strategy::Random,
+        Strategy::Heuristic,
+        Strategy::Rollout,
+        Strategy::Planner,
+    ];
     /// Strategies offered to players (Random is a test baseline).
-    pub const OFFERED: [Strategy; 2] = [Strategy::Heuristic, Strategy::Rollout];
+    pub const OFFERED: [Strategy; 3] = [Strategy::Heuristic, Strategy::Rollout, Strategy::Planner];
     pub const DEFAULT: Strategy = Strategy::Heuristic;
 
     pub fn id(self) -> &'static str {
@@ -49,6 +60,7 @@ impl Strategy {
             Strategy::Random => "random",
             Strategy::Heuristic => "heuristic",
             Strategy::Rollout => "rollout",
+            Strategy::Planner => "planner",
         }
     }
 
@@ -59,7 +71,7 @@ impl Strategy {
     /// Bumped whenever the strategy's behavior changes.
     pub fn version(self) -> u32 {
         match self {
-            Strategy::Random | Strategy::Heuristic => 1,
+            Strategy::Random | Strategy::Heuristic | Strategy::Planner => 1,
             // 2: cheaper rollouts (8 samples, greedy simulated turns).
             Strategy::Rollout => 2,
         }
@@ -71,6 +83,7 @@ impl Strategy {
             Strategy::Random => None,
             Strategy::Heuristic => Some("Heuristic-PA"),
             Strategy::Rollout => Some("Rollout-PA"),
+            Strategy::Planner => Some("Planner-PA"),
         }
     }
 
@@ -79,6 +92,7 @@ impl Strategy {
             Strategy::Random => "Random",
             Strategy::Heuristic => "Heuristic",
             Strategy::Rollout => "Rollout",
+            Strategy::Planner => "Planner",
         }
     }
 
@@ -92,6 +106,10 @@ impl Strategy {
             Strategy::Rollout => {
                 "Plays the Heuristic's best few moves forward on many sampled decks and \
                  keeps the one that turns out best. Slower; about as strong as the Heuristic."
+            }
+            Strategy::Planner => {
+                "Plans its whole turn, then tests its best plans against many sampled decks \
+                 and the next turn before choosing. The strongest; takes a moment per move."
             }
         }
     }
@@ -172,6 +190,14 @@ pub fn decide(state: &GameState, ctx: &BotContext) -> Option<Decision> {
             Some(Decision { action, annotation })
         }
         Strategy::Rollout => rollout(state, ctx.seat, &consent_ok, &mut rng),
+        Strategy::Planner => planner::decide(
+            state,
+            ctx.seat,
+            &consent_ok,
+            &mut rng,
+            PlannerBudget::DEFAULT,
+            &planner_eval::Weights::DEFAULT,
+        ),
     }
 }
 
@@ -331,6 +357,19 @@ fn simulate(sim: &mut GameState, horizon: u32, beam: usize, rng: &mut GameRng) {
             return;
         }
     }
+}
+
+/// The Planner with a custom budget and weights, for tuning tools.
+#[doc(hidden)]
+pub fn decide_planner(
+    state: &GameState,
+    ctx: &BotContext,
+    budget: PlannerBudget,
+    weights: &planner_eval::Weights,
+) -> Option<Decision> {
+    let mut rng = GameRng::new(strategy_seed(state.config.seed, ctx.action_idx, ctx.seat));
+    let consent_ok = |p: PlayerId| ctx.bot_seats.get(p).copied().unwrap_or(false);
+    planner::decide(state, ctx.seat, &consent_ok, &mut rng, budget, weights)
 }
 
 /// Play a whole game with one strategy per seat. Used by tests, the WASM

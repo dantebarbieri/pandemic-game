@@ -40,7 +40,7 @@ pub(crate) fn distance(a: CityId, b: CityId) -> u8 {
     distances()[a.index()][b.index()]
 }
 
-fn station_distance(s: &GameState, from: CityId) -> u8 {
+pub(crate) fn station_distance(s: &GameState, from: CityId) -> u8 {
     CityId::all()
         .filter(|c| s.has_station(*c))
         .map(|c| distance(from, c))
@@ -175,7 +175,7 @@ pub(crate) fn evaluate(s: &GameState) -> f64 {
 /// How close the team is to a Share Knowledge that moves a `color` card to the
 /// player collecting that color: 0 when nobody can meet soon, up to 6 when
 /// the pair already stand on the right city.
-fn share_prospect(s: &GameState, color: Color) -> f64 {
+pub(crate) fn share_prospect(s: &GameState, color: Color) -> f64 {
     let Some((collector, have)) = s
         .players
         .iter()
@@ -261,7 +261,7 @@ fn targets(s: &GameState) -> Vec<CityId> {
 }
 
 /// Everything the Heuristic considers for `seat` during its own action phase.
-fn action_candidates(
+pub(crate) fn action_candidates(
     s: &GameState,
     seat: PlayerId,
     consent_ok: &dyn Fn(PlayerId) -> bool,
