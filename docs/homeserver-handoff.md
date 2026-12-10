@@ -67,6 +67,17 @@ To connect the game to the shared accounts service, set on the backend:
 
 Before stopping the backend for an update, run `docker exec <backend> game-admin quiesce 120`. It returns once every write is flushed and holds new writes (clients see a short "updating" pause and retry) for up to 120 s. If the deploy is abandoned, run `docker exec <backend> game-admin release`. On SIGTERM the server still tells clients it is restarting and closes their sockets with 1012; on start it resumes every logged game.
 
+### Deploy gate commands (design doc §8.5)
+
+Run from the **candidate** images, with the live state volume mounted read-only (the tools copy `game.db` with `VACUUM INTO` and never write to it):
+
+- `docker run --rm -v <pandemic-data>:/data:ro <backend:candidate> game-admin check-compat` exits 0 when this build can resume every active game: same `rules_rev`, and a step-by-step replay reproduces every logged `state_hash`. Otherwise it lists the games and exits 1 (`--json` for a machine-readable report; exit 3 means the store could not be read).
+- `docker run --rm -v <pandemic-data>:/data:ro -v /tmp/pandemic-replays:/out <backend:candidate> game-admin export-replays /out` writes every replay bundle as `<game_id>.json`.
+- `docker build -f docker/frontend.Dockerfile --target replay-check -t pandemic-replay-check .` then `docker run --rm -v /tmp/pandemic-replays:/replays:ro pandemic-replay-check /replays` decodes and server-renders every step of every exported bundle and of the committed fixtures (`frontend/fixtures/replays/<rules_rev>/`). It exits 1 on any failure. The fixtures are always included, so no `fixtures/` argument is needed. The fixtures are plain JSON, not `.json.zst`.
+- `docker exec <backend> game-admin drain on|off` stops room creation and new games while games in progress finish. It answers with `games_in_progress`. The accounts side of a drain (`games.accepting_new`) is a database flag in the accounts service with no game-facing API, so set it there if needed. Pandemic has no matchmaking queue.
+
+Run the first two again after `quiesce` for the final check.
+
 ## Homeserver-side work (owned by the homeserver deployment)
 
 1. **Build context.** Expose a checkout of this repository, pinned to the announced release SHA, to the homeserver compose, for example `PANDEMIC_PATH=/path/to/pandemic-game` in `docker/sample.env`.

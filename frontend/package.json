@@ -13,6 +13,7 @@
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"test": "node scripts/ensure-wasm.mjs && vitest run",
 		"test:watch": "vitest",
+		"replay-check": "node scripts/ensure-wasm.mjs && vite build --config vite.replay-check.config.ts --logLevel warn && node build-replay-check/main.js",
 		"e2e": "playwright test --project=desktop --project=mobile --project=phones",
 		"e2e:pwa": "pnpm build && playwright test --config=playwright.pwa.config.ts",
 		"e2e:install": "playwright install chromium",

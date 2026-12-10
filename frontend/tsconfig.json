@@ -7,7 +7,9 @@
 	"include": [
 		"src",
 		"vite.config.ts",
-		"vitest.config.ts"
+		"vitest.config.ts",
+		"vite.replay-check.config.ts",
+		"replay-check"
 	],
 	"exclude": [
 		"src/service-worker",

@@ -149,7 +149,7 @@ Ordering and extras:
 
 Error `code`s: `StorageError` (the game log could not be written; the action was not applied), `BadRequest` (unparseable, including an `Action` without `rev`), `NotHost`,
 `WrongPhase`, `NotSeated` (spectator tried to act), `RoomFull`, `NeedPlayers`, `StaleState`,
-`paused`, `Unauthorized`, `RatedNoUndo`, `RatedUnavailable` (accounts only),
+`paused`, `Draining` (`StartGame` while the server is draining before an update), `Unauthorized`, `RatedNoUndo`, `RatedUnavailable` (accounts only),
 and every `pandemic_core::ErrorKind`
 name for rejected actions (`NotYourTurn`, `WrongPhase`, `MissingCard`, `IllegalAction`, …).
 
@@ -289,6 +289,15 @@ that save with its usual "could not be resumed" notice.
   Quiesce holds every write (see Accounts for what clients see) until release or the TTL
   (default and maximum 120 s) and returns once the log is flushed. The image ships the CLI
   `game-admin quiesce [TTL] | release`. Paused time is credited to deadlines.
+- Drain: `POST /admin/drain {"on": bool}` (`game-admin drain on|off`) answers
+  `{draining, games_in_progress}`. While on, `POST /rooms` is 503 with `Retry-After: 60` and
+  `StartGame` is refused with `Draining`; games in progress carry on. It is in memory only.
+- Deploy checks, run from a candidate image against the live `STATE_DIR` (only read; a
+  `VACUUM INTO` snapshot is checked): `game-admin check-compat [--state-dir DIR] [--json]`
+  replays every active game and compares every logged state hash (exit 1 if any game
+  cannot be resumed), and `game-admin export-replays OUT_DIR [--state-dir DIR]` writes every
+  stored bundle, plus one built now for each finished game without one, for the frontend's
+  `replay-check`.
 - With accounts, rated matches and their results go through a durable outbox in `game.db`
   and are delivered after a restart; a rated room is not reaped while its result is pending.
 - The only seed source is the server's OS RNG when a game starts (`StartGame` /

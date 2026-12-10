@@ -4,6 +4,7 @@
 pub mod accounts;
 pub mod admin;
 pub mod bots;
+pub mod compat;
 pub mod lobby;
 pub mod messages;
 pub mod quiesce;

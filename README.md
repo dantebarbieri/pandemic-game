@@ -52,7 +52,7 @@ docker compose up -d --build
 | `PANDEMIC_CORS_ORIGIN` | `http://localhost:5173` (empty in the Docker image) | Allowed CORS origin; empty or `none` disables CORS. |
 | `STATE_DIR` | unset (`/data` in the Docker image) | Directory for `game.db`, the durable action log. Unset keeps games in memory only. |
 | `RUST_LOG` | `pandemic_server=info,tower_http=info` | Log filter. |
-| `PANDEMIC_ADMIN_ADDR` | `127.0.0.1:9090` | Quiesce listener for `game-admin quiesce [TTL]` / `release`; empty or `none` disables it. |
+| `PANDEMIC_ADMIN_ADDR` | `127.0.0.1:9090` | Admin listener for `game-admin quiesce [TTL]` / `release` / `drain on\|off`; empty or `none` disables it. The offline deploy checks `game-admin check-compat` and `export-replays` read `STATE_DIR` directly (see [the handoff](docs/homeserver-handoff.md)). |
 | `ACCOUNTS_INTERNAL_URL` | unset | Shared accounts service. Unset turns every accounts feature off. When set, the next four are required. |
 | `ACCOUNTS_PUBLIC_URL` | – | Browser-facing accounts origin (token issuer), e.g. `https://accounts.danteb.com`. |
 | `ACCOUNTS_GAME_ID` | – | `pandemic`. |

@@ -6,7 +6,11 @@
 //! [`MAX_TTL`]) so a deploy that dies half-way cannot wedge the server.
 //! `POST /admin/release` lifts it early. Either way, the paused time is
 //! credited back to every room's timers.
+//!
+//! `POST /admin/drain {"on": bool}` turns drain mode on or off: games in
+//! progress carry on, but no room can be created and no game started.
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::extract::State;
@@ -41,6 +45,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/admin/quiesce", post(quiesce))
         .route("/admin/release", post(release))
+        .route("/admin/drain", post(drain))
         .with_state(state)
 }
 
@@ -84,6 +89,30 @@ async fn release(State(state): State<AppState>) -> Json<AdminResponse> {
         quiesced: false,
         ttl_secs: None,
         paused_ms: paused.map(|d| d.as_millis() as u64),
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DrainRequest {
+    pub on: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DrainResponse {
+    pub draining: bool,
+    /// Games still being played.
+    pub games_in_progress: usize,
+}
+
+async fn drain(
+    State(state): State<AppState>,
+    Json(req): Json<DrainRequest>,
+) -> Json<DrainResponse> {
+    state.lobby.services.drain.store(req.on, Ordering::Relaxed);
+    tracing::info!("drain {}", if req.on { "on" } else { "off" });
+    Json(DrainResponse {
+        draining: req.on,
+        games_in_progress: state.lobby.games_in_progress().await,
     })
 }
 
