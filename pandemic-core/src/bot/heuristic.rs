@@ -531,6 +531,17 @@ pub(crate) fn ranked(
     consent_ok: &dyn Fn(PlayerId) -> bool,
     rng: &mut GameRng,
 ) -> Vec<Scored> {
+    ranked_with(world, seat, consent_ok, rng, BEAM_WIDTH)
+}
+
+/// [`ranked`] with a given turn-planner beam width.
+pub(crate) fn ranked_with(
+    world: &GameState,
+    seat: PlayerId,
+    consent_ok: &dyn Fn(PlayerId) -> bool,
+    rng: &mut GameRng,
+    beam: usize,
+) -> Vec<Scored> {
     let only = |action: PlayerAction| vec![Scored { score: 0.0, action }];
     match world.waiting_for() {
         Waiting::Finished { .. } => Vec::new(),
@@ -567,7 +578,7 @@ pub(crate) fn ranked(
             if world.victory_pending() || world.actions_left == 0 {
                 return only(PlayerAction::EndActions);
             }
-            let ranked = plan_turn(world, seat, consent_ok, rng, BEAM_WIDTH);
+            let ranked = plan_turn(world, seat, consent_ok, rng, beam);
             if ranked.is_empty() {
                 only(PlayerAction::EndActions)
             } else {

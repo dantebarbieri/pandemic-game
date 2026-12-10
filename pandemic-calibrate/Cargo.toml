@@ -1,0 +1,13 @@
+[package]
+name = "pandemic-calibrate"
+version = "0.1.0"
+edition = "2024"
+description = "Fits the Pandemic bots and virtual opponents for the pandemic:coop rating pool"
+publish = false
+
+[dependencies]
+pandemic-core = { path = "../pandemic-core" }
+game-ratings = { git = "https://github.com/dantebarbieri/game-accounts", rev = "6194a7ba1f4d4a6a951710d1d68f4920ecfd5de4" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
