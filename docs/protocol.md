@@ -69,8 +69,11 @@ Without accounts configured, none of this exists: `meta` has no `accounts`, `/me
   `player_name` uses the account's name. An invalid or expired token is 401 "Sign in again";
   no header is the anonymous play of today.
 - `rated: true` needs `accounts.rated_rooms` and a full (not guest) account; otherwise 400.
-  A rated room is a team-vs-game match: every seat (bots through their bot accounts) shares
-  one result. Rated games refuse `Undo` and `Reset` with `Error{RatedNoUndo}`, and `StartGame`
+  A rated room is a team-vs-game match of humans only: every seat shares one result.
+  `AddBot` makes the room casual for good (`RoomState.state.rated` turns `false`, and
+  removing the bot does not restore it); a room with a bot seated at `StartGame` starts
+  casual. A bot taking over an away player's seat mid-game (`HandToBot`) leaves a rated
+  game rated, and the result is reported for that seat's account as before. Rated games refuse `Undo` and `Reset` with `Error{RatedNoUndo}`, and `StartGame`
   is refused with `Error{RatedUnavailable}` while the accounts service is not healthy.
 - A WebSocket opened without `?token=` must send `{"type":"Hello","token":"<game token>"}`
   within five seconds. The server answers `Welcome { player_index?, spectator_index? }` and
@@ -258,7 +261,8 @@ that save with its usual "could not be resumed" notice.
   "creator": 0,                     // slot of the host
   "idle_timeout_secs": null | 600,  // seconds until an idle lobby is dropped; null outside the lobby
   "last_outcome": null | { "Won": ... } as pandemic_core::Outcome,
-  "replay_ref": null | "..."        // replay of the last finished game: GET /api/replays/{replay_ref}
+  "replay_ref": null | "...",       // replay of the last finished game: GET /api/replays/{replay_ref}
+  "rated": false                    // rated room (humans only); turns false for good when a bot is added
 }
 ```
 

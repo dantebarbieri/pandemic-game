@@ -434,7 +434,8 @@
 				{#if accounts.canRate}
 					<label class="check">
 						<input type="checkbox" bind:checked={rated} data-testid="rated-toggle" />
-						Rated room (counts toward your team rating; no undo or reset)
+						Rated room: humans only, counts toward your team rating, no undo or reset. Adding a bot makes
+						it casual.
 					</label>
 				{/if}
 				<button type="submit" class="btn primary big" disabled={busy || !connectivity.online}>
