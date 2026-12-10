@@ -11,6 +11,10 @@ import {
 } from './session';
 import { toasts } from './toasts.svelte.ts';
 import type { GameEvent, MapCity, PlayerAction, PlayerView } from './types';
+import type { ReplayBundle } from '#lib/replay/bundle.ts';
+
+/** Pause before each bot action so people can follow along. */
+export const LOCAL_BOT_DELAY_MS = 700;
 
 export type LocalPhase = 'loading' | 'setup' | 'playing' | 'failed';
 
@@ -28,11 +32,18 @@ export class LocalController implements GameSource {
 	restored = $state(false);
 	/** Shown on the setup screen when an old save had to be thrown away. */
 	notice = $state<string | null>(null);
+	/** Bot strategy per seat, `null` for a human. */
+	bots = $state.raw<(string | null)[]>([]);
+	/** The bot seat currently thinking, if any. */
+	thinking = $state<number | null>(null);
 
 	#wasm: WasmApi | null = null;
 	#engine: LocalEngine | null = null;
 	#setup: LocalSetup | null = null;
 	#batchId = 0;
+	#botTimer: ReturnType<typeof setTimeout> | null = null;
+	/** Bumped on every new game so a stale timer cannot act on it. */
+	#generation = 0;
 
 	get setup(): LocalSetup | null {
 		return this.#setup;
@@ -40,6 +51,11 @@ export class LocalController implements GameSource {
 
 	get seatCount(): number {
 		return this.view?.players.length ?? 0;
+	}
+
+	/** Seats a person plays (the seat switcher offers only these). */
+	get humanSeats(): number[] {
+		return Array.from({ length: this.seatCount }, (_, i) => i).filter((i) => !this.bots[i]);
 	}
 
 	/** Load the engine and offer to continue a saved game from this tab. */
@@ -58,14 +74,18 @@ export class LocalController implements GameSource {
 				this.#engine = LocalEngine.fromHistory(this.#wasm, save.history);
 				const first = this.#engine.view(null);
 				this.names = this.#fillNames(save.names, first.players.length);
+				this.bots = this.#fillBots(save.bots, first.players.length);
 				this.#setup = {
 					players: first.players.length,
 					difficulty: save.difficulty,
-					names: [...save.names]
+					names: [...save.names],
+					bots: [...this.bots]
 				};
 				this.restored = true;
-				this.#showSeat(awaitedSeat(first.waiting));
+				this.#generation++;
+				this.#showNext(first);
 				this.phase = 'playing';
+				this.#scheduleBot();
 				return;
 			} catch (e) {
 				clearLocalSave();
@@ -80,6 +100,7 @@ export class LocalController implements GameSource {
 	start(setup: LocalSetup) {
 		if (!this.#wasm) return;
 		try {
+			this.#stopBots();
 			this.#engine?.dispose();
 			const engine = LocalEngine.create(this.#wasm, {
 				players: setup.players,
@@ -89,15 +110,16 @@ export class LocalController implements GameSource {
 			this.#engine = engine;
 			this.#setup = setup;
 			this.names = this.#fillNames(setup.names, setup.players);
+			this.bots = this.#fillBots(setup.bots, setup.players);
 			this.batches = [];
 			this.#batchId = 0;
 			const events = engine.startEvents();
 			this.#pushBatch(null, events);
 			this.restored = false;
 			this.#persist();
-			const first = engine.view(null);
-			this.#showSeat(awaitedSeat(first.waiting));
+			this.#showNext(engine.view(null));
 			this.phase = 'playing';
+			this.#scheduleBot();
 		} catch (e) {
 			toasts.error(e instanceof Error ? e.message : String(e));
 		}
@@ -114,13 +136,13 @@ export class LocalController implements GameSource {
 		}
 		this.#pushBatch(seat, reply.events);
 		this.#persist();
-		const next = engine.view(null);
-		this.#showSeat(awaitedSeat(next.waiting));
+		this.#showNext(engine.view(null));
+		this.#scheduleBot();
 	}
 
 	/** Look at the game as another seat (e.g. so they can play an event card). */
 	switchSeat(seat: number) {
-		if (seat === this.viewSeat || !this.#engine) return;
+		if (seat === this.viewSeat || !this.#engine || this.bots[seat]) return;
 		this.#showSeat(seat);
 	}
 
@@ -129,6 +151,7 @@ export class LocalController implements GameSource {
 	}
 
 	quit() {
+		this.#stopBots();
 		clearLocalSave();
 		this.#engine?.dispose();
 		this.#engine = null;
@@ -139,13 +162,77 @@ export class LocalController implements GameSource {
 		this.phase = 'setup';
 	}
 
+	/** Replay bundle of this game so far (bot annotations from this tab only). */
+	replayBundle(): ReplayBundle | null {
+		if (!this.#engine) return null;
+		return this.#engine.replayBundle(this.names.map((name, i) => ({ name, bot: this.bots[i] ?? null })));
+	}
+
 	dispose() {
+		this.#stopBots();
 		this.#engine?.dispose();
 		this.#engine = null;
 	}
 
 	#fillNames(given: readonly string[], count: number): string[] {
 		return Array.from({ length: count }, (_, i) => given[i]?.trim() || defaultSeatName(i));
+	}
+
+	#fillBots(given: readonly (string | null)[] | undefined, count: number): (string | null)[] {
+		return Array.from({ length: count }, (_, i) => given?.[i] ?? null);
+	}
+
+	#isBot(): boolean[] {
+		return this.bots.map((b) => b !== null);
+	}
+
+	/** Show the seat the engine waits on; while a bot plays, stay with a person's seat. */
+	#showNext(view: PlayerView) {
+		const want = awaitedSeat(view.waiting);
+		if (want === null || !this.bots[want]) {
+			this.#showSeat(want);
+			return;
+		}
+		const keep = this.viewSeat !== null && !this.bots[this.viewSeat] ? this.viewSeat : null;
+		this.#showSeat(keep ?? this.humanSeats[0] ?? null);
+	}
+
+	#stopBots() {
+		this.#generation++;
+		if (this.#botTimer !== null) clearTimeout(this.#botTimer);
+		this.#botTimer = null;
+		this.thinking = null;
+	}
+
+	/** If a bot seat is up, play its move after a short pause, then look again. */
+	#scheduleBot() {
+		const engine = this.#engine;
+		if (!engine || this.#botTimer !== null) return;
+		const seat = engine.botToAct(this.#isBot());
+		if (seat === null) {
+			this.thinking = null;
+			return;
+		}
+		this.thinking = seat;
+		const gen = this.#generation;
+		this.#botTimer = setTimeout(() => {
+			this.#botTimer = null;
+			if (gen !== this.#generation || engine !== this.#engine) return;
+			if (engine.botToAct(this.#isBot()) !== seat) {
+				this.#scheduleBot();
+				return;
+			}
+			const reply = engine.botMove(seat, this.bots[seat] ?? 'heuristic', this.#isBot());
+			if (!reply.ok) {
+				this.thinking = null;
+				toasts.error(`The bot for ${this.names[seat]} is stuck: ${reply.error.message}`);
+				return;
+			}
+			this.#pushBatch(seat, reply.events);
+			this.#persist();
+			this.#showNext(engine.view(null));
+			this.#scheduleBot();
+		}, LOCAL_BOT_DELAY_MS);
 	}
 
 	#showSeat(seat: number | null) {
@@ -165,7 +252,8 @@ export class LocalController implements GameSource {
 		saveLocalSave({
 			history: engine.history(),
 			names: this.names as string[],
-			difficulty: setup.difficulty
+			difficulty: setup.difficulty,
+			bots: [...this.bots]
 		});
 	}
 }

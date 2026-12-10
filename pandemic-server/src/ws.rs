@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use axum::extract::ws::{Message, WebSocket};
-use futures::stream::SplitSink;
+use axum::extract::ws::{CloseFrame, Message, WebSocket};
+use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
 
@@ -36,9 +36,19 @@ pub async fn handle_socket(socket: WebSocket, state: AppState, room: SharedRoom,
     let mut heartbeat = tokio::time::interval(HEARTBEAT_INTERVAL);
     heartbeat.tick().await;
     let mut last_heard = tokio::time::Instant::now();
+    let mut shutdown = state.lobby.shutdown.subscribe();
+    let restarting = *shutdown.borrow_and_update();
 
     loop {
+        if restarting {
+            close_for_restart(&mut ws_tx, &mut ws_rx).await;
+            break;
+        }
         tokio::select! {
+            _ = shutdown.changed() => {
+                close_for_restart(&mut ws_tx, &mut ws_rx).await;
+                break;
+            }
             incoming = ws_rx.next() => match incoming {
                 Some(Ok(Message::Text(text))) => {
                     last_heard = tokio::time::Instant::now();
@@ -127,6 +137,10 @@ async fn handle_text(
             })
         }
         ClientMessage::PromoteHost { slot } => room_guard.promote_host(token, slot),
+        ClientMessage::AddBot { slot, strategy } => room_guard
+            .add_bot(token, slot, strategy.as_deref())
+            .map(|_| ()),
+        ClientMessage::HandToBot { slot } => room_guard.hand_to_bot(token, slot),
         ClientMessage::StartGame {} => room_guard.start_game(token),
         ClientMessage::Action { rev, action } => room_guard.apply_action(token, rev, action),
         ClientMessage::PlayAgain {} => room_guard.play_again(token),
@@ -135,6 +149,7 @@ async fn handle_text(
 
     match result {
         Ok(()) => {
+            crate::bots::kick(room, &mut room_guard);
             if back_to_lobby {
                 // Seats that were waited for during the game get a fresh grace period.
                 schedule_reap(state, room, room_guard.timings.disconnect_grace);
@@ -164,6 +179,38 @@ pub fn schedule_reap(state: &AppState, room: &SharedRoom, delay: Duration) {
         }
     });
 }
+
+/// Close code 1012 "Service Restart": clients reconnect once the server is back.
+pub const CLOSE_RESTART: u16 = 1012;
+
+async fn close_for_restart(ws_tx: &mut WsSink, ws_rx: &mut SplitStream<WebSocket>) {
+    let reason = "Server updating".to_string();
+    send_msg(
+        ws_tx,
+        &ServerMessage::Restarting {
+            reason: reason.clone(),
+        },
+    )
+    .await;
+    let _ = ws_tx
+        .send(Message::Close(Some(CloseFrame {
+            code: CLOSE_RESTART,
+            reason: reason.into(),
+        })))
+        .await;
+    // Finish the closing handshake: closing with unread input resets the
+    // connection, and a reset can drop the frames above before the client reads them.
+    let _ = tokio::time::timeout(CLOSE_HANDSHAKE, async {
+        while let Some(Ok(msg)) = ws_rx.next().await {
+            if matches!(msg, Message::Close(_)) {
+                break;
+            }
+        }
+    })
+    .await;
+}
+
+const CLOSE_HANDSHAKE: Duration = Duration::from_millis(400);
 
 async fn send_msg(ws_tx: &mut WsSink, msg: &ServerMessage) -> bool {
     match serde_json::to_string(msg) {

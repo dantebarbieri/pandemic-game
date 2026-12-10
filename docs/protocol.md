@@ -24,7 +24,11 @@ viewer field differ by recipient).
   engine's `PlayerId`s `0..N` (N = 2–6 seated humans). That mapping is reported as
   `player_id` on each `LobbyPlayer` once a game exists. The engine's `PlayerView.viewer`
   is the receiver's `PlayerId`.
-- No bots. A disconnected player keeps their seat; the game waits for them (the host
+- The host may seat bots in the lobby (`AddBot`); a bot fills a slot like a person and
+  counts toward the 2–6 players. During a game the host may also hand an away player's
+  seat to a bot (`HandToBot`); the bot plays only until that player reconnects. Bots act
+  on the server about 0.6 s apart and only ever ask other bots for consent; a request
+  aimed at a person waits for that person. A disconnected player keeps their seat; the game waits for them (the host
   may `ReturnToLobby`). Reconnecting is done by opening the WebSocket again with the
   same session token; that replaces any older socket for the seat (the old one is
   sent `Replaced` and closed, and should not reconnect by itself). In the lobby a seat disconnected for 60 s is released; spectators are
@@ -44,7 +48,8 @@ viewer field differ by recipient).
 | `GET /rooms/{code}` | – | `{ "room_code", "players_joined", "max_players", "difficulty", "phase" }` or 404 |
 | `POST /rooms/{code}/join` | `{ "player_name" }` | `{ "session_token", "player_index" }` (400 when full, started, or name empty) |
 | `POST /rooms/{code}/spectate` | `{ "player_name" }` | `{ "session_token", "spectator_index" }` |
-| `GET /meta` | – | `{ "min_players": 2, "max_players": 6, "difficulties": [..] }` |
+| `GET /meta` | – | `{ "min_players": 2, "max_players": 6, "difficulties": [..], "bots": [ { "strategy", "version", "label", "account", "description", "default" } ] }` |
+| `GET /replays/{ref}` | – | replay bundle JSON of a finished game (404 otherwise; see Replays) |
 | `GET /health` | – | `200 "ok"` |
 | `GET /rooms/{code}/ws?token=…` | WebSocket upgrade | see below (401 bad token, 403 wrong room, 404 no room) |
 
@@ -63,7 +68,9 @@ Tagged by `"type"`, unknown fields rejected.
 { "type": "KickPlayer", "slot": 2 }                       host, lobby only
 { "type": "KickSpectator", "idx": 0 }                     host, any phase
 { "type": "PromoteHost", "slot": 2 }                      host, any phase; the slot must be occupied
-{ "type": "StartGame" }                                   host; needs 2–6 seated players
+{ "type": "AddBot", "slot"?: 3, "strategy"?: "rollout" }   host, lobby; defaults: lowest free slot, the default bot
+{ "type": "HandToBot", "slot": 2 }                       host, playing; the seat's player must be away
+{ "type": "StartGame" }                                   host; needs 2–6 seated players (bots count)
 { "type": "Action", "rev": <u64>, "action": <PlayerAction> } playing; `rev` required (see Turn planning); the actor is the connection's seat, never client supplied
 { "type": "PlayAgain" }                                   host; finished → lobby (same seats)
 { "type": "ReturnToLobby" }                               host; playing/finished → lobby
@@ -83,6 +90,7 @@ Tagged by `"type"`.
 { "type": "PlayerLeft", "player_index": slot }
 { "type": "PlayerReconnected", "player_index": slot }
 { "type": "Kicked", "reason": str }
+{ "type": "Restarting", "reason": str }                    the server is shutting down for an update; the socket closes with code 1012 next
 { "type": "Replaced" }                                     this socket was replaced by a newer one with the same token; it is closed next
 { "type": "Error", "code": str, "message": str }          only to the sender; state is unchanged
 { "type": "Pong" }
@@ -113,7 +121,7 @@ Ordering and extras:
 - Invalid JSON and unknown fields yield `Error{BadRequest}` and keep the socket open.
   Unit variants are objects too: `{"type":"StartGame"}`, with no extra fields.
 
-Error `code`s: `BadRequest` (unparseable, including an `Action` without `rev`), `NotHost`,
+Error `code`s: `StorageError` (the game log could not be written; the action was not applied), `BadRequest` (unparseable, including an `Action` without `rev`), `NotHost`,
 `WrongPhase`, `NotSeated` (spectator tried to act), `RoomFull`, `NeedPlayers`, `StaleState`,
 and every `pandemic_core::ErrorKind`
 name for rejected actions (`NotYourTurn`, `WrongPhase`, `MissingCard`, `IllegalAction`, …).
@@ -214,14 +222,16 @@ that save with its usual "could not be resumed" notice.
 {
   "room_code": "ABCD",
   "phase": "lobby" | "playing" | "finished",
-  "players": [ { "slot": 0, "player_id": null | 0, "name": "...", "connected": true, "disconnect_secs": null | 12 } ],
+  "players": [ { "slot": 0, "player_id": null | 0, "name": "...", "connected": true, "disconnect_secs": null | 12,
+                 "bot": null | "heuristic", "bot_takeover": false } ],
   "spectators": [ { "idx": 0, "name": "...", "connected": true, "disconnect_secs": null } ],
   "min_players": 2, "max_players": 6,
   "difficulty": "Standard",
   "open_hands": true,               // legacy; always true
   "creator": 0,                     // slot of the host
   "idle_timeout_secs": null | 600,  // seconds until an idle lobby is dropped; null outside the lobby
-  "last_outcome": null | { "Won": ... } as pandemic_core::Outcome
+  "last_outcome": null | { "Won": ... } as pandemic_core::Outcome,
+  "replay_ref": null | "..."        // replay of the last finished game: GET /api/replays/{replay_ref}
 }
 ```
 
@@ -230,13 +240,32 @@ that save with its usual "could not be resumed" notice.
 
 ## Operational behaviour
 
-- Rooms live in memory only. A sweep runs every 60 s and drops a room when nobody
+- With `STATE_DIR` set, every accepted action is written to `STATE_DIR/game.db` (SQLite,
+  WAL) before it is broadcast, together with a hash of the resulting state. On start the
+  server replays every live game from that log with `Game::replay`, checks the hash and
+  puts the room back in the `playing` phase with the same code, seats and tokens, so
+  clients simply reconnect. A game whose replay does not match is marked broken and not
+  resumed. Lobbies and finished rooms are not restored. On SIGTERM the server sends
+  `Restarting` to every socket and closes them with 1012; the web client then retries
+  quietly instead of reporting the room as gone. Without `STATE_DIR` nothing is written
+  and a restart ends every game, as before.
+- Rooms otherwise live in memory. A sweep runs every 60 s and drops a room when nobody
   (player or spectator) has been connected and nothing has happened in it for 10 min,
   in any phase. A lobby or a finished room is also dropped after 30 min without activity,
   even with people connected. A game in progress is never dropped
   while anyone is connected, and its seats are never released, however long a player
-  is away. A restart loses all rooms. Say so in the UI copy and in the homeserver notes.
-- `PANDEMIC_PORT` (default 8080), `PANDEMIC_CORS_ORIGIN` (default
+  is away.
+- `STATE_DIR` (unset: memory only), `PANDEMIC_PORT` (default 8080), `PANDEMIC_CORS_ORIGIN` (default
   `http://localhost:5173`; `""`/`none` disables CORS), `RUST_LOG`.
 - The only seed source is the server's OS RNG when a game starts (`StartGame` /
   `PlayAgain`); clients never choose it.
+
+## Replays
+
+A replay bundle (`pandemic-core/src/replay.rs`, `replay_format: 1`) is the whole game as a
+list of steps: setup, then one step per accepted action with the acting seat, the action,
+its events, and the spectator view after it. Bot steps carry an `annotation` (the scored
+candidates). `header` holds the seats (name, bot strategy and version), the config and the
+outcome. Deck orders and the seed are only filled in once the game is over (`revealed`);
+the server serves a bundle only for a finished game. The web app's `/replay` page plays a
+bundle from the server, from a local game, or from an exported file.

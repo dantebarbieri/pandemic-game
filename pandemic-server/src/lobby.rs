@@ -5,11 +5,13 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use dashmap::DashMap;
 use dashmap::mapref::entry::Entry;
+use pandemic_core::{Game, GameHistory, LoggedAction};
 use rand::Rng;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 
-use crate::room::{Room, SharedRoom, Timings, validate_name};
+use crate::room::{Room, RoomSnapshot, SharedRoom, Timings, validate_name};
 use crate::session::SessionToken;
+use crate::store::{Store, StoredGame};
 
 /// Uppercase consonants and digits without look-alikes (no vowels, so no words).
 pub const ROOM_CODE_ALPHABET: &[u8] = b"BCDFGHJKMNPQRSTVWXZ23456789";
@@ -71,6 +73,10 @@ pub struct Lobby {
     pub sessions: DashMap<String, SessionRef>,
     pub max_rooms: usize,
     pub timings: Timings,
+    /// Durable game log; `None` keeps everything in memory.
+    pub store: Option<Arc<Store>>,
+    /// Flipped to `true` when the server begins shutting down.
+    pub shutdown: watch::Sender<bool>,
 }
 
 impl Lobby {
@@ -84,7 +90,100 @@ impl Lobby {
             sessions: DashMap::new(),
             max_rooms,
             timings,
+            store: None,
+            shutdown: watch::channel(false).0,
         }
+    }
+
+    pub fn with_store(mut self, store: Option<Arc<Store>>) -> Self {
+        self.store = store;
+        self
+    }
+
+    /// Tell every socket the server is restarting; they close with code 1012.
+    pub fn begin_shutdown(&self) {
+        self.shutdown.send_replace(true);
+    }
+
+    /// Rebuild every live game from the store. A game whose replay fails or
+    /// does not reproduce the logged state hash is marked broken and skipped.
+    /// Returns the resumed rooms.
+    pub fn resume(&self) -> Vec<SharedRoom> {
+        let Some(store) = &self.store else {
+            return Vec::new();
+        };
+        let games = match store.live_games() {
+            Ok(games) => games,
+            Err(e) => {
+                tracing::error!("reading live games failed: {e}");
+                return Vec::new();
+            }
+        };
+        let mut resumed = Vec::new();
+        for stored in games {
+            let game_id = stored.game_id.clone();
+            match self.resume_one(store, stored) {
+                Ok(room) => resumed.push(room),
+                Err(reason) => {
+                    tracing::error!("game {game_id} cannot be resumed: {reason}");
+                    if let Err(e) = store.mark_broken(&game_id) {
+                        tracing::error!("marking game {game_id} broken failed: {e}");
+                    }
+                }
+            }
+        }
+        resumed
+    }
+
+    fn resume_one(&self, store: &Arc<Store>, stored: StoredGame) -> Result<SharedRoom, String> {
+        let last_hash = stored.actions.last().map(|a| a.state_hash.clone());
+        let mut annotations = Vec::with_capacity(stored.actions.len());
+        let mut actions = Vec::with_capacity(stored.actions.len());
+        for row in stored.actions {
+            annotations.push(row.annotation);
+            actions.push(LoggedAction {
+                actor: row.actor,
+                action: row.action,
+            });
+        }
+        let history = GameHistory {
+            rules: stored.rules_rev,
+            config: stored.config,
+            actions,
+        };
+        let game = Game::replay(&history).map_err(|e| e.to_string())?;
+        if let Some(expected) = last_hash
+            && game.state_hash() != expected
+        {
+            return Err(format!(
+                "state hash {} does not match the logged {expected}",
+                game.state_hash()
+            ));
+        }
+        let snapshot: RoomSnapshot =
+            serde_json::from_str(&stored.room).map_err(|e| format!("room snapshot: {e}"))?;
+        let code = normalize_code(&stored.room_code);
+        if self.rooms.contains_key(&code) {
+            return Err(format!("room code {code} is already in use"));
+        }
+        let room = Room::restore(
+            code.clone(),
+            snapshot,
+            game,
+            stored.game_id,
+            stored.rev_base,
+            annotations,
+            self.timings,
+            Some(store.clone()),
+        );
+        for (_, token) in room.human_tokens() {
+            self.sessions
+                .insert(token, SessionRef { code: code.clone() });
+        }
+        let shared = Arc::new(Mutex::new(room));
+        self.rooms.insert(code.clone(), shared.clone());
+        tracing::info!("resumed room {code}");
+        Ok(shared)
     }
 
     /// Returns `(room_code, session_token, slot)`; the creator takes slot 0.
@@ -104,7 +203,8 @@ impl Lobby {
         loop {
             let code = random_room_code(&mut rng);
             if let Entry::Vacant(slot) = self.rooms.entry(code.clone()) {
-                let room = Room::new(code.clone(), name, token.clone(), self.timings);
+                let room = Room::new(code.clone(), name, token.clone(), self.timings)
+                    .with_store(self.store.clone());
                 slot.insert(Arc::new(Mutex::new(room)));
                 self.sessions
                     .insert(token.to_string(), SessionRef { code: code.clone() });

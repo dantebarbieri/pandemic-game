@@ -30,6 +30,11 @@ impl TestServer {
         let state = Arc::new(AppStateInner {
             lobby: Lobby::with_timings(100, timings),
         });
+        Self::serve(state, cors_origin).await
+    }
+
+    /// Serve an existing state, e.g. a lobby with a game log.
+    pub async fn serve(state: AppState, cors_origin: Option<&str>) -> Self {
         let origin = cors_origin.map(|o| o.parse().unwrap());
         let app = build_app(state.clone(), origin);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

@@ -16,6 +16,10 @@
 	let players = $state(untrack(() => initial.players));
 	let difficulty = $state<Difficulty>(untrack(() => initial.difficulty));
 	let names = $state<string[]>(untrack(() => Array.from({ length: 6 }, (_, i) => initial.names[i] ?? '')));
+	/** '' is a human seat, otherwise a bot strategy id. */
+	let bots = $state<string[]>(untrack(() => Array.from({ length: 6 }, (_, i) => initial.bots?.[i] ?? '')));
+
+	const botLabels: Record<string, string> = { heuristic: 'Heuristic bot', rollout: 'Rollout bot' };
 
 	const counts = [2, 3, 4, 5, 6];
 	const handSize = $derived(6 - players);
@@ -31,7 +35,8 @@
 		onstart({
 			players,
 			difficulty,
-			names: names.slice(0, players).map((n) => n.trim())
+			names: names.slice(0, players).map((n, i) => n.trim() || (bots[i] ? `${botLabels[bots[i]]} ${i + 1}` : '')),
+			bots: bots.slice(0, players).map((b) => b || null)
 		});
 	}
 </script>
@@ -43,7 +48,8 @@
 		<h1>Pass-and-play</h1>
 		<p class="muted lead">
 			One device, everyone takes turns, and every hand stays on the table for the whole team to plan
-			with. The rules engine runs in this browser, so nothing is sent anywhere.
+			with. Any seat can be played by a bot. The rules engine runs in this browser, so nothing is sent
+			anywhere.
 		</p>
 	</header>
 
@@ -85,6 +91,15 @@
 							placeholder={defaultSeatName(i)}
 							bind:value={names[i]}
 						/>
+					</label>
+					<label class="field who">
+						Played by
+						<select bind:value={bots[i]} aria-label={`Who plays seat ${i + 1}`}>
+							<option value="">Human</option>
+							{#each Object.entries(botLabels) as [id, label] (id)}
+								<option value={id}>{label}</option>
+							{/each}
+						</select>
 					</label>
 				</div>
 			{/each}
@@ -307,6 +322,11 @@
 	.seat .field {
 		flex: 1;
 		min-width: 0;
+	}
+
+	.seat .field.who {
+		flex: none;
+		width: 8.5rem;
 	}
 
 	.levels {

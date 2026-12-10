@@ -94,6 +94,18 @@ impl Game {
         self.history.len() as u64
     }
 
+    /// FNV-1a over the full serialized state, as 16 hex digits. Two games with
+    /// the same history always hash alike; used to check a resumed game.
+    pub fn state_hash(&self) -> String {
+        let bytes = serde_json::to_vec(&self.state).expect("game state serializes");
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in bytes {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        format!("{hash:016x}")
+    }
+
     pub fn history(&self) -> GameHistory {
         GameHistory {
             rules: GameHistory::RULES_REV,

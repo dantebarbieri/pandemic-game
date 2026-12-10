@@ -26,6 +26,8 @@ export default defineConfig({
 			serviceWorker: { register: false }
 		})
 	],
+	// The simulator's worker imports the wasm-pack ES module.
+	worker: { format: 'es' },
 	server: {
 		fs: {
 			// The wasm-pack output lives in src/lib/pkg; allow the workspace root too.

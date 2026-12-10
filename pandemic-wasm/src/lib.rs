@@ -6,10 +6,13 @@
 //! the `#[wasm_bindgen]` items in `bindings` are thin wrappers.
 
 pub mod api {
+    use pandemic_core::bot::{self, Annotation, BotContext, Strategy};
+    use pandemic_core::replay::{ReplayBundle, ReplaySeat};
     use pandemic_core::{
-        CITIES, Game, GameConfig, GameEvent, GameHistory, PlayerAction, PlayerId, RuleError,
+        CITIES, CureStatus, Difficulty, Game, GameConfig, GameEvent, GameHistory, Outcome,
+        PlayerAction, PlayerId, RuleError,
     };
-    use serde::Serialize;
+    use serde::{Deserialize, Serialize};
 
     #[derive(Serialize)]
     struct CityDto {
@@ -66,6 +69,8 @@ pub mod api {
     /// A local (pass-and-play / offline) game held in the browser.
     pub struct LocalGame {
         game: Game,
+        /// One entry per logged action: why a bot chose it, if a bot did.
+        annotations: Vec<Option<Annotation>>,
     }
 
     impl LocalGame {
@@ -73,14 +78,18 @@ pub mod api {
             let config: GameConfig =
                 serde_json::from_str(config_json).map_err(|e| format!("invalid config: {e}"))?;
             let game = Game::new(config).map_err(|e| e.to_string())?;
-            Ok(Self { game })
+            Ok(Self {
+                game,
+                annotations: Vec::new(),
+            })
         }
 
         pub fn from_history(history_json: &str) -> Result<Self, String> {
             let history: GameHistory =
                 serde_json::from_str(history_json).map_err(|e| format!("invalid history: {e}"))?;
             let game = Game::replay(&history).map_err(|e| e.to_string())?;
-            Ok(Self { game })
+            let annotations = vec![None; history.actions.len()];
+            Ok(Self { game, annotations })
         }
 
         pub fn view_json(&self, viewer: i32) -> String {
@@ -105,7 +114,11 @@ pub mod api {
                     )));
                 }
             };
-            reply(self.game.apply(actor, action))
+            let result = self.game.apply(actor, action);
+            if result.is_ok() {
+                self.annotations.push(None);
+            }
+            reply(result)
         }
 
         pub fn history_json(&self) -> String {
@@ -116,6 +129,176 @@ pub mod api {
         pub fn revision(&self) -> u32 {
             u32::try_from(self.game.revision()).unwrap_or(u32::MAX)
         }
+
+        /// The bot seat the game waits on, or `-1`. `bot_seats_json` is a
+        /// `bool` per seat.
+        pub fn bot_to_act(&self, bot_seats_json: &str) -> i32 {
+            let Ok(bots) = serde_json::from_str::<Vec<bool>>(bot_seats_json) else {
+                return -1;
+            };
+            bot::seat_to_act(self.game.state(), &bots)
+                .and_then(|p| i32::try_from(p).ok())
+                .unwrap_or(-1)
+        }
+
+        /// Let the bot in `seat` choose and play one action. Returns the
+        /// [`reply`] shape plus `action` and `annotation`.
+        pub fn bot_move_json(
+            &mut self,
+            seat: usize,
+            strategy: &str,
+            bot_seats_json: &str,
+        ) -> String {
+            let fail = |message: String| {
+                reply(Err(RuleError::new(
+                    pandemic_core::ErrorKind::IllegalAction,
+                    message,
+                )))
+            };
+            let Some(strategy) = Strategy::from_id(strategy) else {
+                return fail(format!("unknown bot strategy {strategy:?}"));
+            };
+            let Ok(bot_seats) = serde_json::from_str::<Vec<bool>>(bot_seats_json) else {
+                return fail("invalid bot seats".into());
+            };
+            let ctx = BotContext {
+                seat,
+                strategy,
+                action_idx: self.game.revision(),
+                bot_seats,
+            };
+            let Some(decision) = bot::decide(self.game.state(), &ctx) else {
+                return fail("the bot has no move".into());
+            };
+            match self.game.apply(seat, decision.action.clone()) {
+                Ok(events) => {
+                    self.annotations.push(decision.annotation.clone());
+                    serde_json::to_string(&BotReply {
+                        ok: true,
+                        events,
+                        action: decision.action,
+                        annotation: decision.annotation,
+                    })
+                    .expect("reply serializes")
+                }
+                Err(error) => reply(Err(error)),
+            }
+        }
+
+        /// A replay bundle of the game so far. Deck orders are included only
+        /// once it has ended. `seats_json`: `[{"name":..,"bot":"heuristic"|null}]`.
+        pub fn replay_bundle_json(&self, seats_json: &str) -> Result<String, String> {
+            let seats: Vec<SeatSpec> =
+                serde_json::from_str(seats_json).map_err(|e| format!("invalid seats: {e}"))?;
+            let seats = seats
+                .into_iter()
+                .enumerate()
+                .map(|(seat, s)| {
+                    let bot = s.bot.as_deref().and_then(Strategy::from_id);
+                    ReplaySeat {
+                        seat,
+                        display_name: s.name,
+                        account_id: None,
+                        bot_strategy: bot.map(|b| b.id().to_string()),
+                        bot_strategy_version: bot.map(Strategy::version),
+                    }
+                })
+                .collect();
+            let bundle = ReplayBundle::build(&self.game.history(), seats, &self.annotations)
+                .map_err(|e| e.to_string())?;
+            serde_json::to_string(&bundle).map_err(|e| e.to_string())
+        }
+    }
+
+    #[derive(Serialize)]
+    struct BotReply {
+        ok: bool,
+        events: Vec<GameEvent>,
+        action: PlayerAction,
+        annotation: Option<Annotation>,
+    }
+
+    #[derive(Deserialize)]
+    struct SeatSpec {
+        name: String,
+        #[serde(default)]
+        bot: Option<String>,
+    }
+
+    #[derive(Serialize)]
+    struct BotInfo {
+        strategy: &'static str,
+        version: u32,
+        label: &'static str,
+        account: Option<&'static str>,
+        description: &'static str,
+        default: bool,
+    }
+
+    /// The bots a player can seat, default first-class.
+    pub fn bots_json() -> String {
+        let bots: Vec<BotInfo> = Strategy::OFFERED
+            .iter()
+            .map(|s| BotInfo {
+                strategy: s.id(),
+                version: s.version(),
+                label: s.label(),
+                account: s.account_name(),
+                description: s.description(),
+                default: *s == Strategy::DEFAULT,
+            })
+            .collect();
+        serde_json::to_string(&bots).expect("bots serialize")
+    }
+
+    #[derive(Deserialize)]
+    struct SimSpec {
+        difficulty: Difficulty,
+        /// One strategy id per seat.
+        strategies: Vec<String>,
+        #[serde(with = "pandemic_core::rng::u64_str")]
+        seed: u64,
+    }
+
+    #[derive(Serialize)]
+    struct SimResult {
+        #[serde(with = "pandemic_core::rng::u64_str")]
+        seed: u64,
+        outcome: Option<Outcome>,
+        actions: u64,
+        turns: u32,
+        cures: usize,
+        outbreaks: u8,
+        epidemics: u8,
+    }
+
+    /// Bots play one whole game: `{"difficulty":..,"strategies":[..],"seed":".."}`.
+    pub fn simulate_json(spec_json: &str) -> Result<String, String> {
+        let spec: SimSpec =
+            serde_json::from_str(spec_json).map_err(|e| format!("invalid simulation: {e}"))?;
+        let strategies = spec
+            .strategies
+            .iter()
+            .map(|id| Strategy::from_id(id).ok_or_else(|| format!("unknown bot strategy {id:?}")))
+            .collect::<Result<Vec<_>, _>>()?;
+        let config = GameConfig::new(strategies.len(), spec.difficulty, spec.seed);
+        Game::new(config.clone()).map_err(|e| e.to_string())?;
+        let game = bot::play_game(config, &strategies, 5_000);
+        let state = game.state();
+        serde_json::to_string(&SimResult {
+            seed: spec.seed,
+            outcome: state.outcome,
+            actions: game.revision(),
+            turns: state.turn_number,
+            cures: state
+                .cures
+                .iter()
+                .filter(|c| **c != CureStatus::Uncured)
+                .count(),
+            outbreaks: state.outbreaks,
+            epidemics: state.epidemics_drawn,
+        })
+        .map_err(|e| e.to_string())
     }
 
     /// Turn-rules revision stamped on saved histories; older saves are refused
@@ -232,6 +415,56 @@ pub mod api {
         }
 
         #[test]
+        fn bots_play_seats_and_the_bundle_records_them() {
+            let mut g =
+                LocalGame::new(r#"{"players":2,"difficulty":"Introductory","seed":"9"}"#).unwrap();
+            let bots = "[true,true]";
+            for _ in 0..30 {
+                let seat = g.bot_to_act(bots);
+                assert!(seat >= 0);
+                let reply = parse(&g.bot_move_json(seat as usize, "heuristic", bots));
+                assert_eq!(reply["ok"], true, "{reply}");
+                assert!(reply["action"]["type"].is_string());
+            }
+            assert_eq!(g.bot_to_act("[false,false]"), -1);
+            assert_eq!(
+                parse(&g.bot_move_json(0, "nope", bots))["ok"],
+                false,
+                "unknown strategies are refused"
+            );
+
+            let seats = r#"[{"name":"A","bot":"heuristic"},{"name":"B","bot":"rollout"}]"#;
+            let bundle = parse(&g.replay_bundle_json(seats).unwrap());
+            assert_eq!(bundle["steps"].as_array().unwrap().len(), 31);
+            assert_eq!(
+                bundle["revealed"], false,
+                "a game in progress hides its decks"
+            );
+            assert_eq!(bundle["header"]["seats"][1]["bot_strategy"], "rollout");
+            assert!(
+                bundle["steps"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s["annotation"].is_object())
+            );
+
+            assert!(parse(&bots_json()).as_array().unwrap().len() >= 2);
+            let sim = parse(
+                &simulate_json(
+                    r#"{"difficulty":"Introductory","strategies":["heuristic","heuristic"],"seed":"3"}"#,
+                )
+                .unwrap(),
+            );
+            assert!(sim["outcome"].is_object() || sim["outcome"].is_string());
+            assert_eq!(sim["seed"], "3");
+            assert!(
+                simulate_json(r#"{"difficulty":"Standard","strategies":["x"],"seed":"1"}"#)
+                    .is_err()
+            );
+        }
+
+        #[test]
         fn bad_input_is_reported_not_panicked() {
             assert!(LocalGame::new("nonsense").is_err());
             assert!(LocalGame::new(r#"{"players":9,"difficulty":"Standard","seed":1}"#).is_err());
@@ -324,5 +557,34 @@ mod bindings {
         pub fn revision(&self) -> u32 {
             self.inner.revision()
         }
+
+        /// The bot seat the game waits on, or -1. `bot_seats_json`: a bool per seat.
+        pub fn bot_to_act(&self, bot_seats_json: &str) -> i32 {
+            self.inner.bot_to_act(bot_seats_json)
+        }
+
+        /// Let a bot choose and play one action for `seat`.
+        pub fn bot_move(&mut self, seat: usize, strategy: &str, bot_seats_json: &str) -> String {
+            self.inner.bot_move_json(seat, strategy, bot_seats_json)
+        }
+
+        /// Replay bundle of the game so far; `seats_json`: `[{"name":..,"bot":..}]`.
+        pub fn replay_bundle(&self, seats_json: &str) -> Result<String, JsError> {
+            self.inner
+                .replay_bundle_json(seats_json)
+                .map_err(|e| JsError::new(&e))
+        }
+    }
+
+    /// The bots a player can seat.
+    #[wasm_bindgen]
+    pub fn bots_json() -> String {
+        api::bots_json()
+    }
+
+    /// Bots play one whole game; returns its summary.
+    #[wasm_bindgen]
+    pub fn simulate(spec_json: &str) -> Result<String, JsError> {
+        api::simulate_json(spec_json).map_err(|e| JsError::new(&e))
     }
 }

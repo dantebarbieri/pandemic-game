@@ -16,6 +16,10 @@ export interface LobbyPlayer {
 	name: string;
 	connected: boolean;
 	disconnect_secs: number | null;
+	/** Strategy id when a bot plays this seat. */
+	bot?: string | null;
+	/** A bot stands in for an away player until they reconnect. */
+	bot_takeover?: boolean;
 }
 
 export interface LobbySpectator {
@@ -39,10 +43,12 @@ export interface RoomLobbyState {
 	creator: number;
 	idle_timeout_secs: number | null;
 	last_outcome: Outcome | null;
+	/** Reference for `GET /api/replays/{ref}` of the last finished game (servers with storage). */
+	replay_ref?: string | null;
 }
 
 /** `StaleState`: the action was made against an older state, nothing was applied. */
-export type ServerErrorCode = 'BadRequest' | 'NotHost' | 'StaleState';
+export type ServerErrorCode = 'BadRequest' | 'NotHost' | 'StaleState' | 'StorageError';
 
 export const STALE_STATE_TOAST = 'The board changed \u2014 check it and try again';
 
@@ -53,6 +59,8 @@ export type ClientMessage =
 	| { type: 'KickPlayer'; slot: number }
 	| { type: 'KickSpectator'; idx: number }
 	| { type: 'PromoteHost'; slot: number }
+	| { type: 'AddBot'; slot?: number; strategy?: string }
+	| { type: 'HandToBot'; slot: number }
 	| { type: 'StartGame' }
 	/** `rev` is the revision of the newest state the client has seen; the server rejects a stale one. */
 	| { type: 'Action'; rev: number; action: PlayerAction }
@@ -77,6 +85,8 @@ export type ServerMessage =
 	| { type: 'PlayerReconnected'; player_index: number }
 	| { type: 'Kicked'; reason: string }
 	| { type: 'Replaced' }
+	/** The server is restarting for an update; reconnect with the same token. */
+	| { type: 'Restarting'; reason: string }
 	| { type: 'Error'; code: ServerErrorCode | (string & {}); message: string }
 	| { type: 'Pong' };
 

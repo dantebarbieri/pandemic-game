@@ -5,6 +5,7 @@
 //! actions, so it can be replayed, serialized and shipped to WebAssembly.
 
 pub mod action;
+pub mod bot;
 pub mod config;
 pub mod data;
 pub mod game;
@@ -16,6 +17,7 @@ pub mod view;
 
 mod engine;
 pub mod plan;
+pub mod replay;
 mod rules;
 mod setup;
 

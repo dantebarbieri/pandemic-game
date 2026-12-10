@@ -5,16 +5,18 @@ A web version of the cooperative board game Pandemic (base game, 2013 rules): a 
 - 2-6 players with a house rule for the opening hands: **starting hand = 6 - players** (see [docs/rules-trace.md](docs/rules-trace.md)). With six players every hand starts empty and the first player is random.
 - Introductory / Standard / Heroic difficulty (4 / 5 / 6 epidemics), all seven roles, all five event cards.
 - Online play with room codes, spectators, host controls, reconnect after a refresh, and per-player filtered state (hands are always public; deck order, the seed and Forecast cards stay hidden).
-- Local pass-and-play in the browser with no server.
+- Local pass-and-play in the browser with no server. Any seat, local or online, can be played by a bot (Heuristic or Rollout).
+- Replays: every finished game can be watched step by step at `/replay` (bot moves show the options they weighed), and `/simulate` runs bot-only games in the browser for statistics.
+- Games in progress survive a server restart when `STATE_DIR` is set (every action is logged to SQLite and replayed on start).
 - Original map drawing and wording. No official art, card text or rulebook text is used.
 
 ## Layout
 
 | Path | What it is |
 |---|---|
-| `pandemic-core/` | Pure Rust rules engine: state machine, setup, roles, events, legal-action generation, filtered views. Seeded and deterministic; no I/O. |
-| `pandemic-wasm/` | `wasm-bindgen` JSON bridge used by the frontend (`WasmGame`, `map_json`). |
-| `pandemic-server/` | axum server: rooms, lobby, WebSocket game loop. In-memory state. |
+| `pandemic-core/` | Pure Rust rules engine: state machine, setup, roles, events, legal-action generation, filtered views, bots (`bot/`) and replay bundles (`replay.rs`). Seeded and deterministic; no I/O. |
+| `pandemic-wasm/` | `wasm-bindgen` JSON bridge used by the frontend (`WasmGame`, `map_json`, bots, `simulate`). |
+| `pandemic-server/` | axum server: rooms, lobby, WebSocket game loop, server-side bots, and the optional SQLite game log (`store.rs`). |
 | `frontend/` | SvelteKit + pnpm static app (lobby, board, rules page, local mode). |
 | `docker/`, `docker-compose.yml` | Production images and a standalone compose file. |
 | `docs/` | [protocol.md](docs/protocol.md) (wire contract), [rules-trace.md](docs/rules-trace.md), [homeserver-handoff.md](docs/homeserver-handoff.md). |
@@ -48,10 +50,12 @@ docker compose up -d --build
 |---|---|---|
 | `PANDEMIC_PORT` | `8080` | Listen port. |
 | `PANDEMIC_CORS_ORIGIN` | `http://localhost:5173` (empty in the Docker image) | Allowed CORS origin; empty or `none` disables CORS. |
+| `STATE_DIR` | unset (`/data` in the Docker image) | Directory for `game.db`, the durable action log. Unset keeps games in memory only. |
 | `RUST_LOG` | `pandemic_server=info,tower_http=info` | Log filter. |
 
 ## Known limits
 
-- Rooms live in server memory; a restart ends all games.
-- No accounts, bots, chat, or turn timer (a timer was considered and deferred).
+- Only games in progress resume after a restart (and only with `STATE_DIR`); lobbies and finished rooms are dropped.
+- No accounts, chat, or turn timer (a timer was considered and deferred).
+- The Rollout bot is set for speed (under 1 s per decision on one core, median about 30 ms) and so plays about as well as the Heuristic bot.
 - Deployment to the website is a separate, coordinated step: see [docs/homeserver-handoff.md](docs/homeserver-handoff.md).
