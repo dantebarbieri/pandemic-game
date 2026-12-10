@@ -90,6 +90,8 @@ Tagged by `"type"`, unknown fields rejected.
 
 ```
 { "type": "SetDifficulty", "difficulty": "Heroic" }       host, lobby only
+{ "type": "SetRoleChoice", "enabled": true }              host, lobby only; refused (BadRequest) in rated rooms
+{ "type": "SetRolePreferences", "roles": ["Medic"] }      seated player, lobby only; [] = any role (see Role choice)
 { "type": "SetOpenHands", "open_hands": true }            legacy; accepted as a no-op (see below)
 { "type": "TakeSlot", "slot": 3 }                         lobby; move to an empty slot (players and spectators)
 { "type": "BecomeSpectator" }                             lobby; give up the seat
@@ -246,6 +248,16 @@ that contains a Share Knowledge request for a card the giver did not hold (which
 private hands used to allow, to be declined) no longer replays, and the app clears
 that save with its usual "could not be resumed" notice.
 
+**Role choice (house rule, casual rooms only).** With `role_choice` on, every seated
+player marks the roles they would accept (`SetRolePreferences`; none marked = any), and
+everyone in the room sees the marks. At `StartGame` the marks go into the game config as
+`role_preferences` (one list per engine seat) and the engine picks the roles from the seed:
+no two seats share a role; among the assignments that give every seat a marked role, one is
+drawn uniformly; if none exists, as many seats as possible get a marked role and the rest get
+random unused roles. `PlayerView.players[].role_preferences` repeats each seat's marks so a
+client can show who missed their preference (non-empty list without the dealt role); it is
+absent when the rule was off. Rated rooms refuse the rule and always deal random roles.
+
 ### RoomLobbyState
 
 ```
@@ -253,7 +265,8 @@ that save with its usual "could not be resumed" notice.
   "room_code": "ABCD",
   "phase": "lobby" | "playing" | "finished",
   "players": [ { "slot": 0, "player_id": null | 0, "name": "...", "connected": true, "disconnect_secs": null | 12,
-                 "bot": null | "heuristic", "bot_takeover": false } ],
+                 "bot": null | "heuristic", "bot_takeover": false,
+                 "role_preferences": [] | ["Medic", ...] } ],  // in Role order; [] = any
   "spectators": [ { "idx": 0, "name": "...", "connected": true, "disconnect_secs": null } ],
   "min_players": 2, "max_players": 6,
   "difficulty": "Standard",
@@ -262,7 +275,8 @@ that save with its usual "could not be resumed" notice.
   "idle_timeout_secs": null | 600,  // seconds until an idle lobby is dropped; null outside the lobby
   "last_outcome": null | { "Won": ... } as pandemic_core::Outcome,
   "replay_ref": null | "...",       // replay of the last finished game: GET /api/replays/{replay_ref}
-  "rated": false                    // rated room (humans only); turns false for good when a bot is added
+  "rated": false,                   // rated room (humans only); turns false for good when a bot is added
+  "role_choice": false              // role-preference house rule; never true in a rated room
 }
 ```
 

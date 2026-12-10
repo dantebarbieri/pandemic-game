@@ -5,6 +5,10 @@
 	import { toasts } from '#lib/play/toasts.svelte.ts';
 	import Avatar from './ui/Avatar.svelte';
 	import Icon from './ui/Icon.svelte';
+	import RoleBadge from './ui/RoleBadge.svelte';
+	import RolePicker from './RolePicker.svelte';
+	import { ROLE_INFO } from '#lib/game/info.ts';
+	import { marksText } from '#lib/game/role-choice.ts';
 	import { meta, type BotMeta } from '#lib/play/rest-client.ts';
 	import { onMount } from 'svelte';
 
@@ -52,6 +56,8 @@
 			.catch(() => (bots = []));
 	});
 	const botLabel = (id: string) => bots.find((b) => b.strategy === id)?.label ?? id;
+	const roleChoice = $derived(lobby?.role_choice === true);
+	const myMarks = $derived(me.role === 'player' ? (lobby?.players.find((p) => p.slot === me.index)?.role_preferences ?? []) : []);
 	const freeSlots = $derived(slots.filter((p) => p === null).length);
 
 	let copied = $state<'link' | 'code' | null>(null);
@@ -133,6 +139,17 @@
 										Away{player.disconnect_secs !== null ? ` ${player.disconnect_secs}s` : ''}
 									</span>
 								{/if}
+								{#if roleChoice}
+									{@const marks = player.role_preferences ?? []}
+									<span class="marks" data-testid="seat-marks" title={marksText(marks)}>
+										<span class="sr-only">Would accept: </span>
+										{#each marks as r (r)}
+											<span class="mark"><RoleBadge role={r} size={18} />{ROLE_INFO[r].name}</span>
+										{:else}
+											<span class="mark any">Any role</span>
+										{/each}
+									</span>
+								{/if}
 							</span>
 							{#if ctrl.isHost && lobby.creator !== i}
 								<span class="ops">
@@ -156,6 +173,17 @@
 					</li>
 				{/each}
 			</ul>
+			{#if roleChoice && me.role === 'player'}
+				<div class="mine-roles">
+					<h3>Roles you would play</h3>
+					<RolePicker
+						selected={myMarks}
+						label="Roles you would play"
+						disabled={!ctrl.connected}
+						onchange={(roles) => ctrl.setRolePreferences(roles)}
+					/>
+				</div>
+			{/if}
 			{#if ctrl.isHost && bots.length > 0 && freeSlots > 0}
 				<div class="addbot">
 					<label class="field">
@@ -235,6 +263,20 @@
 					House rule: each player starts with 6 minus the number of players in cards. Every hand is
 					visible to the whole table, spectators included.
 				</p>
+				<label class="toggle" class:off={lobby.rated}>
+					<input
+						type="checkbox"
+						data-testid="role-choice-toggle"
+						checked={roleChoice}
+						disabled={!ctrl.connected || lobby.rated}
+						onchange={(e) => ctrl.setRoleChoice(e.currentTarget.checked)}
+					/>
+					<span>
+						<strong>Players choose roles</strong> (optional house rule). Each player marks the roles they
+						would play; everyone gets a different role from their marks whenever the marks allow it.
+						{#if lobby.rated}Not available in rated rooms: rated games always deal random roles.{/if}
+					</span>
+				</label>
 				<button type="button" class="btn primary big" disabled={!canStart || !ctrl.connected} onclick={() => ctrl.startGame()}>
 					<Icon name="cards" size={18} /> Start game
 				</button>
@@ -247,6 +289,8 @@
 					<dd>{lobby.difficulty}</dd>
 					<dt>Hands</dt>
 					<dd>Open: everyone sees every hand</dd>
+					<dt>Roles</dt>
+					<dd>{roleChoice ? 'Dealt from each player\u2019s marks (house rule)' : 'Random'}</dd>
 				</dl>
 				<p class="waiting"><Icon name="hourglass" size={18} /> Waiting for the host to start the game.</p>
 			{/if}
@@ -590,6 +634,52 @@
 
 	.rule {
 		margin-bottom: 0.9rem;
+	}
+
+	.toggle {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.55rem;
+		margin: 0 0 0.9rem;
+		font-size: 0.85rem;
+		line-height: 1.45;
+		cursor: pointer;
+	}
+
+	.toggle input {
+		margin-top: 0.2rem;
+	}
+
+	.toggle.off {
+		color: var(--muted);
+		cursor: not-allowed;
+	}
+
+	.marks {
+		flex-basis: 100%;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.25rem 0.5rem;
+		font-size: 0.76rem;
+		color: var(--muted);
+	}
+
+	.mark {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+	}
+
+	.mark.any {
+		font-style: italic;
+	}
+
+	.mine-roles {
+		margin: 0 0 0.8rem;
+	}
+
+	.mine-roles h3 {
+		margin-top: 0.2rem;
 	}
 
 	dl {

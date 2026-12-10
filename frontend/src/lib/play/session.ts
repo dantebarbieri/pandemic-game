@@ -1,4 +1,5 @@
-import type { Difficulty } from './types';
+import { cleanRoles } from '#lib/game/role-choice.ts';
+import type { Difficulty, Role } from './types';
 
 export type SessionRole = 'player' | 'spectator';
 
@@ -26,6 +27,10 @@ export interface LocalSetup {
 	names: string[];
 	/** Bot strategy per seat (`heuristic`, `rollout`), `null` for a human. */
 	bots?: (string | null)[];
+	/** Role-choice house rule: deal roles from each seat's marks. */
+	roleChoice?: boolean;
+	/** Roles each seat would accept under the house rule (empty: any). */
+	rolePreferences?: Role[][];
 }
 
 export const BOT_STRATEGIES = ['heuristic', 'rollout'] as const;
@@ -213,7 +218,9 @@ export function loadLocalSetup(store: StorageLike | null = sessionStore()): Loca
 		players,
 		difficulty: s.difficulty ?? DEFAULT_LOCAL_SETUP.difficulty,
 		names: Array.isArray(s.names) ? s.names.map(String).slice(0, 6) : [],
-		bots: parseBots(s.bots)
+		bots: parseBots(s.bots),
+		...(s.roleChoice === true ? { roleChoice: true } : {}),
+		...(Array.isArray(s.rolePreferences) ? { rolePreferences: s.rolePreferences.slice(0, 6).map(cleanRoles) } : {})
 	};
 }
 

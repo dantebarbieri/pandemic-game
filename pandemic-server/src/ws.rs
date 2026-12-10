@@ -237,6 +237,10 @@ async fn handle_text(
     let result = match msg {
         ClientMessage::Ping {} => Ok(()),
         ClientMessage::SetDifficulty { difficulty } => room_guard.set_difficulty(token, difficulty),
+        ClientMessage::SetRoleChoice { enabled } => room_guard.set_role_choice(token, enabled),
+        ClientMessage::SetRolePreferences { roles } => {
+            room_guard.set_role_preferences(token, roles)
+        }
         ClientMessage::SetOpenHands { open_hands } => room_guard.set_open_hands(open_hands),
         ClientMessage::TakeSlot { slot } => room_guard.take_slot(token, slot),
         ClientMessage::BecomeSpectator {} => room_guard.become_spectator(token),

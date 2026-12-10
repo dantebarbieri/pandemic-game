@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { EVENT_INFO, ROLE_INFO } from '#lib/game/info.ts';
 	import { sortHand } from '#lib/game/actions.ts';
+	import { marksText, missedPreference } from '#lib/game/role-choice.ts';
 	import { awaitedSeats, seatName } from '#lib/play/seating.ts';
 	import type { CityId, MapCity, PlayerView } from '#lib/play/types.ts';
 	import CardChip from './CardChip.svelte';
@@ -39,6 +40,9 @@
 						{#if seat === view.viewer}<span class="chip">You</span>{/if}
 						{#if seat === view.turn && view.waiting.type !== 'Finished'}<span class="chip turn-chip">Turn</span>{/if}
 						{#if awaited.includes(seat)}<span class="chip wait-chip">Waiting</span>{/if}
+						{#if missedPreference(p)}
+							<span class="chip missed" data-testid="missed-role" title={`Marked: ${marksText(p.role_preferences ?? [])}`}>Not a marked role</span>
+						{/if}
 					</span>
 				</div>
 				<p class="ability">{role.ability}</p>
@@ -204,4 +208,9 @@
 		margin-top: 0.45rem;
 	}
 
+
+	.chip.missed {
+		color: var(--warn);
+		border-color: var(--warn);
+	}
 </style>

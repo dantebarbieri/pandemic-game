@@ -6,7 +6,8 @@ import { clearSession, forgetSeat, rememberSeat, saveSession, type OnlineSession
 import { defaultSeatName } from './seating';
 import { connectivity } from './connectivity.svelte.ts';
 import { toasts } from './toasts.svelte.ts';
-import type { Difficulty, GameEvent, MapCity, PlayerAction, PlayerView } from './types';
+import type { Difficulty, GameEvent, MapCity, PlayerAction, PlayerView, Role } from './types';
+import { roleChoiceNotice } from '#lib/game/role-choice.ts';
 import {
 	RoomWsClient,
 	STALE_STATE_TOAST,
@@ -234,6 +235,10 @@ export class OnlineController implements GameSource {
 				this.#rev = msg.rev;
 				this.batches = [];
 				this.#pushBatch(null, msg.events);
+				{
+					const notice = roleChoiceNotice(msg.state, this.names);
+					if (notice) toasts.info(notice);
+				}
 				break;
 			case 'ActionApplied':
 				this.view = msg.state;
@@ -297,6 +302,16 @@ export class OnlineController implements GameSource {
 
 	setDifficulty(difficulty: Difficulty) {
 		this.#send({ type: 'SetDifficulty', difficulty });
+	}
+
+	/** Turn the role-choice house rule on or off (host, casual lobby). */
+	setRoleChoice(enabled: boolean) {
+		this.#send({ type: 'SetRoleChoice', enabled });
+	}
+
+	/** Mark the roles this player would accept (empty: any). */
+	setRolePreferences(roles: Role[]) {
+		this.#send({ type: 'SetRolePreferences', roles });
 	}
 
 

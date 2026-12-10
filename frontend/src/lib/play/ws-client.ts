@@ -6,7 +6,8 @@ import type {
 	Outcome,
 	PlayerAction,
 	PlayerId,
-	PlayerView
+	PlayerView,
+	Role
 } from './types';
 
 export interface LobbyPlayer {
@@ -20,6 +21,8 @@ export interface LobbyPlayer {
 	bot?: string | null;
 	/** A bot stands in for an away player until they reconnect. */
 	bot_takeover?: boolean;
+	/** Roles this player marked for the role-choice house rule (empty: any). */
+	role_preferences?: Role[];
 }
 
 export interface LobbySpectator {
@@ -47,6 +50,8 @@ export interface RoomLobbyState {
 	replay_ref?: string | null;
 	/** Rated room: humans only. Seating a bot makes it casual for good. */
 	rated?: boolean;
+	/** Role-choice house rule (casual rooms only): roles are dealt from each player's marks. */
+	role_choice?: boolean;
 }
 
 /** `StaleState`: the action was made against an older state, nothing was applied. */
@@ -67,6 +72,8 @@ export const STALE_STATE_TOAST = 'The board changed \u2014 check it and try agai
 
 export type ClientMessage =
 	| { type: 'SetDifficulty'; difficulty: Difficulty }
+	| { type: 'SetRoleChoice'; enabled: boolean }
+	| { type: 'SetRolePreferences'; roles: Role[] }
 	| { type: 'TakeSlot'; slot: number }
 	| { type: 'BecomeSpectator' }
 	| { type: 'KickPlayer'; slot: number }

@@ -181,3 +181,69 @@ fn map_data_is_consistent() {
     assert_eq!(city("Tokyo"), c::TOKYO);
     assert!(CityId::all().all(|x| x.data().lat.abs() <= 90.0 && x.data().lon.abs() <= 180.0));
 }
+
+#[test]
+fn role_preferences_are_honored_and_reproducible() {
+    let prefs = vec![
+        vec![Role::Medic, Role::Dispatcher],
+        vec![Role::Dispatcher, Role::Scientist],
+        vec![Role::OperationsExpert],
+    ];
+    for seed in 0..40 {
+        let mut cfg = GameConfig::new(3, Difficulty::Standard, seed);
+        cfg.role_preferences = Some(prefs.clone());
+        let (a, _) = GameState::new(cfg.clone()).unwrap();
+        let (b, _) = GameState::new(cfg).unwrap();
+        assert_eq!(a, b, "seed {seed}");
+        for (seat, p) in a.players.iter().enumerate() {
+            assert!(prefs[seat].contains(&p.role), "seed {seed} seat {seat}");
+        }
+        assert_ne!(a.players[0].role, a.players[1].role);
+        let view = a.view(None);
+        assert_eq!(view.players[2].role_preferences, Some(prefs[2].clone()));
+        check_invariants(&a);
+    }
+}
+
+#[test]
+fn empty_role_preferences_deal_like_the_standard_game() {
+    for seed in 0..20 {
+        let plain = state(4, Difficulty::Standard, seed);
+        let mut cfg = GameConfig::new(4, Difficulty::Standard, seed);
+        cfg.role_preferences = Some(vec![Vec::new(); 4]);
+        let (s, _) = GameState::new(cfg).unwrap();
+        let roles = |g: &GameState| g.players.iter().map(|p| p.role).collect::<Vec<_>>();
+        assert_eq!(roles(&s), roles(&plain));
+        assert_eq!(s.player_deck, plain.player_deck);
+    }
+    assert!(
+        state(2, Difficulty::Standard, 1).view(None).players[0]
+            .role_preferences
+            .is_none()
+    );
+}
+
+#[test]
+fn bad_role_preferences_are_rejected() {
+    let mut cfg = GameConfig::new(3, Difficulty::Standard, 1);
+    cfg.role_preferences = Some(vec![Vec::new(); 2]);
+    assert!(matches!(
+        GameState::new(cfg.clone()).map(|_| ()).unwrap_err(),
+        ConfigError::PreferenceCount {
+            expected: 3,
+            got: 2
+        }
+    ));
+    cfg.role_preferences = Some(vec![Vec::new(); 3]);
+    cfg.roles = Some(vec![Role::Medic, Role::Scientist, Role::Researcher]);
+    assert_eq!(
+        GameState::new(cfg).map(|_| ()).unwrap_err(),
+        ConfigError::RolesAndPreferences
+    );
+}
+
+#[test]
+fn configs_without_preferences_serialize_as_before() {
+    let json = serde_json::to_string(&GameConfig::new(2, Difficulty::Standard, 5)).unwrap();
+    assert!(!json.contains("role_preferences"), "{json}");
+}

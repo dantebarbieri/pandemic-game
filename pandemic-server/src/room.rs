@@ -8,7 +8,7 @@ use pandemic_core::bot::{self, Annotation, BotContext, Decision, Strategy};
 use pandemic_core::replay::{ReplayBundle, ReplaySeat};
 use pandemic_core::{
     Difficulty, ErrorKind, Game, GameConfig, GameHistory, GameState, Outcome, PlayerAction,
-    PlayerId, RuleError,
+    PlayerId, Role, RuleError,
 };
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -74,6 +74,9 @@ pub struct Member {
     pub takeover: bool,
     /// The signed-in account (or bot account) holding this place.
     pub account_id: Option<AccountId>,
+    /// Roles this person would accept under the role-preference house rule,
+    /// in Role::ALL order; empty means any.
+    pub role_preferences: Vec<Role>,
 }
 
 impl Member {
@@ -87,6 +90,7 @@ impl Member {
             bot: None,
             takeover: false,
             account_id: None,
+            role_preferences: Vec::new(),
         }
     }
 
@@ -100,6 +104,7 @@ impl Member {
             bot: Some(strategy),
             takeover: false,
             account_id: None,
+            role_preferences: Vec::new(),
         }
     }
 
@@ -251,6 +256,9 @@ pub struct Room {
     /// A rated room (§7.7): full accounts only, no Undo or Reset, results
     /// reported through the match ledger.
     pub rated: bool,
+    /// Role-preference house rule: seats list the roles they would accept and
+    /// the deal honors them. Casual rooms only; never on in a rated room.
+    pub role_choice: bool,
     /// Unix seconds when the current game started.
     started_at: i64,
     pub services: Services,
@@ -307,6 +315,8 @@ pub struct SeatSnapshot {
     pub takeover: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id: Option<AccountId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub role_preferences: Vec<Role>,
 }
 
 /// What survives a restart about a room with a live game.
@@ -321,6 +331,8 @@ pub struct RoomSnapshot {
     pub last_replay: Option<String>,
     #[serde(default)]
     pub rated: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub role_choice: bool,
     #[serde(default)]
     pub started_at: i64,
 }
@@ -332,6 +344,7 @@ fn seat_snapshot(m: &Member) -> SeatSnapshot {
         bot: m.bot,
         takeover: m.takeover,
         account_id: m.account_id,
+        role_preferences: m.role_preferences.clone(),
     }
 }
 
@@ -340,6 +353,7 @@ fn member_from(s: SeatSnapshot) -> Member {
     m.bot = s.bot;
     m.takeover = s.takeover;
     m.account_id = s.account_id;
+    m.role_preferences = s.role_preferences;
     if m.is_bot_seat() {
         m.disconnected_at = None;
     }
@@ -372,6 +386,7 @@ impl Room {
             bot_driver_active: false,
             closed: false,
             rated: false,
+            role_choice: false,
             started_at: 0,
             services: Services::default(),
         }
@@ -457,6 +472,7 @@ impl Room {
             game_slots: self.game_slots.clone(),
             last_replay: self.last_replay.clone(),
             rated: self.rated,
+            role_choice: self.role_choice,
             started_at: self.started_at,
         }
     }
@@ -500,6 +516,7 @@ impl Room {
         room.store = store;
         room.last_replay = snapshot.last_replay;
         room.rated = snapshot.rated;
+        room.role_choice = snapshot.role_choice && !snapshot.rated;
         room.started_at = snapshot.started_at;
         *room.persisted_room.borrow_mut() =
             serde_json::to_string(&room.snapshot()).unwrap_or_default();
@@ -916,6 +933,38 @@ impl Room {
         Ok(())
     }
 
+    /// Turn the role-preference house rule on or off. Host only; lobby only;
+    /// refused in rated rooms, which always deal random roles.
+    pub fn set_role_choice(&mut self, token: &str, enabled: bool) -> Result<(), RoomError> {
+        self.require_host(token)?;
+        self.require_lobby("change the house rules")?;
+        if enabled && self.rated {
+            return Err(RoomError::bad_request(
+                "Choosing roles is a house rule for casual rooms. Rated games always deal random roles.",
+            ));
+        }
+        self.role_choice = enabled;
+        self.touch();
+        self.broadcast_lobby_state();
+        Ok(())
+    }
+
+    /// The roles a seated player would accept (empty = any). Lobby only.
+    pub fn set_role_preferences(&mut self, token: &str, roles: Vec<Role>) -> Result<(), RoomError> {
+        let Some(Who::Player(slot)) = self.who(token) else {
+            return Err(RoomError::not_seated());
+        };
+        self.require_lobby("change role preferences")?;
+        let member = self.slots[slot].as_mut().expect("seat found above");
+        member.role_preferences = Role::ALL
+            .into_iter()
+            .filter(|r| roles.contains(r))
+            .collect();
+        self.touch();
+        self.broadcast_lobby_state();
+        Ok(())
+    }
+
     /// Legacy `SetOpenHands` from a client built before hands became always
     /// public: asking for public hands changes nothing, anything else is refused
     /// so an old client cannot believe it made hands private.
@@ -1271,7 +1320,21 @@ impl Room {
         let ledger_seats = self.ledger_seats(&seated)?;
 
         let seed: u64 = rand::rng().random();
-        let config = GameConfig::new(seated.len(), self.difficulty, seed);
+        let mut config = GameConfig::new(seated.len(), self.difficulty, seed);
+        // Rated games always deal random roles.
+        if self.role_choice && !self.rated {
+            config.role_preferences = Some(
+                seated
+                    .iter()
+                    .map(|s| {
+                        self.slots[*s]
+                            .as_ref()
+                            .map(|m| m.role_preferences.clone())
+                            .unwrap_or_default()
+                    })
+                    .collect(),
+            );
+        }
         let game = Game::new(config).map_err(|e| RoomError::bad_request(e.to_string()))?;
         let game_id = uuid::Uuid::new_v4();
 
@@ -1558,6 +1621,7 @@ impl Room {
                     disconnect_secs: m.disconnect_secs(),
                     bot: m.bot.map(|s| s.id().to_string()),
                     bot_takeover: m.takeover,
+                    role_preferences: m.role_preferences.clone(),
                 })
             })
             .collect();
@@ -1592,6 +1656,7 @@ impl Room {
             last_outcome: self.last_outcome,
             replay_ref: self.replay_ref(),
             rated: self.rated,
+            role_choice: self.role_choice,
         }
     }
 

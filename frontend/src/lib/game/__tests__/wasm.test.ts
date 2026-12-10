@@ -88,6 +88,14 @@ describe('real wasm: local game', () => {
 		game.dispose();
 	});
 
+	it('deals roles from the role-choice marks in a local config', () => {
+		const game = LocalEngine.create(wasm, config({ players: 3, role_preferences: [['Medic'], ['Medic', 'Scientist'], []] }));
+		const players = game.view(null).players;
+		expect(players.map((p) => p.role).slice(0, 2)).toEqual(['Medic', 'Scientist']);
+		expect(players[2].role_preferences).toEqual([]);
+		game.dispose();
+	});
+
 	it('shows every hand to every seat and spectator, even for a legacy private config', () => {
 		const legacy = { ...config(), open_hands: false } as GameConfig;
 		const game = LocalEngine.create(wasm, legacy);

@@ -1,4 +1,4 @@
-use pandemic_core::{Difficulty, GameEvent, Outcome, PlayerAction, PlayerId, PlayerView};
+use pandemic_core::{Difficulty, GameEvent, Outcome, PlayerAction, PlayerId, PlayerView, Role};
 use serde::{Deserialize, Serialize};
 
 /// Client → server WebSocket messages. Tagged by `"type"` and reject unknown
@@ -8,6 +8,14 @@ use serde::{Deserialize, Serialize};
 pub enum ClientMessage {
     SetDifficulty {
         difficulty: Difficulty,
+    },
+    /// Role-preference house rule on or off (host, lobby). Refused in rated rooms.
+    SetRoleChoice {
+        enabled: bool,
+    },
+    /// The roles this seated player would accept; empty means any. Lobby only.
+    SetRolePreferences {
+        roles: Vec<Role>,
     },
     /// Legacy: hands are always public. Sent only by clients built before that;
     /// `true` is accepted as a no-op and anything else is refused.
@@ -145,6 +153,9 @@ pub struct LobbyPlayer {
     pub bot: Option<String>,
     /// The bot stands in for an away player until they reconnect.
     pub bot_takeover: bool,
+    /// Roles this seat would accept under the role-preference house rule,
+    /// visible to everyone in the room; empty means any.
+    pub role_preferences: Vec<Role>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -177,6 +188,8 @@ pub struct RoomLobbyState {
     /// Rated room (§7.7). Only humans play rated games: seating a bot makes
     /// the room casual for good.
     pub rated: bool,
+    /// Role-preference house rule (casual rooms only).
+    pub role_choice: bool,
 }
 
 // REST DTOs

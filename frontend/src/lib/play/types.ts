@@ -180,6 +180,8 @@ export interface PlayerSummary {
 	hand: PlayerCard[];
 	hand_size: number;
 	stored_event: EventKind | null;
+	/** Roles this seat marked under the role-choice house rule (empty: any). Absent without the rule. */
+	role_preferences?: Role[];
 }
 
 export interface EventOffer {
@@ -243,6 +245,8 @@ export interface GameConfig {
 	/** Decimal string: u64 does not fit a JS number. */
 	seed: string;
 	roles?: Role[] | null;
+	/** Role-choice house rule: the roles each seat would accept (empty: any). */
+	role_preferences?: Role[][] | null;
 }
 
 export const MAX_STATIONS = 6;
