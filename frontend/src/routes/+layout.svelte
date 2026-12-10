@@ -76,6 +76,8 @@
 
 	const path = $derived(page.url.pathname);
 	const inPlay = $derived(path === '/play' || path.startsWith('/play/'));
+	// A replay shows the same board as a live game, so it gets the same full-width layout.
+	const wide = $derived(inPlay || path === '/replay' || path.startsWith('/replay/'));
 </script>
 
 <div class="app">
@@ -123,11 +125,11 @@
 	</header>
 	<OfflineBanner />
 
-	<main id="main" class:wide={inPlay}>
+	<main id="main" class:wide>
 		{@render children()}
 	</main>
 
-	{#if !inPlay}
+	{#if !wide}
 		<footer>
 			<Logo size={22} />
 			<p>

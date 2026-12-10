@@ -293,9 +293,10 @@
 		min-width: 0;
 	}
 
+	/* Chips and tiles reflow to fewer columns instead of shrinking below their text. */
 	.cures {
 		display: grid;
-		grid-template-columns: repeat(4, minmax(0, 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.2rem), 1fr));
 		gap: 0.5rem;
 		margin: 0;
 		padding: 0;
@@ -330,6 +331,13 @@
 		line-height: 1.15;
 	}
 
+	.cure-text strong,
+	.cure-text small {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
 	.cure-text strong {
 		font-size: 0.86rem;
 	}
@@ -337,7 +345,6 @@
 	.cure-text small {
 		font-size: 0.7rem;
 		color: var(--muted);
-		white-space: nowrap;
 	}
 
 	.cure.got .cure-text small {
@@ -346,7 +353,7 @@
 
 	.stats {
 		display: grid;
-		grid-template-columns: repeat(4, minmax(0, 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.8rem), 1fr));
 		gap: 0.5rem;
 		margin: 0;
 	}
@@ -361,9 +368,12 @@
 	}
 
 	dt {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 		font-size: 0.66rem;
 		font-weight: 700;
-		letter-spacing: 0.12em;
+		letter-spacing: 0.1em;
 		text-transform: uppercase;
 		color: var(--muted);
 	}
@@ -378,6 +388,7 @@
 	}
 
 	dd.word {
+		overflow-wrap: anywhere;
 		font-size: 1.05rem;
 		line-height: 1.7;
 	}
@@ -424,11 +435,6 @@
 	@media (max-width: 520px) {
 		.card {
 			padding: 1rem;
-		}
-
-		.cures,
-		.stats {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
 	}
 
