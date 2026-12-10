@@ -173,7 +173,7 @@ pub(crate) fn evaluate(s: &GameState) -> f64 {
 }
 
 /// How close the team is to a Share Knowledge that moves a `color` card to the
-/// player collecting that colour: 0 when nobody can meet soon, up to 6 when
+/// player collecting that color: 0 when nobody can meet soon, up to 6 when
 /// the pair already stand on the right city.
 fn share_prospect(s: &GameState, color: Color) -> f64 {
     let Some((collector, have)) = s
@@ -391,7 +391,7 @@ fn action_candidates(
     out
 }
 
-/// The city card whose loss hurts least: from the colour this seat holds fewest of.
+/// The city card whose loss hurts least: from the color this seat holds fewest of.
 fn least_useful_card(s: &GameState, seat: PlayerId) -> Option<CityId> {
     s.players[seat]
         .hand
@@ -403,7 +403,7 @@ fn least_useful_card(s: &GameState, seat: PlayerId) -> Option<CityId> {
         .min_by_key(|c| {
             let color = c.color();
             let cured = u8::from(s.cure(color).is_cured());
-            // Cured colours are worthless for cures, so drop those first.
+            // Cured colors are worthless for cures, so drop those first.
             (1 - cured, s.city_cards_of_color(seat, color).len())
         })
 }

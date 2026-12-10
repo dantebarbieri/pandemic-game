@@ -249,7 +249,9 @@ pub enum GameEvent {
     },
     RequestApproved,
     RequestDeclined,
-    RequestCancelled,
+    /// Bundles written before the American-English rename spell it `RequestCancelled`.
+    #[serde(alias = "RequestCancelled")]
+    RequestCanceled,
     Skipped {
         what: String,
     },

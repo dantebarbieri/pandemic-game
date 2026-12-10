@@ -37,7 +37,7 @@ export interface BotStyle {
 	treat: number;
 	/** Build a station whenever possible while fewer than this many exist. */
 	maxStations: number;
-	/** Walk towards cities whose card is in hand (so stations can be built there). */
+	/** Walk toward cities whose card is in hand (so stations can be built there). */
 	seekCards: boolean;
 }
 
@@ -133,7 +133,7 @@ export function totalCubes(view: PlayerView, color: Color): number {
 	return view.cities.reduce((n, c) => n + c.cubes[ci], 0);
 }
 
-/** Set one city's cubes of a colour; the supply is adjusted so the 24-cube budget stays true. */
+/** Set one city's cubes of a color; the supply is adjusted so the 24-cube budget stays true. */
 export function setCubes(view: PlayerView, city: CityId, color: Color, count: number) {
 	const ci = colorIndex(color);
 	const have = view.cities[city].cubes[ci];
@@ -146,7 +146,7 @@ export function clearColor(view: PlayerView, color: Color) {
 	for (let i = 0; i < view.cities.length; i++) setCubes(view, i, color, 0);
 }
 
-/** Put `total` cubes of a colour on the map (three per city, cities of that colour first). */
+/** Put `total` cubes of a color on the map (three per city, cities of that color first). */
 export function fillColor(view: PlayerView, map: readonly MapCity[], color: Color, total: number) {
 	clearColor(view, color);
 	const order = [...map.filter((c) => c.color === color), ...map.filter((c) => c.color !== color)];
@@ -187,7 +187,7 @@ export function setHand(view: PlayerView, seat: number, cards: PlayerCard[]) {
 	p.hand_size = cards.length;
 }
 
-/** Give a seat `count` cards of one colour (plus up to two cards it already held). */
+/** Give a seat `count` cards of one color (plus up to two cards it already held). */
 export function giveCureHand(
 	view: PlayerView,
 	map: readonly MapCity[],
@@ -268,8 +268,8 @@ export function outbreak(d: Draft, city: CityId, color: Color, chain: CityId[]) 
 		loseGame(d, 'OutbreaksReached8');
 		return;
 	}
-	for (const neighbour of d.map[city].adjacent) {
-		placeCube(d, neighbour, color, chain);
+	for (const neighbor of d.map[city].adjacent) {
+		placeCube(d, neighbor, color, chain);
 		if (v.outcome) return;
 	}
 }

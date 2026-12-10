@@ -7,13 +7,13 @@ import {
 	GlobeLayouter,
 	HIDE_ANGLE,
 	Turner,
-	angleFromCentre,
-	centreOf,
+	angleFromCenter,
+	centerOf,
 	clampZoom,
 	dragRotation,
 	framingPoint,
 	globeProjection,
-	levelled,
+	leveled,
 	rotationFor,
 	turnBy,
 	turnDuration,
@@ -42,9 +42,9 @@ describe('rotation helpers', () => {
 		expect(wrapLongitude(0)).toBe(0);
 	});
 
-	it('centres a position and reads it back', () => {
+	it('centers a position and reads it back', () => {
 		const rot = rotationFor(2.35, 48.85);
-		const [lon, lat] = centreOf(rot);
+		const [lon, lat] = centerOf(rot);
 		near(lon, 2.35);
 		near(lat, 48.85);
 		expect(rot[2]).toBe(0);
@@ -52,28 +52,28 @@ describe('rotation helpers', () => {
 
 	it('keeps the pole out of reach and north up', () => {
 		const rot = rotationFor(10, 120);
-		expect(centreOf(rot)[1]).toBeLessThanOrEqual(85.0001);
+		expect(centerOf(rot)[1]).toBeLessThanOrEqual(85.0001);
 		expect(rot[2]).toBe(0);
 	});
 
 	it('turns by whole degrees for the keyboard and stays north-up', () => {
 		const start = rotationFor(0, 0);
 		const east = turnBy(start, 10, 0);
-		near(centreOf(east)[0], 10);
+		near(centerOf(east)[0], 10);
 		const north = turnBy(start, 0, 30);
-		near(centreOf(north)[1], 30);
+		near(centerOf(north)[1], 30);
 		expect(north[2]).toBe(0);
-		near(centreOf(turnBy(rotationFor(175, 0), 10, 0))[0], -175);
-		expect(centreOf(turnBy(rotationFor(0, 80), 0, 30))[1]).toBeLessThanOrEqual(85.0001);
+		near(centerOf(turnBy(rotationFor(175, 0), 10, 0))[0], -175);
+		expect(centerOf(turnBy(rotationFor(0, 80), 0, 30))[1]).toBeLessThanOrEqual(85.0001);
 	});
 
-	it('levels a rolled view without moving its centre', () => {
+	it('levels a rolled view without moving its center', () => {
 		const rolled: Rotation = [-40, -20, 25];
-		const [lon, lat] = centreOf(rolled);
-		const flat = levelled(rolled);
+		const [lon, lat] = centerOf(rolled);
+		const flat = leveled(rolled);
 		expect(flat[2]).toBe(0);
-		near(centreOf(flat)[0], lon);
-		near(centreOf(flat)[1], lat);
+		near(centerOf(flat)[0], lon);
+		near(centerOf(flat)[1], lat);
 	});
 
 	it('clamps zoom to the allowed range', () => {
@@ -82,19 +82,19 @@ describe('rotation helpers', () => {
 		expect(clampZoom(9)).toBe(3);
 	});
 
-	it('measures the angle from the centre', () => {
+	it('measures the angle from the center', () => {
 		const rot = rotationFor(0, 0);
-		near(angleFromCentre(rot, 0, 0), 0);
-		near(angleFromCentre(rot, 90, 0), 90);
-		near(angleFromCentre(rot, 180, 0), 180);
+		near(angleFromCenter(rot, 0, 0), 0);
+		near(angleFromCenter(rot, 90, 0), 90);
+		near(angleFromCenter(rot, 180, 0), 180);
 	});
 
-	it('only asks for a turn when a place is far from the centre', () => {
+	it('only asks for a turn when a place is far from the center', () => {
 		const rot = rotationFor(0, 0);
 		expect(turnTarget(rot, 20, 10)).toBeNull();
 		const target = turnTarget(rot, 120, 10);
 		expect(target).not.toBeNull();
-		near(centreOf(target!)[0], 120);
+		near(centerOf(target!)[0], 120);
 		expect(turnTarget(rot, 40, 0, 30)).not.toBeNull();
 	});
 
@@ -113,7 +113,7 @@ describe('turning', () => {
 		const path = turnPath(from, to);
 		near(path.angle, 20 * Math.cos((10 * Math.PI) / 180), 0);
 		const mid = path.at(0.5);
-		const lon = centreOf(mid)[0];
+		const lon = centerOf(mid)[0];
 		expect(Math.abs(wrapLongitude(lon - 180))).toBeLessThan(2);
 	});
 
@@ -125,8 +125,8 @@ describe('turning', () => {
 			expect(path.at(t)[2]).toBeCloseTo(0, 6);
 		}
 		const end = path.at(1);
-		near(wrapLongitude(centreOf(end)[0]), 80);
-		near(centreOf(end)[1], -30);
+		near(wrapLongitude(centerOf(end)[0]), 80);
+		near(centerOf(end)[1], -30);
 	});
 
 	it('unwinds a roll while turning', () => {
@@ -200,7 +200,7 @@ describe('Turner', () => {
 		expect(turner.running).toBe(false);
 	});
 
-	it('drops the running turn when a new one starts or it is cancelled', () => {
+	it('drops the running turn when a new one starts or it is canceled', () => {
 		const fake = fakeClock();
 		const turner = new Turner(fake.clock);
 		let first = 0;
@@ -239,8 +239,8 @@ describe('dragging', () => {
 		const rot = rotationFor(30, 30);
 		const p = { x: frame.width / 2 + 20, y: frame.height / 2 };
 		const next = dragRotation(rot, p, p, size, 1);
-		near(centreOf(next)[0], 30, 6);
-		near(centreOf(next)[1], 30, 6);
+		near(centerOf(next)[0], 30, 6);
+		near(centerOf(next)[1], 30, 6);
 	});
 
 	it('survives grabbing outside the sphere', () => {
@@ -256,14 +256,14 @@ describe('GlobeLayouter', () => {
 		const layouter = new GlobeLayouter();
 		for (const rot of ROTATIONS) {
 			const layout = layouter.layout(cities, { rot, zoom: 1, size });
-			const centre = centreOf(rot);
+			const center = centerOf(rot);
 			cities.forEach((c, i) => {
-				const angle = angleFromCentre(rot, c.lon, c.lat);
+				const angle = angleFromCenter(rot, c.lon, c.lat);
 				expect(layout.visible[i], `${c.name} at ${angle.toFixed(1)}`).toBe(angle < HIDE_ANGLE);
 				if (angle <= FADE_ANGLE) expect(layout.fade[i]).toBe(1);
 				if (angle >= HIDE_ANGLE) expect(layout.fade[i]).toBe(0);
 			});
-			expect(centre).toBeDefined();
+			expect(center).toBeDefined();
 			expect(layout.kind).toBe('globe');
 			expect(layout.width).toBe(GLOBE_FRAMES[size].width);
 		}
@@ -309,7 +309,7 @@ describe('GlobeLayouter', () => {
 			x: layout.points[i].x - layout.origins[i].x,
 			y: layout.points[i].y - layout.origins[i].y
 		});
-		const europe = cities.filter((c) => a.visible[c.id] && angleFromCentre(rotationFor(20, 30), c.lon, c.lat) < 40);
+		const europe = cities.filter((c) => a.visible[c.id] && angleFromCenter(rotationFor(20, 30), c.lon, c.lat) < 40);
 		expect(europe.length).toBeGreaterThan(5);
 		for (const c of europe) {
 			const s1 = shiftOf(a, c.id);

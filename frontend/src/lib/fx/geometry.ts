@@ -44,7 +44,7 @@ export function indexEdges(edges: readonly EdgeLine[]): Map<string, EdgeLine> {
 }
 
 /**
- * The curves to follow from `from` to `to` on a flat map: the drawn route between neighbouring
+ * The curves to follow from `from` to `to` on a flat map: the drawn route between neighboring
  * cities, otherwise a flight arc. Either one may leave one edge of the map and re-enter on the other.
  */
 export function routeQuads(

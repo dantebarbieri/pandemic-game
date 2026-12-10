@@ -9,7 +9,7 @@ import type { Bounds, EdgeLine, LabelBox, MapLayout, Point, Quad } from '#lib/ma
 export { LAT_MAX, LAT_MIN, LON_MAX, LON_MIN, MAP_HEIGHT, MAP_WIDTH, PAD, PPD } from '#lib/map/flat.ts';
 export type { Bounds, EdgeLine, LabelBox, MapLayout, PathSample, Point, Quad } from '#lib/map/types.ts';
 
-/** Minimum centre-to-centre distance after relaxation. */
+/** Minimum center-to-center distance after relaxation. */
 export const MIN_SEPARATION = 36;
 
 /** The classic map's pixel mapping, kept for callers that only need that one. */
@@ -73,7 +73,7 @@ export function isWrapEdge(a: MapCity, b: MapCity): boolean {
 }
 
 /**
- * A gentle arc between two points, bowing towards the top of the map whatever the direction of
+ * A gentle arc between two points, bowing toward the top of the map whatever the direction of
  * travel, so a route and its reverse look the same.
  */
 export function bendCurve(a: Point, b: Point, ratio = 0.12, cap = 22): Quad {
@@ -238,7 +238,7 @@ export function layoutMap(cities: readonly MapCity[], id: FlatProjectionId = 'cl
 
 /**
  * Pawn positions above a city dot: one row, or two staggered rows once more than four share a
- * city. Always symmetric around the dot and above its centre.
+ * city. Always symmetric around the dot and above its center.
  */
 export function pawnOffsets(count: number, radius = 27): Point[] {
 	if (count <= 0) return [];
@@ -253,7 +253,7 @@ export function pawnOffsets(count: number, radius = 27): Point[] {
 	});
 }
 
-/** Centre of the cube pile of a colour, relative to its city dot. */
+/** Center of the cube pile of a color, relative to its city dot. */
 const PILE_ANCHORS: readonly Point[] = [
 	{ x: -30, y: 5 },
 	{ x: 30, y: 5 },
@@ -268,7 +268,7 @@ const PILE_SLOTS: readonly Point[] = [
 	{ x: 0, y: -10.2 }
 ];
 
-/** Positions of the (up to three) cubes of one colour around a city dot. */
+/** Positions of the (up to three) cubes of one color around a city dot. */
 export function cubeOffsets(colorIndex: number, count: number, spread = 1): Point[] {
 	const anchor = PILE_ANCHORS[colorIndex % PILE_ANCHORS.length];
 	return PILE_SLOTS.slice(0, Math.max(0, Math.min(count, 3))).map((s) => ({

@@ -224,7 +224,7 @@ test.describe('globe', () => {
 		await expect.poll(() => rotation(page)).toEqual(start);
 	});
 
-	test('the stage is a labelled, focusable control', async ({ page }) => {
+	test('the stage is a labeled, focusable control', async ({ page }) => {
 		await openScene(page, 'board');
 		const node = stage(page);
 		await expect(node).toHaveAttribute('tabindex', '0');

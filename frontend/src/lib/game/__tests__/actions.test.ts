@@ -111,7 +111,7 @@ describe('cures', () => {
 		{ type: 'DiscoverCure', color: 'Blue', cards: [0, 4, 8, 12, 16] }
 	];
 
-	it('lists candidates, colours and sizes', () => {
+	it('lists candidates, colors and sizes', () => {
 		expect(cureCandidates(cures, 'Red')).toEqual([3, 7, 11, 15, 19, 23]);
 		expect(cureColors(cures)).toEqual(['Red', 'Blue']);
 		expect(cureSize(cures, 'Blue')).toBe(5);
@@ -152,7 +152,7 @@ describe('share and build choices', () => {
 });
 
 describe('sortHand', () => {
-	it('groups city cards by colour, then events, then epidemics', () => {
+	it('groups city cards by color, then events, then epidemics', () => {
 		const hand: PlayerCard[] = [
 			{ type: 'Epidemic' },
 			{ type: 'Event', value: 'Forecast' },

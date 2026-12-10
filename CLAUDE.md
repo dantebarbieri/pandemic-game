@@ -34,6 +34,7 @@ cd frontend && pnpm install && pnpm check && pnpm test && pnpm build
 ## Conventions
 
 - Rust edition 2024, workspace resolver 3.
+- American English everywhere (UI, docs, comments, identifiers); `scripts/check-american-english.sh` runs in CI.
 - Seeds are `u64`, serialized as decimal strings in JSON; the server picks them from the OS RNG and never sends them to clients.
 - Tests that need "the player whose turn it is" must read `view["turn"]`, not assume seat 0.
 - Rooms are in memory only. Do not add persistence without discussing the homeserver implications.

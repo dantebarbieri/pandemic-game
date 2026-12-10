@@ -124,7 +124,7 @@ export function cityCardIds(hand: readonly PlayerCard[] | null): CityId[] {
 	return (hand ?? []).flatMap((c) => (c.type === 'City' ? [c.value] : []));
 }
 
-/** Hand order: city cards grouped by disease colour, then events, then epidemics. */
+/** Hand order: city cards grouped by disease color, then events, then epidemics. */
 export function sortHand(hand: readonly PlayerCard[], colorOf: (city: CityId) => Color): PlayerCard[] {
 	const rank = (c: PlayerCard) =>
 		c.type === 'City' ? COLORS.indexOf(colorOf(c.value)) * 100 + c.value : c.type === 'Event' ? 1000 : 2000;
@@ -224,7 +224,7 @@ export function matchCure(
 	);
 }
 
-/** How many cards a cure of this colour needs, taken from the legal list. */
+/** How many cards a cure of this color needs, taken from the legal list. */
 export function cureSize(cures: readonly ActionOf<'DiscoverCure'>[], color: Color): number {
 	return cures.find((c) => c.color === color)?.cards.length ?? 0;
 }

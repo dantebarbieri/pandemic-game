@@ -121,7 +121,7 @@ def main():
                 if (signed_area(pts) < 0) != clockwise_wanted:
                     pts.reverse()
                 units = to_units(pts)
-                # Rounding can collapse neighbours; drop repeats.
+                # Rounding can collapse neighbors; drop repeats.
                 dedup = [units[0]]
                 for u in units[1:]:
                     if u != dedup[-1]:

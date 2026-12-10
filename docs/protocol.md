@@ -80,7 +80,7 @@ Without accounts configured, none of this exists: `meta` has no `accounts`, `/me
   then behaves as a token socket for the account's seat, or sends `Kicked` when the account
   holds no seat in the room. A bad `Hello`, or the account's session being revoked later,
   sends `Error{Unauthorized}` (on a bad `Hello`) and closes with code **4401**; sign in again.
-- During a deploy the server may hold writes for at most 120 s (see Operational behaviour):
+- During a deploy the server may hold writes for at most 120 s (see Operational behavior):
   REST writes get **503** with `Retry-After`, and socket messages get
   `Error{ code: "paused", retry_after_ms }`. Nothing was applied; resend after the delay.
 
@@ -269,7 +269,7 @@ that save with its usual "could not be resumed" notice.
 `player_id` is `null` until a game exists. `last_outcome` stays set in the lobby after
 `PlayAgain` / `ReturnToLobby`, and is cleared when the next game starts.
 
-## Operational behaviour
+## Operational behavior
 
 - With `STATE_DIR` set, every accepted action is written to `STATE_DIR/game.db` (SQLite,
   WAL) before it is broadcast, together with a hash of the resulting state. On start the

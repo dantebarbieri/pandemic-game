@@ -9,7 +9,7 @@ import { INSTALL_DISMISSED_KEY, isStandalone, needsIosHint } from '../install.sv
 const mq = (on: string[]) => (q: string) => ({ matches: on.some((m) => q.includes(m)) });
 
 describe('isStandalone', () => {
-	it('recognises app display modes and iOS standalone', () => {
+	it('recognizes app display modes and iOS standalone', () => {
 		expect(isStandalone({ matchMedia: mq(['standalone']) })).toBe(true);
 		expect(isStandalone({ matchMedia: mq(['minimal-ui']) })).toBe(true);
 		expect(isStandalone({ matchMedia: mq([]), navigator: { standalone: true } })).toBe(true);

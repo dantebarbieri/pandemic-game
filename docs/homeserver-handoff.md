@@ -82,7 +82,7 @@ Run the first two again after `quiesce` for the final check.
 ## Homeserver-side work (owned by the homeserver deployment)
 
 1. **Build context.** Expose a checkout of this repository, pinned to the announced release SHA, to the homeserver compose, for example `PANDEMIC_PATH=/path/to/pandemic-game` in `docker/sample.env`.
-2. **`compose.websites.yml`.** Add two services modelled on the existing Sorry / Skyjo entries:
+2. **`compose.websites.yml`.** Add two services modeled on the existing Sorry / Skyjo entries:
    - backend (for example `pandemic_server`): `build.context: ${PANDEMIC_PATH}`, `dockerfile: docker/backend.Dockerfile`, explicit `image: pandemic-server`, `restart: unless-stopped`, environment `PANDEMIC_PORT=8080`, `PANDEMIC_CORS_ORIGIN=` (empty), `RUST_LOG`; a named volume (for example `pandemic_state`) mounted at `/data`; attach to the internal game network with the network alias `backend`.
    - frontend (for example `pandemic`): `dockerfile: docker/frontend.Dockerfile`, explicit `image: pandemic-frontend`, attached to the internal network (to reach `backend`) **and** the `proxy` network; no published host port; `depends_on` the backend being healthy.
 3. **Reverse proxy.** Add a proxy host `pandemic.danteb.com` to the frontend container on port 80. **Turn WebSockets support on** (the game socket is `/api/rooms/<code>/ws`). Do not cache `/service-worker.js`, `/manifest.webmanifest` or HTML responses at the proxy. The existing wildcard DNS means no new DNS record; no Authelia, because this is a public, accountless game.

@@ -134,7 +134,7 @@ test('a new version waits behind an "Update available" prompt until the player r
 	await controlled(page);
 });
 
-/** True when the centre and four inset points of `button` all land on the button itself. */
+/** True when the center and four inset points of `button` all land on the button itself. */
 async function unobstructed(button: Locator): Promise<boolean> {
 	return button.evaluate((el) => {
 		const r = el.getBoundingClientRect();

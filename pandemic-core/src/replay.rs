@@ -276,6 +276,14 @@ mod tests {
     use crate::config::Difficulty;
 
     #[test]
+    fn old_british_event_spelling_still_reads() {
+        let old: GameEvent = serde_json::from_str(r#"{"type":"RequestCancelled"}"#).unwrap();
+        assert_eq!(old, GameEvent::RequestCanceled);
+        let new = serde_json::to_string(&GameEvent::RequestCanceled).unwrap();
+        assert_eq!(new, r#"{"type":"RequestCanceled"}"#);
+    }
+
+    #[test]
     fn bundle_has_one_step_per_action_and_reveals_only_finished_games() {
         let game = play_game(
             GameConfig::new(2, Difficulty::Introductory, 7),

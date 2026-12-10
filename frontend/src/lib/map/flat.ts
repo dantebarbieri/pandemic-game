@@ -31,7 +31,7 @@ const DEG = Math.PI / 180;
 /** Pixels per radian of the classic map. */
 const K = PPD / DEG;
 /** The meridian in the middle of every flat map, so the seam falls in the Pacific. */
-const CENTRE_LON = (LON_MIN + LON_MAX) / 2;
+const CENTER_LON = (LON_MIN + LON_MAX) / 2;
 const MERCATOR_LAT_MIN = -40;
 const EQUAL_EARTH_WIDTH = 1800;
 
@@ -43,7 +43,7 @@ interface LatLon {
 export interface WrapEnds {
 	/** Where a route leaving the eastern city meets the right edge of the frame. */
 	right: Point;
-	/** Where the route continues from the left edge towards the western city. */
+	/** Where the route continues from the left edge toward the western city. */
 	left: Point;
 }
 
@@ -126,14 +126,14 @@ function mercator(): FlatFrame {
 	const ty = PAD + K * yUnits(LAT_MAX);
 	const height = Math.round(ty - K * yUnits(MERCATOR_LAT_MIN) + PAD);
 	const project = (lat: number, lon: number): Point => ({
-		x: width / 2 + (lon - CENTRE_LON) * PPD,
+		x: width / 2 + (lon - CENTER_LON) * PPD,
 		y: ty - K * yUnits(lat)
 	});
 	const projection = memo(() =>
-		framed(geoMercator().rotate([-CENTRE_LON, 0]).scale(K).translate([width / 2, ty]), width, height)
+		framed(geoMercator().rotate([-CENTER_LON, 0]).scale(K).translate([width / 2, ty]), width, height)
 	);
-	const leftLon = CENTRE_LON - width / 2 / PPD;
-	const rightLon = CENTRE_LON + width / 2 / PPD;
+	const leftLon = CENTER_LON - width / 2 / PPD;
+	const rightLon = CENTER_LON + width / 2 / PPD;
 	return {
 		id: 'mercator',
 		width,
@@ -154,7 +154,7 @@ function mercator(): FlatFrame {
 
 function equalEarth(): FlatFrame {
 	const width = EQUAL_EARTH_WIDTH;
-	const fitted = geoEqualEarth().rotate([-CENTRE_LON, 0]);
+	const fitted = geoEqualEarth().rotate([-CENTER_LON, 0]);
 	fitted.fitWidth(width - PAD * 2, SPHERE);
 	const [[x0, y0], [x1, y1]] = geoPath(fitted).bounds(SPHERE);
 	const [tx, ty] = fitted.translate();
@@ -164,7 +164,7 @@ function equalEarth(): FlatFrame {
 		const p = projection([lon, lat]);
 		return p ? { x: p[0], y: p[1] } : { x: width / 2, y: height / 2 };
 	};
-	const seam = CENTRE_LON + 180;
+	const seam = CENTER_LON + 180;
 	return {
 		id: 'equal-earth',
 		width,

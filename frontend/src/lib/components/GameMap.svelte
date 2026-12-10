@@ -14,11 +14,11 @@
 		Turner,
 		ZOOM_MAX,
 		ZOOM_MIN,
-		centreOf,
+		centerOf,
 		clampZoom,
 		dragRotation,
 		framingPoint,
-		levelled,
+		leveled,
 		rotationFor,
 		turnBy,
 		turnDuration,
@@ -114,7 +114,7 @@
 	const outline = $derived(frame?.outlinePath() ?? null);
 	const landPath = $derived(globeInfo ? globeInfo.landPath() : (frame?.landPath() ?? ''));
 	const gridPath = $derived(globeInfo ? globeInfo.graticulePath() : (frame?.graticulePath() ?? ''));
-	const centre = $derived(centreOf(rot));
+	const center = $derived(centerOf(rot));
 	const round1 = (n: number) => Math.round(n * 10) / 10;
 
 	const labels = $derived(
@@ -163,10 +163,10 @@
 	const pickIds = $derived(selectableList.filter((id) => layout.visible[id] !== false));
 	const farCount = $derived(isGlobe ? selectableList.length - pickIds.length : 0);
 
-	const neighbours = $derived(hover === null ? new Set<CityId>() : new Set(cities[hover]?.adjacent ?? []));
+	const neighbors = $derived(hover === null ? new Set<CityId>() : new Set(cities[hover]?.adjacent ?? []));
 
 	// Labels that overlap another label or dot stay hidden until they matter.
-	const alwaysLabelled = $derived.by(() => {
+	const alwaysLabeled = $derived.by(() => {
 		const ids = new Set<CityId>(view.players.map((p) => p.location));
 		if (selectable.size <= 14) for (const id of selectable) ids.add(id);
 		if (emphasis !== null) ids.add(emphasis);
@@ -174,7 +174,7 @@
 		return ids;
 	});
 	const visibleLabels = $derived(
-		cities.filter((c) => !labels[c.id].hidden && (!labels[c.id].clash || alwaysLabelled.has(c.id)))
+		cities.filter((c) => !labels[c.id].hidden && (!labels[c.id].clash || alwaysLabeled.has(c.id)))
 	);
 	const hoverLabel = $derived(hover !== null && !labels[hover]?.hidden && labels[hover]?.clash ? hover : null);
 
@@ -306,7 +306,7 @@
 		dragging = false;
 		if (!moved) return;
 		lastDragAt = performance.now();
-		const flat = levelled(rot);
+		const flat = leveled(rot);
 		if (flat.some((v, i) => Math.abs(v - rot[i]) > 0.01)) turnTo(flat);
 		else settle = true;
 	}
@@ -479,7 +479,7 @@
 		class="stage"
 		class:dragging
 		data-projection={mode}
-		data-rotation={isGlobe ? `${round1(centre[0])},${round1(centre[1])}` : undefined}
+		data-rotation={isGlobe ? `${round1(center[0])},${round1(center[1])}` : undefined}
 		data-zoom={isGlobe ? globeZoom : undefined}
 		role={isGlobe ? 'application' : 'presentation'}
 		aria-label={isGlobe ? 'Rotatable globe of the 48 cities' : undefined}
@@ -597,8 +597,8 @@
 						{#if crowded(city.id)}
 							<circle r="19" class="danger" />
 						{/if}
-						{#if neighbours.has(city.id)}
-							<circle r="17" class="neighbour" />
+						{#if neighbors.has(city.id)}
+							<circle r="17" class="neighbor" />
 						{/if}
 						<circle r="15" class="body-halo" style="fill: {info.cssVar}" />
 						<path d={markerPath(info.shape, 0, 0, 11.5)} fill={info.cssVar} class="body" />
@@ -1047,7 +1047,7 @@
 		opacity: 0.85;
 	}
 
-	.neighbour {
+	.neighbor {
 		fill: none;
 		stroke: var(--accent);
 		stroke-width: 1.4;

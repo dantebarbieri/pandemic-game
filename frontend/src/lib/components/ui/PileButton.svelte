@@ -7,7 +7,7 @@
 		label: string;
 		count: number;
 		tone: 'player' | 'infection' | 'removed';
-		/** Colour of the newest card, shown on the top card of the stack. */
+		/** Color of the newest card, shown on the top card of the stack. */
 		topColor?: Color | null;
 		/** True when the newest card is an event card. */
 		topEvent?: boolean;

@@ -161,7 +161,7 @@ fn map_data_is_consistent() {
         assert_eq!(
             unique.len(),
             d.adjacent.len(),
-            "{} repeats a neighbour",
+            "{} repeats a neighbor",
             d.name
         );
     }

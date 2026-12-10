@@ -1,7 +1,7 @@
 //! Shared accounts (design doc §8): token checks, bot account IDs, the health
 //! gate for rated play and the match ledger's background delivery. Only
 //! present when `ACCOUNTS_INTERNAL_URL` is set; without it the server keeps
-//! its room-token behaviour unchanged.
+//! its room-token behavior unchanged.
 
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;

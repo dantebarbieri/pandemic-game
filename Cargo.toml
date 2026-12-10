@@ -6,7 +6,7 @@ resolver = "3"
 opt-level = "s"
 lto = true
 
-# Long simulation runs (pandemic-calibrate): optimise for speed, not size.
+# Long simulation runs (pandemic-calibrate): optimize for speed, not size.
 [profile.calibrate]
 inherits = "release"
 opt-level = 3

@@ -8,7 +8,7 @@
 	let { kind }: Props = $props();
 </script>
 
-<!-- Original illustrations, drawn in a 100x64 window. Colours come from the card (--ink, --glow). -->
+<!-- Original illustrations, drawn in a 100x64 window. Colors come from the card (--ink, --glow). -->
 <svg class="art" viewBox="0 0 100 64" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
 	{#if kind === 'Airlift'}
 		<g class="soft">

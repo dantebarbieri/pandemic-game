@@ -26,7 +26,7 @@
 		{
 			icon: 'eye',
 			title: 'Clear at a glance',
-			text: 'Every disease has its own colour, letter and shape, and every action is a button, so the game works by keyboard and on a phone.'
+			text: 'Every disease has its own color, letter and shape, and every action is a button, so the game works by keyboard and on a phone.'
 		}
 	];
 
@@ -116,7 +116,7 @@
 		{/each}
 	</ol>
 	<p class="win muted">
-		Win by curing all four diseases. Lose if the outbreak track fills, a colour runs out of cubes, or
+		Win by curing all four diseases. Lose if the outbreak track fills, a color runs out of cubes, or
 		the player deck cannot be drawn from.
 	</p>
 </section>

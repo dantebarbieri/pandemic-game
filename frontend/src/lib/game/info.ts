@@ -1,4 +1,4 @@
-// Static presentation data: names, colours, one-line explanations (original wording).
+// Static presentation data: names, colors, one-line explanations (original wording).
 
 import type { Color, EventKind, LossReason, Role } from '#lib/play/types.ts';
 import { COLORS } from '#lib/play/types.ts';
@@ -7,16 +7,16 @@ export type MarkerShape = 'circle' | 'triangle' | 'square' | 'diamond';
 
 export interface DiseaseInfo {
 	name: string;
-	/** One-letter cue so colour is never the only signal. */
+	/** One-letter cue so color is never the only signal. */
 	letter: string;
 	shape: MarkerShape;
 	cssVar: string;
-	/** Text colour that reads on top of `cssVar`. */
+	/** Text color that reads on top of `cssVar`. */
 	ink: string;
 	/** Light and dark ends of the card-band gradient (theme independent, like printed cards). */
 	hi: string;
 	lo: string;
-	/** Rough area of the world the colour covers. */
+	/** Rough area of the world the color covers. */
 	region: string;
 }
 
@@ -67,7 +67,7 @@ export function colorIndex(color: Color): number {
 	return COLORS.indexOf(color);
 }
 
-/** SVG path for a disease marker centred on (cx, cy) with "radius" r. */
+/** SVG path for a disease marker centered on (cx, cy) with "radius" r. */
 export function markerPath(shape: MarkerShape, cx: number, cy: number, r: number): string {
 	const f = (n: number) => Number(n.toFixed(2));
 	switch (shape) {
@@ -165,7 +165,7 @@ export const ROLE_INFO: Record<Role, RoleInfo> = {
 	}
 };
 
-/** Seat avatar colours for places where roles are not known yet (the lobby). Decorative only. */
+/** Seat avatar colors for places where roles are not known yet (the lobby). Decorative only. */
 export const SEAT_COLORS = [
 	{ fill: '#e07a5f', text: '#2b0f08' },
 	{ fill: '#5fa8d3', text: '#071b29' },

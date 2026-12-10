@@ -92,7 +92,7 @@
 			<a href="/rules" aria-current={path.startsWith('/rules') ? 'page' : undefined}>Rules</a>
 			<a href="/replay" aria-current={path.startsWith('/replay') || path.startsWith('/simulate') ? 'page' : undefined}>Replays</a>
 		</nav>
-		<div class="seg theme" role="radiogroup" aria-label="Colour theme">
+		<div class="seg theme" role="radiogroup" aria-label="Color theme">
 			{#each modes as m (m.id)}
 				<button
 					type="button"

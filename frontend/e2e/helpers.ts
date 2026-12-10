@@ -80,7 +80,7 @@ export async function setMotion(page: Page, pref: 'auto' | 'full' | 'reduced'): 
 }
 
 export async function setTheme(page: Page, theme: 'Light' | 'Auto' | 'Dark'): Promise<void> {
-	await page.getByRole('radiogroup', { name: 'Colour theme' }).getByRole('radio', { name: theme }).click();
+	await page.getByRole('radiogroup', { name: 'Color theme' }).getByRole('radio', { name: theme }).click();
 }
 
 /**

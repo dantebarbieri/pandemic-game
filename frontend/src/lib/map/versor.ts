@@ -1,6 +1,6 @@
 // Rotation by quaternions, so a drag can "grab the point under the finger" on the globe.
 //
-// Adapted from the versor helpers used with d3-geo (Mike Bostock's "versor dragging", ISC licence),
+// Adapted from the versor helpers used with d3-geo (Mike Bostock's "versor dragging", ISC license),
 // as already used in the author's own attacks viewer. Only the pieces the globe needs are kept,
 // as small pure functions.
 

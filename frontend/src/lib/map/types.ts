@@ -83,7 +83,7 @@ export interface MapLayout {
 	origins: Point[];
 	/** False for cities on the far side of the globe. */
 	visible: boolean[];
-	/** 1 for a fully visible city, falling to 0 towards the globe's limb. */
+	/** 1 for a fully visible city, falling to 0 toward the globe's limb. */
 	fade: number[];
 	edges: EdgeLine[];
 	labels: LabelBox[];

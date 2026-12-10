@@ -36,7 +36,7 @@ function game(name: SceneName): GameScene {
 const types = (events: readonly GameEvent[]) => events.map((e) => e.type);
 const idOf = (name: string) => map.find((c) => c.name === name)!.id;
 
-describe('scene catalogue', () => {
+describe('scene catalog', () => {
 	it('contains every required scene', () => {
 		for (const name of [
 			'lobby',
@@ -152,7 +152,7 @@ describe('real-engine scenes', () => {
 });
 
 describe('event scenes', () => {
-	it('outbreak: an outbreak spreads to neighbours and triggers another', () => {
+	it('outbreak: an outbreak spreads to neighbors and triggers another', () => {
 		const s = game('outbreak');
 		const kinds = types(s.events);
 		const first = kinds.indexOf('Outbreak');

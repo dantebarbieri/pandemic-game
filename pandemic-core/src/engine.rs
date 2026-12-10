@@ -70,7 +70,7 @@ impl GameState {
             }
             PlayerAction::CancelRequest => {
                 self.pending = None;
-                events.push(GameEvent::RequestCancelled);
+                events.push(GameEvent::RequestCanceled);
             }
             other => {
                 if let Some(responder) = self.consent_from(actor, other) {

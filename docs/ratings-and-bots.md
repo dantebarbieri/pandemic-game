@@ -96,15 +96,15 @@ The Heuristic bot judges a position with a hand-tuned **score of the whole board
 The score rewards:
 
 - each cure (large), and an eradicated disease (larger);
-- for each colour, how close the team is to curing it: cards held, a bonus when someone holds enough to cure, and a smaller one the closer they are to a research station;
-- cards of a colour concentrated in one hand, and the chance to pass them on by sharing;
+- for each color, how close the team is to curing it: cards held, a bonus when someone holds enough to cure, and a smaller one the closer they are to a research station;
+- cards of a color concentrated in one hand, and the chance to pass them on by sharing;
 - research stations, unplayed event cards, and pawns standing near the cities in most danger.
 
-It penalises:
+It penalizes:
 
-- cubes on the board, weighted steeply by how close each city is to an outbreak (one cube is minor, three cubes is serious). Cubes of a cured colour count half, and cities whose cards are already in the infection discard count a bit less, since they are less likely to come up soon;
+- cubes on the board, weighted steeply by how close each city is to an outbreak (one cube is minor, three cubes is serious). Cubes of a cured color count half, and cities whose cards are already in the infection discard count a bit less, since they are less likely to come up soon;
 - outbreaks, more steeply near the losing limit;
-- running low on cubes of any colour;
+- running low on cubes of any color;
 - being over the hand limit.
 
 On its turn it runs a small **beam search** over the rest of its actions: it tries every sensible first action, keeps the 8 best partial turns at each step, and extends them until the turn's actions run out. It then plays the first action of the best plan. It never looks past the end of its own actions, so it never "peeks" at the card draw. Discards, Forecast orderings, event-card timing and consent requests are handled by scoring each option one step ahead. A tiny random jitter breaks ties. A decision takes well under a millisecond.
@@ -124,4 +124,4 @@ Outside its action phase it decides like the Heuristic.
 
 ### Bot versions and accounts
 
-`bots.json` lists the rated bots with their strategy id, version, account name and description. `accounts-admin bots sync` reads it. Any behaviour change bumps that bot's `Strategy::version()`, which is checked against `bots.json` by a test, and needs a new calibration.
+`bots.json` lists the rated bots with their strategy id, version, account name and description. `accounts-admin bots sync` reads it. Any behavior change bumps that bot's `Strategy::version()`, which is checked against `bots.json` by a test, and needs a new calibration.

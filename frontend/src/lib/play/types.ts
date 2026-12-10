@@ -113,6 +113,8 @@ export type GameEvent =
 	| { type: 'RequestMade'; requester: PlayerId; responder: PlayerId }
 	| { type: 'RequestApproved' }
 	| { type: 'RequestDeclined' }
+	| { type: 'RequestCanceled' }
+	/** Spelling used by replay bundles saved before the American-English rename. */
 	| { type: 'RequestCancelled' }
 	| { type: 'Skipped'; what: string }
 	| { type: 'PlanUndone'; by: PlayerId; actor: PlayerId; action: PlayerAction }

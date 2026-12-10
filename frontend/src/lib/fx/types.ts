@@ -13,7 +13,7 @@ interface CueBase {
 	dur: number;
 }
 
-/** A pawn travelling between two cities, along a route (adjacent cities) or a flight arc. */
+/** A pawn traveling between two cities, along a route (adjacent cities) or a flight arc. */
 export interface GlideCue extends CueBase {
 	kind: 'glide';
 	player: PlayerId;
@@ -28,7 +28,7 @@ export interface StationCue extends CueBase {
 	removedFrom: CityId | null;
 }
 
-/** A cube placed on a city; `index` is its position (0-2) in that colour's pile. */
+/** A cube placed on a city; `index` is its position (0-2) in that color's pile. */
 export interface DropCue extends CueBase {
 	kind: 'drop';
 	city: CityId;
@@ -60,7 +60,7 @@ export interface RippleCue extends CueBase {
 	value: number;
 }
 
-/** The spread of an outbreak travelling along one connection. */
+/** The spread of an outbreak traveling along one connection. */
 export interface TravelCue extends CueBase {
 	kind: 'travel';
 	from: CityId;
