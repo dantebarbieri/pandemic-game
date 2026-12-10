@@ -1,10 +1,12 @@
 //! Multiplayer server for online Pandemic: REST for lobby management and a
 //! WebSocket per player for everything that happens inside a room.
 
+pub mod bots;
 pub mod lobby;
 pub mod messages;
 pub mod room;
 pub mod session;
+pub mod store;
 pub mod ws;
 
 use std::sync::Arc;
@@ -16,13 +18,14 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use pandemic_core::Difficulty;
+use pandemic_core::bot::Strategy;
 use serde::Deserialize;
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 
 use crate::lobby::{Lobby, LobbyError};
 use crate::messages::{
-    CreateRoomRequest, CreateRoomResponse, JoinRoomRequest, JoinRoomResponse, MetaResponse,
+    BotInfo, CreateRoomRequest, CreateRoomResponse, JoinRoomRequest, JoinRoomResponse, MetaResponse,
     RoomInfoResponse, SpectateRoomRequest, SpectateRoomResponse,
 };
 use crate::room::{MAX_PLAYERS, MIN_PLAYERS};
@@ -43,6 +46,7 @@ pub fn build_app(state: AppState, cors_origin: Option<HeaderValue>) -> Router {
         .route("/rooms/{code}/join", post(join_room))
         .route("/rooms/{code}/spectate", post(spectate_room))
         .route("/rooms/{code}/ws", get(ws_upgrade))
+        .route("/replays/{local_ref}", get(get_replay))
         .route("/meta", get(meta))
         .route("/health", get(health));
 
@@ -67,6 +71,47 @@ async fn health() -> &'static str {
     "ok"
 }
 
+/// Resume every live game from the store and restart its bots.
+pub async fn resume_games(state: &AppState) -> usize {
+    let rooms = state.lobby.resume();
+    for room in &rooms {
+        let mut guard = room.lock().await;
+        bots::kick(room, &mut guard);
+    }
+    rooms.len()
+}
+
+/// A finished game's replay bundle (design doc §8.6). Games still in play are
+/// not found, so a bundle can never leak the decks of a live game.
+async fn get_replay(State(state): State<AppState>, Path(local_ref): Path<String>) -> Response {
+    let json_response = |body: Vec<u8>| {
+        ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+    };
+    if let Some(store) = &state.lobby.store {
+        match store.replay(&local_ref) {
+            Ok(Some(body)) => return json_response(body),
+            Ok(None) => {}
+            Err(e) => {
+                tracing::error!("reading replay {local_ref} failed: {e}");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        }
+    }
+    let rooms: Vec<_> = state.lobby.rooms.iter().map(|e| e.value().clone()).collect();
+    for room in rooms {
+        let room = room.lock().await;
+        if room.game_id.as_deref() == Some(local_ref.as_str())
+            && let Some(bundle) = room.replay_bundle()
+        {
+            return match serde_json::to_vec(&bundle) {
+                Ok(body) => json_response(body),
+                Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+            };
+        }
+    }
+    (StatusCode::NOT_FOUND, "No finished game with that reference").into_response()
+}
+
 async fn meta() -> Json<MetaResponse> {
     Json(MetaResponse {
         min_players: MIN_PLAYERS,
@@ -76,6 +121,17 @@ async fn meta() -> Json<MetaResponse> {
             Difficulty::Standard,
             Difficulty::Heroic,
         ],
+        bots: Strategy::OFFERED
+            .iter()
+            .map(|s| BotInfo {
+                strategy: s.id(),
+                version: s.version(),
+                label: s.label(),
+                account: s.account_name(),
+                description: s.description(),
+                default: *s == Strategy::DEFAULT,
+            })
+            .collect(),
     })
 }
 

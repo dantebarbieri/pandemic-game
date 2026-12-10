@@ -13,6 +13,7 @@ fn short_timings() -> Timings {
         disconnect_grace: Duration::from_millis(150),
         host_handoff: Duration::from_millis(80),
         spectator_grace: Duration::from_millis(150),
+        bot_delay: Duration::ZERO,
     }
 }
 

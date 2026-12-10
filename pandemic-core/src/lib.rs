@@ -17,6 +17,7 @@ pub mod view;
 
 mod engine;
 pub mod plan;
+pub mod replay;
 mod rules;
 mod setup;
 

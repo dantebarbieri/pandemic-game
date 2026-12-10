@@ -29,6 +29,18 @@ pub enum ClientMessage {
     PromoteHost {
         slot: usize,
     },
+    /// Seat a bot (host, lobby). `slot` defaults to the lowest free one and
+    /// `strategy` to the default bot.
+    AddBot {
+        #[serde(default)]
+        slot: Option<usize>,
+        #[serde(default)]
+        strategy: Option<String>,
+    },
+    /// Let a bot play an away player's seat until they reconnect (host, in game).
+    HandToBot {
+        slot: usize,
+    },
     StartGame {},
     /// The actor is always the connection's own seat.
     /// `rev` is the revision of the last state the client saw; a mismatch is
@@ -81,6 +93,11 @@ pub enum ServerMessage {
     /// Sent to a socket just before a newer socket with the same token takes its place, so the
     /// older tab stops instead of reconnecting and taking the seat back.
     Replaced,
+    /// The server is restarting for an update; the socket then closes with
+    /// code 1012. Reconnect with the same token: games resume where they were.
+    Restarting {
+        reason: String,
+    },
     Error {
         code: String,
         message: String,
@@ -114,6 +131,10 @@ pub struct LobbyPlayer {
     pub name: String,
     pub connected: bool,
     pub disconnect_secs: Option<u64>,
+    /// Strategy id when a bot plays this seat.
+    pub bot: Option<String>,
+    /// The bot stands in for an away player until they reconnect.
+    pub bot_takeover: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -141,6 +162,8 @@ pub struct RoomLobbyState {
     /// Seconds until an untouched lobby is dropped; `null` outside the lobby.
     pub idle_timeout_secs: Option<u64>,
     pub last_outcome: Option<Outcome>,
+    /// Reference for `GET /api/replays/{ref}` of the last finished game.
+    pub replay_ref: Option<String>,
 }
 
 // REST DTOs
@@ -193,4 +216,15 @@ pub struct MetaResponse {
     pub min_players: usize,
     pub max_players: usize,
     pub difficulties: Vec<Difficulty>,
+    pub bots: Vec<BotInfo>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BotInfo {
+    pub strategy: &'static str,
+    pub version: u32,
+    pub label: &'static str,
+    pub account: Option<&'static str>,
+    pub description: &'static str,
+    pub default: bool,
 }
