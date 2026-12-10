@@ -1,9 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { LocalEngine, listBots, loadWasmFromBytes, simulate, type SimResult, type WasmApi } from '#lib/wasm.ts';
+import {
+	LocalEngine,
+	listBots,
+	loadWasmFromBytes,
+	simulate,
+	simulateReplay,
+	type SimResult,
+	type SimSpec,
+	type WasmApi
+} from '#lib/wasm.ts';
 import { batchesUpTo, epidemicSteps, parseBundle, turnStarts } from '../bundle';
-import { summarize, wilson } from '../sim';
+import { specFromParams, summarize, watchHref, wilson } from '../sim';
 import { parseBots } from '#lib/play/session.ts';
 
 let wasm: WasmApi;
@@ -103,5 +112,39 @@ describe('parseBots', () => {
 	it('keeps known strategies and nulls the rest', () => {
 		expect(parseBots(['heuristic', 'x', null, 'rollout'])).toEqual(['heuristic', null, null, 'rollout']);
 		expect(parseBots('heuristic')).toEqual([]);
+	});
+});
+
+describe('watching a simulated game', () => {
+	it('re-simulating seed, lineup and difficulty reproduces the original game', () => {
+		const specs: SimSpec[] = [
+			{ difficulty: 'Introductory', strategies: ['heuristic', 'heuristic'], seed: '11' },
+			{ difficulty: 'Heroic', strategies: ['heuristic', 'random', 'heuristic'], seed: '18446744073709551615' }
+		];
+		for (const spec of specs) {
+			const original = simulate(wasm, spec);
+			const spec2 = specFromParams(new URL(watchHref(spec), 'http://x').searchParams);
+			expect(spec2).toEqual(spec);
+			const bundle = parseBundle(JSON.stringify(simulateReplay(wasm, spec2 as SimSpec)));
+			expect(bundle.seed).toBe(spec.seed);
+			expect(bundle.revealed).toBe(true);
+			expect(bundle.header.outcome).toEqual(original.outcome);
+			expect(bundle.steps.length - 1).toBe(original.actions);
+			const end = bundle.steps.at(-1)!.view_after;
+			expect(end.outbreaks).toBe(original.outbreaks);
+			expect(end.turn_number).toBe(original.turns);
+			expect(bundle.header.seats.map((s) => s.bot_strategy)).toEqual(spec.strategies);
+			expect(bundle.steps.some((s) => s.annotation !== undefined)).toBe(true);
+		}
+	});
+
+	it('rejects bad watch links', () => {
+		const parse = (q: string) => () => specFromParams(new URLSearchParams(q));
+		expect(specFromParams(new URLSearchParams('ref=abc'))).toBeNull();
+		expect(parse('seed=-1&lineup=heuristic,heuristic')).toThrow(/seed/);
+		expect(parse('seed=18446744073709551616&lineup=heuristic,heuristic')).toThrow(/seed/);
+		expect(parse('seed=1&difficulty=Easy&lineup=heuristic,heuristic')).toThrow(/difficulty/);
+		expect(parse('seed=1&lineup=heuristic')).toThrow(/lineup/);
+		expect(parse('seed=1&lineup=heuristic,genius')).toThrow(/genius/);
 	});
 });

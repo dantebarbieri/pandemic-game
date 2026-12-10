@@ -31,6 +31,7 @@ export interface WasmApi {
 	map_json: () => string;
 	bots_json: () => string;
 	simulate: (specJson: string) => string;
+	simulate_replay: (specJson: string) => string;
 	WasmGame: {
 		new (configJson: string): RawWasmGame;
 		from_history(historyJson: string): RawWasmGame;
@@ -98,6 +99,11 @@ export function listBots(wasm: WasmApi): BotInfo[] {
 /** Bots play one whole game. Synchronous; a Rollout game can take a few seconds. */
 export function simulate(wasm: WasmApi, spec: SimSpec): SimResult {
 	return JSON.parse(wasm.simulate(JSON.stringify(spec))) as SimResult;
+}
+
+/** The same game as `simulate` for the same spec, as a replay bundle with the bots' reasoning. */
+export function simulateReplay(wasm: WasmApi, spec: SimSpec): ReplayBundle {
+	return JSON.parse(wasm.simulate_replay(JSON.stringify(spec))) as ReplayBundle;
 }
 
 let mapCache: MapCity[] | null = null;

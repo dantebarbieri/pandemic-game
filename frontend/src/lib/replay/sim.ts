@@ -1,6 +1,40 @@
 // Simulator statistics: pure helpers so they can be unit tested.
 
-import type { SimResult } from '#lib/wasm.ts';
+import { DIFFICULTIES, type Difficulty } from '#lib/play/types.ts';
+import type { SimResult, SimSpec } from '#lib/wasm.ts';
+
+/** Strategy ids the simulator can seat. */
+export const SIM_STRATEGIES = ['heuristic', 'rollout', 'random'] as const;
+
+/** `/replay` link that re-simulates a bot game and opens it in the viewer. */
+export function watchHref(spec: SimSpec): string {
+	const q = new URLSearchParams({
+		seed: spec.seed,
+		difficulty: spec.difficulty,
+		lineup: spec.strategies.join(',')
+	});
+	return `/replay?${q}`;
+}
+
+/** Reads a simulated game from `/replay` query parameters; `null` if none is given. */
+export function specFromParams(params: Pick<URLSearchParams, 'get'>): SimSpec | null {
+	const seed = params.get('seed');
+	if (seed === null) return null;
+	if (!/^\d{1,20}$/.test(seed) || BigInt(seed) > 0xffff_ffff_ffff_ffffn) {
+		throw new Error('The seed must be a whole number between 0 and 18446744073709551615.');
+	}
+	const difficulty = params.get('difficulty') ?? 'Standard';
+	if (!(DIFFICULTIES as readonly string[]).includes(difficulty)) {
+		throw new Error(`Unknown difficulty "${difficulty}".`);
+	}
+	const strategies = (params.get('lineup') ?? '').split(',').filter((s) => s !== '');
+	if (strategies.length < 2 || strategies.length > 6) {
+		throw new Error('The lineup needs one bot per seat, for 2 to 6 seats.');
+	}
+	const bad = strategies.find((s) => !(SIM_STRATEGIES as readonly string[]).includes(s));
+	if (bad !== undefined) throw new Error(`Unknown bot "${bad}".`);
+	return { seed, difficulty: difficulty as Difficulty, strategies };
+}
 
 export interface SimSummary {
 	games: number;

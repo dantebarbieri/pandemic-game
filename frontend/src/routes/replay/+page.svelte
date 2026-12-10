@@ -18,7 +18,8 @@
 		turnStarts,
 		type ReplayBundle
 	} from '#lib/replay/bundle.ts';
-	import { loadMap, loadWasm } from '#lib/wasm.ts';
+	import { specFromParams } from '#lib/replay/sim.ts';
+	import { loadMap, loadWasm, type SimSpec } from '#lib/wasm.ts';
 
 	let cities = $state.raw<MapCity[]>([]);
 	let bundle = $state.raw<ReplayBundle | null>(null);
@@ -27,6 +28,9 @@
 	let loading = $state(false);
 	let playing = $state(false);
 	let timer: ReturnType<typeof setInterval> | null = null;
+	/** Set when the bundle was re-simulated from a seed and lineup. */
+	let simulated = $state.raw<SimSpec | null>(null);
+	let simWorker: Worker | null = null;
 
 	const last = $derived(bundle ? bundle.steps.length - 1 : 0);
 	const current = $derived(bundle ? bundle.steps[step] : null);
@@ -47,8 +51,18 @@
 			else error = 'The local game is no longer in memory. Open its replay again from the game.';
 		} else if (ref) {
 			void fetchRef(ref);
+		} else {
+			try {
+				const spec = specFromParams(page.url.searchParams);
+				if (spec) resimulate(spec);
+			} catch (e) {
+				error = e instanceof Error ? e.message : String(e);
+			}
 		}
-		return stop;
+		return () => {
+			stop();
+			simWorker?.terminate();
+		};
 	});
 
 	function show(b: ReplayBundle) {
@@ -56,6 +70,25 @@
 		bundle = b;
 		step = 0;
 		error = null;
+	}
+
+	/** Plays the bot game again in a worker; bots are seeded from the game seed, so it is the same game. */
+	function resimulate(spec: SimSpec) {
+		loading = true;
+		simWorker = new Worker(new URL('../../lib/replay/sim.worker.ts', import.meta.url), { type: 'module' });
+		simWorker.onmessage = (e: MessageEvent<{ result?: unknown; error?: string }>) => {
+			loading = false;
+			simWorker?.terminate();
+			simWorker = null;
+			try {
+				if (e.data.error) throw new Error(e.data.error);
+				show(parseBundle(JSON.stringify(e.data.result)));
+				simulated = spec;
+			} catch (err) {
+				error = err instanceof Error ? err.message : String(err);
+			}
+		};
+		simWorker.postMessage({ id: 0, spec, replay: true });
 	}
 
 	async function fetchRef(ref: string) {
@@ -110,6 +143,7 @@
 	function close() {
 		stop();
 		bundle = null;
+		simulated = null;
 	}
 
 	function onkey(e: KeyboardEvent) {
@@ -140,7 +174,9 @@
 			Step through a game move by move, with the decks revealed once it is over and the reasoning of
 			any bot that played. Open one from the end of a game, or load a replay file.
 		</p>
-		{#if loading}<p class="muted"><Icon name="hourglass" size={16} /> Loading the replay…</p>{/if}
+		{#if loading}<p class="muted" data-testid="replay-loading">
+				<Icon name="hourglass" size={16} /> Loading the replay…
+			</p>{/if}
 		{#if error}<p class="error" role="alert">{error}</p>{/if}
 		<label class="field">
 			Replay file (.json)
@@ -157,6 +193,11 @@
 				{b.header.config.difficulty} · {b.header.seats.length} players · engine {b.engine_build}
 				{#if !b.revealed}· deck order hidden until the game ends{/if}
 			</span>
+			{#if simulated}
+				<span class="muted small" data-testid="replay-sim-seed">
+					Simulated · seed <code class="seed">{simulated.seed}</code> · <a href="/simulate">Simulator</a>
+				</span>
+			{/if}
 			<span class="grow"></span>
 			<button type="button" class="btn small ghost" onclick={() => downloadBundle(b)}>Export</button>
 			<button type="button" class="btn small ghost" onclick={close}>Close</button>
@@ -285,6 +326,10 @@
 
 	.grow {
 		flex: 1;
+	}
+
+	.seed {
+		word-break: break-all;
 	}
 
 	.bar input[type='range'] {
