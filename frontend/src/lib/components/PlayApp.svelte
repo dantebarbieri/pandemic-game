@@ -16,7 +16,6 @@
 		type RoomInfoResponse
 	} from '#lib/play/rest-client.ts';
 	import { accounts } from '#lib/play/accounts.svelte.ts';
-	import { AccountChip, SignInDialog } from '@danteb/accounts-svelte';
 	import { seatName } from '#lib/play/seating.ts';
 	import {
 		cleanName,
@@ -72,7 +71,6 @@
 	let confirm = $state<Confirm | null>(null);
 	let infoSeq = 0;
 	let rated = $state(false);
-	let signInOpen = $state(false);
 	/** Seats the signed-in account holds, possibly opened on another device. */
 	let mine = $state<MyRoom[]>([]);
 
@@ -376,10 +374,6 @@
 			</p>
 
 			{#if accounts.client}
-				<div class="account" data-testid="account">
-					<AccountChip client={accounts.client} onSignIn={() => (signInOpen = true)} />
-					<SignInDialog client={accounts.client} bind:open={signInOpen} />
-				</div>
 				{#if mine.length > 0}
 					<ul class="mine" aria-label="Your rooms" data-testid="my-rooms">
 						{#each mine as room (room.room_code)}
@@ -873,10 +867,6 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.4rem;
-	}
-
-	.account {
-		margin-top: 0.6rem;
 	}
 
 	.mine {

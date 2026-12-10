@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const DEFAULT_REV = '5f7fc296a6e68623dd903b05ce1fc00abdc0505a';
+const DEFAULT_REV = '046033f3fc8c4b7a8640135770fc732cda00c2ff';
 const rev = process.argv[2] ?? DEFAULT_REV;
 if (!/^[0-9a-f]{40}$/.test(rev)) throw new Error(`pin a full commit SHA, not ${rev}`);
 
@@ -31,7 +31,7 @@ try {
 
 	rmSync(vendor, { recursive: true, force: true });
 	mkdirSync(vendor);
-	for (const pkg of ['client', 'svelte']) {
+	for (const pkg of ['client']) {
 		const dir = join(work, 'packages', pkg);
 		run('pnpm', ['pack', '--pack-destination', vendor], dir);
 	}

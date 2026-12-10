@@ -9,6 +9,7 @@
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import Logo from '#lib/components/ui/Logo.svelte';
 	import type { IconName } from '#lib/art/icons.ts';
+	import AccountHeader from '#lib/components/AccountHeader.svelte';
 	import { motion, type MotionPref } from '#lib/motion.svelte.ts';
 	import { connectivity } from '#lib/play/connectivity.svelte.ts';
 	import { installPrompt } from '#lib/pwa/install.svelte.ts';
@@ -118,6 +119,7 @@
 				{/each}
 			</select>
 		</span>
+		<div class="acct"><AccountHeader /></div>
 	</header>
 	<OfflineBanner />
 
@@ -192,7 +194,8 @@
 		grid-template-columns: auto 1fr auto;
 		grid-template-areas:
 			'brand . theme'
-			'nav . motion';
+			'nav . motion'
+			'acct acct acct';
 		align-items: center;
 		gap: 0.3rem 0.8rem;
 		padding: calc(0.5rem + env(safe-area-inset-top, 0px)) calc(0.9rem + env(safe-area-inset-right, 0px))
@@ -273,7 +276,8 @@
 			grid-template-columns: minmax(0, 1fr) auto;
 			grid-template-areas:
 				'brand theme'
-				'nav motion';
+				'nav motion'
+				'acct acct';
 			column-gap: 0.5rem;
 			padding-inline: calc(0.7rem + env(safe-area-inset-left, 0px)) calc(0.7rem + env(safe-area-inset-right, 0px));
 		}
@@ -381,6 +385,15 @@
 		color: var(--fg);
 	}
 
+	.acct {
+		grid-area: acct;
+		min-width: 0;
+	}
+
+	.acct:empty {
+		display: none;
+	}
+
 	main {
 		flex: 1;
 		width: 100%;
@@ -451,8 +464,10 @@
 
 	@media (min-width: 960px) {
 		.nav {
-			grid-template-columns: auto auto 1fr auto auto;
-			grid-template-areas: 'brand nav . theme motion';
+			grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+			grid-template-areas:
+				'brand nav . theme motion'
+				'acct acct acct acct acct';
 			gap: 0.4rem 1.2rem;
 			padding: calc(0.55rem + env(safe-area-inset-top, 0px)) calc(1.2rem + env(safe-area-inset-right, 0px))
 				0.55rem calc(1.2rem + env(safe-area-inset-left, 0px));
