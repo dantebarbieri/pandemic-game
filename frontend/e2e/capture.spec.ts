@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
 import { DEVICES, type DeviceName } from './devices';
+import { stubMeta } from './fixtures';
 import {
 	finishTurn,
 	labRoot,
@@ -91,6 +92,7 @@ for (const device of ['desktop', 'mobile'] as const) {
 	test(`screenshots (${device})`, async ({ browser, baseURL }) => {
 		test.setTimeout(240_000);
 		const context = await browser.newContext({ ...browserOptions, baseURL });
+		await stubMeta(context);
 		const page = await context.newPage();
 		const errors: string[] = [];
 		page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
@@ -167,6 +169,7 @@ for (const device of ['desktop', 'mobile'] as const) {
 	test(`projection screenshots (${device})`, async ({ browser, baseURL }) => {
 		test.setTimeout(240_000);
 		const context = await browser.newContext({ ...browserOptions, baseURL });
+		await stubMeta(context);
 		const page = await context.newPage();
 		const errors: string[] = [];
 		page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
@@ -226,6 +229,7 @@ for (const device of ['desktop', 'mobile'] as const) {
 			baseURL,
 			recordVideo: { dir: testInfo.outputPath('video'), size: VIDEO_SIZE[device] }
 		});
+		await stubMeta(context);
 		const page = await context.newPage();
 		const errors: string[] = [];
 		page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
@@ -278,6 +282,7 @@ for (const device of ['desktop', 'mobile'] as const) {
 			baseURL,
 			recordVideo: { dir: testInfo.outputPath('video'), size: VIDEO_SIZE[device] }
 		});
+		await stubMeta(context);
 		const page = await context.newPage();
 		const errors: string[] = [];
 		page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));

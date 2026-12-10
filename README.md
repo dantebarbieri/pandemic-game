@@ -61,8 +61,8 @@ docker compose up -d --build
 | `STATE_DIR` | – | Required with accounts: it also holds the match ledger and outbox. |
 | `PANDEMIC_RATED_ROOMS` | off | `1` lets full accounts create rated (team-vs-game) rooms. |
 
-The frontend's accounts packages (`@danteb/accounts-client`, `@danteb/accounts-svelte`) are not on
-npm. They are built from a pinned commit of `dantebarbieri/game-accounts` and committed as tarballs
+The frontend's accounts package (`@danteb/accounts-client`, including the `<accounts-header>`
+widget every page shows at the top) is not on npm. They are built from a pinned commit of `dantebarbieri/game-accounts` and committed as a tarball
 in `frontend/vendor/`; `node frontend/scripts/vendor-accounts.mjs <sha>` rebuilds them for a new pin
 (then `pnpm install` and commit). The Rust crate is a Cargo git dependency pinned to the same commit.
 

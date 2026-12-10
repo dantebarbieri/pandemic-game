@@ -87,6 +87,29 @@ for (const size of SIZES) {
 			await noSidewaysScroll(page);
 		});
 
+		test('the account header fits next to the nav', async ({ page }) => {
+			await page.route('**/api/meta', (route) =>
+				route.fulfill({
+					json: {
+						min_players: 2,
+						max_players: 4,
+						difficulties: ['Introductory'],
+						accounts: { public_url: 'https://accounts.test', rated_rooms: false }
+					}
+				})
+			);
+			await page.route('https://accounts.test/**', (route) =>
+				route.fulfill({ contentType: 'text/html', body: '<!doctype html>' })
+			);
+			for (const path of ['/', '/play', '/replay']) {
+				await page.goto(path);
+				const header = page.locator('header.nav accounts-header');
+				await expect(header).toBeVisible();
+				await expect(header.getByText('Sign in', { exact: true })).toBeAttached();
+				await noSidewaysScroll(page);
+			}
+		});
+
 		test('local setup fits and its start button is tappable', async ({ page }) => {
 			await page.goto('/');
 			await page.getByRole('link', { name: /local pass-and-play/i }).click();
