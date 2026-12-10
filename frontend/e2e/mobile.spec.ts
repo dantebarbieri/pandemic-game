@@ -6,6 +6,8 @@ import { activeAnimations, setMotion, startLocalGame } from './helpers';
 // actions. Runs in the `phones` project with touch emulation at several real phone sizes.
 
 const SIZES = [
+	{ name: '320x568', width: 320, height: 568 },
+	{ name: '375x667', width: 375, height: 667 },
 	{ name: '360x740', width: 360, height: 740 },
 	{ name: '390x844', width: 390, height: 844 },
 	{ name: '412x915', width: 412, height: 915 },
@@ -16,11 +18,11 @@ const SIZES = [
 const MIN_TARGET = 40;
 
 async function noSidewaysScroll(page: Page) {
-	const { scrollWidth, innerWidth } = await page.evaluate(() => ({
-		scrollWidth: document.documentElement.scrollWidth,
-		innerWidth: window.innerWidth
-	}));
-	expect(scrollWidth, 'document is wider than the viewport').toBeLessThanOrEqual(innerWidth);
+	// Compare with the configured width: with touch emulation the layout viewport (and so
+	// innerWidth) grows to fit content that is too wide, which would hide the overflow.
+	const width = page.viewportSize()!.width;
+	const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+	expect(scrollWidth, 'document is wider than the viewport').toBeLessThanOrEqual(width);
 }
 
 /** Interactive controls that are on screen and too small to hit with a finger. */
@@ -70,6 +72,19 @@ for (const size of SIZES) {
 				await noSidewaysScroll(page);
 				expect(await smallTargets(page), `small targets on ${path}`).toEqual([]);
 			}
+		});
+
+		test('replays, the simulator and the room lobby fit the screen', async ({ page }) => {
+			for (const path of ['/replay', '/simulate', '/lab?scene=lobby']) {
+				await page.goto(path);
+				await expect(page.locator('main')).toBeVisible();
+				await page.waitForLoadState('networkidle');
+				await noSidewaysScroll(page);
+			}
+			await page.goto('/replay');
+			await page.getByTestId('replay-file').setInputFiles('fixtures/replays/2/heuristic-2p-introductory.json');
+			await expect(page.getByRole('region', { name: 'Replay controls' })).toBeVisible();
+			await noSidewaysScroll(page);
 		});
 
 		test('local setup fits and its start button is tappable', async ({ page }) => {

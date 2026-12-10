@@ -503,6 +503,8 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.5rem;
+		min-width: 0;
+		max-width: 100%;
 	}
 
 	.main,

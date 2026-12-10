@@ -1013,6 +1013,8 @@
 
 	.seat {
 		flex: 1 1 14rem;
+		min-width: 0;
+		max-width: 100%;
 		display: inline-flex;
 		align-items: center;
 		gap: 0.4rem;

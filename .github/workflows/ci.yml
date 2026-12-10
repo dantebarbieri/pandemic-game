@@ -61,6 +61,11 @@ jobs:
       - name: Replay check (committed fixtures)
         run: pnpm replay-check
         working-directory: frontend
+      - name: Phone-size layout checks (no sideways scroll, touch targets)
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          pnpm exec playwright test --project=phones
+        working-directory: frontend
 
   docker:
     runs-on: ubuntu-latest
