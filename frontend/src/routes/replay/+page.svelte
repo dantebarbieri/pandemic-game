@@ -245,8 +245,13 @@
 		margin: 1rem auto;
 		padding: 1.4rem;
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0.8rem;
 		border-radius: var(--radius-lg);
+	}
+
+	.intro input[type='file'] {
+		max-width: 100%;
 	}
 
 	h1,

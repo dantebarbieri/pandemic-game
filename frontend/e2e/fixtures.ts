@@ -12,6 +12,14 @@ const isHmrRequest = (url: string) => /[?&]t=\d+/.test(url) || url.includes('/.s
 export const test = base.extend<{ browserErrors: string[] }>({
 	browserErrors: [
 		async ({ page }, use) => {
+			// No game server runs under the e2e dev server. Every page asks `/api/meta` whether
+			// shared accounts are on, so answer as a server without them. Specs that fake a server
+			// register their own route, which takes precedence.
+			await page.route('**/api/meta', (route) =>
+				route.fulfill({
+					json: { min_players: 2, max_players: 4, difficulties: ['Introductory', 'Standard', 'Heroic'] }
+				})
+			);
 			const errors: string[] = [];
 			page.on('pageerror', (e) => {
 				if (!HMR_NOISE.some((re) => re.test(e.message))) errors.push(`pageerror: ${e.message}`);

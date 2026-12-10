@@ -270,8 +270,24 @@
 		}
 
 		.nav {
+			grid-template-columns: minmax(0, 1fr) auto;
+			grid-template-areas:
+				'brand theme'
+				'nav motion';
 			column-gap: 0.5rem;
 			padding-inline: calc(0.7rem + env(safe-area-inset-left, 0px)) calc(0.7rem + env(safe-area-inset-right, 0px));
+		}
+
+		/* Four links and the motion menu don't fit one row on a small phone: wrap rather than
+		   widen the page. */
+		nav {
+			flex-wrap: wrap;
+			min-width: 0;
+			gap: 0;
+		}
+
+		nav a {
+			padding-inline: 0.6rem !important;
 		}
 
 		.word {
