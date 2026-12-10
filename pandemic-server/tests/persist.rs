@@ -289,6 +289,12 @@ async fn a_restart_resumes_live_games_and_old_tokens_reconnect() {
     assert!(snapshot(&server, &code).await.rev > before.rev);
 }
 
+/// A second connection to the server's log, to damage it behind its back.
+async fn open_db(dir: &std::path::Path) -> sqlx::SqlitePool {
+    let options = sqlx::sqlite::SqliteConnectOptions::new().filename(dir.join("game.db"));
+    sqlx::SqlitePool::connect_with(options).await.unwrap()
+}
+
 #[tokio::test]
 async fn a_tampered_log_is_not_resumed() {
     let dir = tempfile::tempdir().unwrap();
@@ -299,14 +305,16 @@ async fn a_tampered_log_is_not_resumed() {
     drop(clients);
     drop(server);
 
-    let db = rusqlite::Connection::open(dir.path().join("game.db")).unwrap();
-    db.execute(
-        "UPDATE game_actions SET state_hash = '0000000000000000'
-         WHERE game_id = ?1 AND idx = (SELECT MAX(idx) FROM game_actions WHERE game_id = ?1)",
-        [&game_id],
+    let db = open_db(dir.path()).await;
+    sqlx::query(
+        "UPDATE game_actions SET body = json_set(body, '$.state_hash', '0000000000000000')
+         WHERE local_ref = ?1 AND idx = (SELECT MAX(idx) FROM game_actions WHERE local_ref = ?1)",
     )
+    .bind(&game_id)
+    .execute(&db)
+    .await
     .unwrap();
-    drop(db);
+    db.close().await;
 
     let server = server_on(dir.path()).await;
     assert!(server.state.lobby.get_room(&code).is_none());
@@ -324,9 +332,12 @@ async fn an_action_that_cannot_be_logged_is_not_applied() {
     let (code, mut clients, _) = room_with(&server, 2, 0).await;
     let before = snapshot(&server, &code).await;
 
-    let db = rusqlite::Connection::open(dir.path().join("game.db")).unwrap();
-    db.execute_batch("DROP TABLE game_actions").unwrap();
-    drop(db);
+    let db = open_db(dir.path()).await;
+    sqlx::query("DROP TABLE game_actions")
+        .execute(&db)
+        .await
+        .unwrap();
+    db.close().await;
 
     let (seat, action) = {
         let room = server.state.lobby.get_room(&code).unwrap();

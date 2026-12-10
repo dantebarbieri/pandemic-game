@@ -1,9 +1,12 @@
 //! Multiplayer server for online Pandemic: REST for lobby management and a
 //! WebSocket per player for everything that happens inside a room.
 
+pub mod accounts;
+pub mod admin;
 pub mod bots;
 pub mod lobby;
 pub mod messages;
+pub mod quiesce;
 pub mod room;
 pub mod session;
 pub mod store;
@@ -13,7 +16,7 @@ use std::sync::Arc;
 
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::{DefaultBodyLimit, Path, Query, State, WebSocketUpgrade};
-use axum::http::{HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -25,10 +28,11 @@ use tower_http::cors::CorsLayer;
 
 use crate::lobby::{Lobby, LobbyError};
 use crate::messages::{
-    BotInfo, CreateRoomRequest, CreateRoomResponse, JoinRoomRequest, JoinRoomResponse,
-    MetaResponse, RoomInfoResponse, SpectateRoomRequest, SpectateRoomResponse,
+    AccountsMeta, BotInfo, CreateRoomRequest, CreateRoomResponse, JoinRoomRequest,
+    JoinRoomResponse, MetaResponse, MyRoom, RoomInfoResponse, SpectateRoomRequest,
+    SpectateRoomResponse,
 };
-use crate::room::{MAX_PLAYERS, MIN_PLAYERS};
+use crate::room::{Identity, MAX_PLAYERS, MIN_PLAYERS};
 
 pub struct AppStateInner {
     pub lobby: Lobby,
@@ -47,6 +51,7 @@ pub fn build_app(state: AppState, cors_origin: Option<HeaderValue>) -> Router {
         .route("/rooms/{code}/spectate", post(spectate_room))
         .route("/rooms/{code}/ws", get(ws_upgrade))
         .route("/replays/{local_ref}", get(get_replay))
+        .route("/me/rooms", get(my_rooms))
         .route("/meta", get(meta))
         .route("/health", get(health));
 
@@ -61,7 +66,7 @@ pub fn build_app(state: AppState, cors_origin: Option<HeaderValue>) -> Router {
             CorsLayer::new()
                 .allow_origin(origin)
                 .allow_methods([Method::GET, Method::POST])
-                .allow_headers([header::CONTENT_TYPE]),
+                .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION]),
         );
     }
     app
@@ -120,8 +125,90 @@ async fn get_replay(State(state): State<AppState>, Path(local_ref): Path<String>
         .into_response()
 }
 
-async fn meta() -> Json<MetaResponse> {
+/// The signed-in caller, from an optional `Authorization: Bearer` header.
+/// Without accounts configured the header is ignored, as before.
+fn caller(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Option<game_accounts::Player>, LobbyError> {
+    let Some(accounts) = &state.lobby.services.accounts else {
+        return Ok(None);
+    };
+    let Some(value) = headers.get(header::AUTHORIZATION) else {
+        return Ok(None);
+    };
+    let token = value
+        .to_str()
+        .ok()
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .ok_or(LobbyError::Unauthorized)?;
+    accounts
+        .verify(token)
+        .map(Some)
+        .map_err(|_| LobbyError::Unauthorized)
+}
+
+/// The display name and identity to use for a REST lobby call.
+fn who_is_calling(
+    state: &AppState,
+    headers: &HeaderMap,
+    player_name: &str,
+) -> Result<(String, Option<Identity>), LobbyError> {
+    Ok(match caller(state, headers)? {
+        Some(player) => {
+            let name = if player_name.trim().is_empty() {
+                player.name.clone()
+            } else {
+                player_name.to_string()
+            };
+            (
+                name,
+                Some(Identity {
+                    account_id: player.id,
+                    guest: player.guest,
+                }),
+            )
+        }
+        None => (player_name.to_string(), None),
+    })
+}
+
+async fn my_rooms(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<MyRoom>>, LobbyError> {
+    let player = caller(&state, &headers)?.ok_or(LobbyError::Unauthorized)?;
+    Ok(Json(
+        state
+            .lobby
+            .rooms_of(player.id)
+            .await
+            .into_iter()
+            .map(|r| MyRoom {
+                room_code: r.code,
+                session_token: r.session_token,
+                phase: r.phase,
+                spectator: r.spectator,
+                rated: r.rated,
+            })
+            .collect(),
+    ))
+}
+
+async fn meta(State(state): State<AppState>) -> Json<MetaResponse> {
+    let accounts = state
+        .lobby
+        .services
+        .accounts
+        .as_ref()
+        .map(|a| AccountsMeta {
+            public_url: a.public_url.clone(),
+            rated_rooms: a.rated_rooms,
+        });
     Json(MetaResponse {
+        accounts,
         min_players: MIN_PLAYERS,
         max_players: MAX_PLAYERS,
         difficulties: vec![
@@ -145,9 +232,12 @@ async fn meta() -> Json<MetaResponse> {
 
 async fn create_room(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<CreateRoomRequest>,
 ) -> Result<Json<CreateRoomResponse>, LobbyError> {
-    let (room_code, token, player_index) = state.lobby.create_room(&req.player_name)?;
+    let (name, identity) = who_is_calling(&state, &headers, &req.player_name)?;
+    let (room_code, token, player_index) =
+        state.lobby.create_room_as(&name, identity, req.rated)?;
     schedule_initial_reap(&state, &room_code, false);
     Ok(Json(CreateRoomResponse {
         room_code,
@@ -168,15 +258,18 @@ async fn get_room_info(
         max_players: MAX_PLAYERS,
         difficulty: room.difficulty,
         phase: room.phase,
+        rated: room.rated,
     }))
 }
 
 async fn join_room(
     State(state): State<AppState>,
     Path(code): Path<String>,
+    headers: HeaderMap,
     Json(req): Json<JoinRoomRequest>,
 ) -> Result<Json<JoinRoomResponse>, LobbyError> {
-    let (token, player_index) = state.lobby.join_room(&code, &req.player_name).await?;
+    let (name, identity) = who_is_calling(&state, &headers, &req.player_name)?;
+    let (token, player_index) = state.lobby.join_room_as(&code, &name, identity).await?;
     schedule_initial_reap(&state, &code, false);
     Ok(Json(JoinRoomResponse {
         session_token: token.to_string(),
@@ -187,9 +280,11 @@ async fn join_room(
 async fn spectate_room(
     State(state): State<AppState>,
     Path(code): Path<String>,
+    headers: HeaderMap,
     Json(req): Json<SpectateRoomRequest>,
 ) -> Result<Json<SpectateRoomResponse>, LobbyError> {
-    let (token, spectator_index) = state.lobby.spectate_room(&code, &req.player_name).await?;
+    let (name, identity) = who_is_calling(&state, &headers, &req.player_name)?;
+    let (token, spectator_index) = state.lobby.spectate_room_as(&code, &name, identity).await?;
     schedule_initial_reap(&state, &code, true);
     Ok(Json(SpectateRoomResponse {
         session_token: token.to_string(),
@@ -228,6 +323,18 @@ async fn ws_upgrade(
         return LobbyError::NotFound.into_response();
     };
     let Some(token) = query.token.filter(|t| !t.is_empty()) else {
+        // Signed-in clients send no token and authenticate with a Hello frame.
+        if let Some(accounts) = state.lobby.services.accounts.clone() {
+            return match ws {
+                Ok(ws) => ws
+                    .max_message_size(MAX_WS_MESSAGE_BYTES)
+                    .max_frame_size(MAX_WS_MESSAGE_BYTES)
+                    .on_upgrade(move |socket| {
+                        ws::handle_hello_socket(socket, state, room, accounts)
+                    }),
+                Err(rejection) => rejection.into_response(),
+            };
+        }
         return (StatusCode::UNAUTHORIZED, "Missing session token").into_response();
     };
     let Some(session) = state.lobby.get_session(&token) else {

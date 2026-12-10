@@ -4,9 +4,11 @@ use std::time::Duration;
 
 use axum::http::HeaderValue;
 use clap::Parser;
+use pandemic_server::accounts::Accounts;
 use pandemic_server::lobby::Lobby;
+use pandemic_server::room::Services;
 use pandemic_server::store::Store;
-use pandemic_server::{AppStateInner, build_app, resume_games};
+use pandemic_server::{AppStateInner, admin, build_app, resume_games};
 use tracing_subscriber::EnvFilter;
 
 const MAX_ROOMS: usize = 100;
@@ -33,6 +35,11 @@ struct Args {
     /// memory only, so a restart ends them.
     #[arg(long, env = "STATE_DIR")]
     state_dir: Option<PathBuf>,
+
+    /// Loopback address of the deploy admin listener (`game-admin`). Empty
+    /// or "none" disables it. Never publish this port.
+    #[arg(long, env = "PANDEMIC_ADMIN_ADDR", default_value = admin::DEFAULT_ADDR)]
+    admin_addr: String,
 }
 
 fn parse_cors_origin(raw: &str) -> Result<Option<HeaderValue>, String> {
@@ -77,12 +84,42 @@ async fn main() {
         None => None,
     };
 
+    let accounts = match Accounts::from_env(store.as_deref()).await {
+        Ok(Some(accounts)) => {
+            tracing::info!("accounts: {}", accounts.public_url);
+            Some(accounts)
+        }
+        Ok(None) => None,
+        Err(e) => {
+            eprintln!("cannot connect to accounts: {e}");
+            std::process::exit(1);
+        }
+    };
+    let services = Services {
+        accounts: accounts.clone(),
+        ..Services::default()
+    };
+
     let state = Arc::new(AppStateInner {
-        lobby: Lobby::new(MAX_ROOMS).with_store(store),
+        lobby: Lobby::new(MAX_ROOMS)
+            .with_store(store)
+            .with_services(services),
     });
     let resumed = resume_games(&state).await;
     if resumed > 0 {
         tracing::info!("resumed {resumed} game(s)");
+    }
+    if let Some(accounts) = &accounts {
+        accounts.start().await;
+    }
+
+    let admin_addr = args.admin_addr.trim();
+    if !admin_addr.is_empty()
+        && !admin_addr.eq_ignore_ascii_case("none")
+        && let Err(e) = admin::serve(state.clone(), admin_addr).await
+    {
+        eprintln!("failed to bind the admin listener {admin_addr}: {e}");
+        std::process::exit(1);
     }
 
     let cleanup_state = state.clone();
@@ -120,6 +157,9 @@ async fn main() {
     {
         eprintln!("server error: {e}");
         std::process::exit(1);
+    }
+    if let Some(accounts) = &accounts {
+        accounts.shutdown().await;
     }
 }
 

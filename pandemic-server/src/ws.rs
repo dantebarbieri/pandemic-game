@@ -1,11 +1,17 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
+use game_accounts::auth::REVOKED_CLOSE_CODE;
+use game_accounts::client::unix_now;
+use game_accounts::{EventEnvelope, HelloAuth, Player, TokenVerifier};
+use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::mpsc;
 
 use crate::AppState;
+use crate::accounts::Accounts;
 use crate::messages::{ClientMessage, ServerMessage};
 use crate::room::{RoomError, SharedRoom, Who};
 
@@ -17,8 +23,96 @@ type WsSink = SplitSink<WebSocket, Message>;
 /// Serve one authenticated socket until it closes or is replaced by a newer
 /// socket for the same token.
 pub async fn handle_socket(socket: WebSocket, state: AppState, room: SharedRoom, token: String) {
+    let (ws_tx, ws_rx) = socket.split();
+    serve(ws_tx, ws_rx, state, room, token, None).await;
+}
+
+/// A socket that signs in with a `Hello` frame instead of a session token:
+/// the account must already hold a place in the room (join over REST first).
+pub async fn handle_hello_socket(
+    socket: WebSocket,
+    state: AppState,
+    room: SharedRoom,
+    accounts: Arc<Accounts>,
+) {
     let (mut ws_tx, mut ws_rx) = socket.split();
+    let mut hello = HelloAuth::new(std::time::Instant::now());
+    let first_frame = async {
+        loop {
+            match ws_rx.next().await {
+                Some(Ok(Message::Text(text))) => return Some(text.to_string()),
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                _ => return None,
+            }
+        }
+    };
+    let player = match hello
+        .wait(first_frame, accounts.client.verifier(), unix_now())
+        .await
+    {
+        Ok(player) => player,
+        Err(e) => {
+            send_msg(
+                &mut ws_tx,
+                &ServerMessage::Error {
+                    code: "Unauthorized".to_string(),
+                    message: e.to_string(),
+                    retry_after_ms: None,
+                },
+            )
+            .await;
+            close_with(&mut ws_tx, REVOKED_CLOSE_CODE, "Sign in again").await;
+            return;
+        }
+    };
+    let seat = room.lock().await.token_of_account(player.id);
+    let Some((who, token)) = seat else {
+        send_msg(
+            &mut ws_tx,
+            &ServerMessage::Kicked {
+                reason: "This account has no place in this room".to_string(),
+            },
+        )
+        .await;
+        let _ = ws_tx.close().await;
+        return;
+    };
+    let welcome = match who {
+        Who::Player(slot) => ServerMessage::Welcome {
+            player_index: Some(slot),
+            spectator_index: None,
+        },
+        Who::Spectator(idx) => ServerMessage::Welcome {
+            player_index: None,
+            spectator_index: Some(idx),
+        },
+    };
+    if !send_msg(&mut ws_tx, &welcome).await {
+        return;
+    }
+    serve(ws_tx, ws_rx, state, room, token, Some((accounts, player))).await;
+}
+
+/// The next accounts event, or never without a signed-in player.
+async fn next_event(
+    events: &mut Option<broadcast::Receiver<EventEnvelope>>,
+) -> Result<EventEnvelope, RecvError> {
+    match events {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn serve(
+    mut ws_tx: WsSink,
+    mut ws_rx: SplitStream<WebSocket>,
+    state: AppState,
+    room: SharedRoom,
+    token: String,
+    signed_in: Option<(Arc<Accounts>, Player)>,
+) {
     let (tx, mut rx) = mpsc::unbounded_channel();
+    let mut events = signed_in.as_ref().map(|(a, _)| a.client.events());
 
     let attached = room.lock().await.attach(&token, tx);
     let Some((_, conn_id)) = attached else {
@@ -48,6 +142,24 @@ pub async fn handle_socket(socket: WebSocket, state: AppState, room: SharedRoom,
             _ = shutdown.changed() => {
                 close_for_restart(&mut ws_tx, &mut ws_rx).await;
                 break;
+            }
+            event = next_event(&mut events) => {
+                let Some((accounts, player)) = &signed_in else { continue };
+                let now = unix_now();
+                let revoked = match event {
+                    Ok(env) => TokenVerifier::closes_player(&env.event, player, now),
+                    Err(RecvError::Lagged(_)) => {
+                        !accounts.client.verifier().admitted_player_allowed(player, now)
+                    }
+                    Err(RecvError::Closed) => {
+                        events = None;
+                        false
+                    }
+                };
+                if revoked {
+                    close_with(&mut ws_tx, REVOKED_CLOSE_CODE, "Signed out").await;
+                    break;
+                }
             }
             incoming = ws_rx.next() => match incoming {
                 Some(Ok(Message::Text(text))) => {
@@ -164,7 +276,17 @@ fn error_msg(e: RoomError) -> ServerMessage {
     ServerMessage::Error {
         code: e.code.to_string(),
         message: e.message,
+        retry_after_ms: e.retry_after_ms,
     }
+}
+
+async fn close_with(ws_tx: &mut WsSink, code: u16, reason: &str) {
+    let _ = ws_tx
+        .send(Message::Close(Some(CloseFrame {
+            code,
+            reason: reason.to_string().into(),
+        })))
+        .await;
 }
 
 /// Run `Room::reap` once `delay` has passed, dropping the sessions it releases.

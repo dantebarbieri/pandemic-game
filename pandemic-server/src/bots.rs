@@ -57,6 +57,12 @@ async fn drive(shared: SharedRoom) {
         };
         match result {
             Ok(()) => failures = 0,
+            // Deploy pause: wait it out without counting a failure.
+            Err(e) if e.code == "paused" => {
+                drop(room);
+                let wait = e.retry_after_ms.unwrap_or(1000);
+                tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+            }
             Err(e) => {
                 failures += 1;
                 tracing::warn!("room {}: bot in seat {seat} failed: {e}", room.code);
