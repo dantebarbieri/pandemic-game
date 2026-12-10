@@ -888,7 +888,10 @@ impl Room {
                 .position(Option::is_none)
                 .ok_or_else(|| RoomError::new("RoomFull", "All slots are taken"))?,
         };
-        let base = strategy.account_name().unwrap_or(strategy.label()).to_string();
+        let base = strategy
+            .account_name()
+            .unwrap_or(strategy.label())
+            .to_string();
         let mut name = base.clone();
         let mut n = 2;
         while self.name_taken(&name) {
@@ -933,11 +936,7 @@ impl Room {
     fn bot_seats(&self) -> Vec<bool> {
         self.game_slots
             .iter()
-            .map(|slot| {
-                self.slots[*slot]
-                    .as_ref()
-                    .is_some_and(|m| m.bot.is_some())
-            })
+            .map(|slot| self.slots[*slot].as_ref().is_some_and(|m| m.bot.is_some()))
             .collect()
     }
 
@@ -1083,7 +1082,10 @@ impl Room {
         annotation: Option<Annotation>,
     ) -> Result<(), RoomError> {
         let store = self.store.clone();
-        let game = self.game.as_mut().ok_or_else(|| RoomError::wrong_phase("No game in progress"))?;
+        let game = self
+            .game
+            .as_mut()
+            .ok_or_else(|| RoomError::wrong_phase("No game in progress"))?;
         let before = store.as_ref().map(|_| game.clone());
         let events = game.apply(actor, action.clone())?;
         self.annotations.push(annotation);

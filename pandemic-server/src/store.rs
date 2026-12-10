@@ -287,9 +287,7 @@ impl Store {
                     Ok(LoggedRow {
                         actor: actor as PlayerId,
                         action: serde_json::from_str(&action)?,
-                        annotation: annotation
-                            .map(|a| serde_json::from_str(&a))
-                            .transpose()?,
+                        annotation: annotation.map(|a| serde_json::from_str(&a)).transpose()?,
                         state_hash,
                     })
                 })

@@ -214,13 +214,18 @@ pub fn label(state: &GameState, actor: PlayerId, action: &PlayerAction) -> Strin
                     name(*to),
                     name(*discard)
                 ),
-                MoveKind::Join { to } => format!("{me} moves{pawn} to join a pawn in {}", name(*to)),
+                MoveKind::Join { to } => {
+                    format!("{me} moves{pawn} to join a pawn in {}", name(*to))
+                }
             }
         }
         PlayerAction::BuildStation { remove_from } => {
             let at = name(state.location(actor));
             match remove_from {
-                Some(r) => format!("{me} builds a station in {at}, moving the one in {}", name(*r)),
+                Some(r) => format!(
+                    "{me} builds a station in {at}, moving the one in {}",
+                    name(*r)
+                ),
                 None => format!("{me} builds a station in {at}"),
             }
         }
@@ -300,8 +305,13 @@ mod tests {
         partial.actions.truncate(10);
         let bundle = ReplayBundle::build(&partial, Vec::new(), &[]).unwrap();
         assert!(!bundle.revealed);
-        assert!(bundle.steps.iter().all(|s| s.view_after.player_deck.is_empty()
-            && s.view_after.infection_deck.is_empty()));
+        assert!(
+            bundle
+                .steps
+                .iter()
+                .all(|s| s.view_after.player_deck.is_empty()
+                    && s.view_after.infection_deck.is_empty())
+        );
     }
 
     #[test]

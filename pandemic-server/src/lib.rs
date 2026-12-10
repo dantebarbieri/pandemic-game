@@ -25,8 +25,8 @@ use tower_http::cors::CorsLayer;
 
 use crate::lobby::{Lobby, LobbyError};
 use crate::messages::{
-    BotInfo, CreateRoomRequest, CreateRoomResponse, JoinRoomRequest, JoinRoomResponse, MetaResponse,
-    RoomInfoResponse, SpectateRoomRequest, SpectateRoomResponse,
+    BotInfo, CreateRoomRequest, CreateRoomResponse, JoinRoomRequest, JoinRoomResponse,
+    MetaResponse, RoomInfoResponse, SpectateRoomRequest, SpectateRoomResponse,
 };
 use crate::room::{MAX_PLAYERS, MIN_PLAYERS};
 
@@ -84,9 +84,8 @@ pub async fn resume_games(state: &AppState) -> usize {
 /// A finished game's replay bundle (design doc §8.6). Games still in play are
 /// not found, so a bundle can never leak the decks of a live game.
 async fn get_replay(State(state): State<AppState>, Path(local_ref): Path<String>) -> Response {
-    let json_response = |body: Vec<u8>| {
-        ([(header::CONTENT_TYPE, "application/json")], body).into_response()
-    };
+    let json_response =
+        |body: Vec<u8>| ([(header::CONTENT_TYPE, "application/json")], body).into_response();
     if let Some(store) = &state.lobby.store {
         match store.replay(&local_ref) {
             Ok(Some(body)) => return json_response(body),
@@ -97,7 +96,12 @@ async fn get_replay(State(state): State<AppState>, Path(local_ref): Path<String>
             }
         }
     }
-    let rooms: Vec<_> = state.lobby.rooms.iter().map(|e| e.value().clone()).collect();
+    let rooms: Vec<_> = state
+        .lobby
+        .rooms
+        .iter()
+        .map(|e| e.value().clone())
+        .collect();
     for room in rooms {
         let room = room.lock().await;
         if room.game_id.as_deref() == Some(local_ref.as_str())
@@ -109,7 +113,11 @@ async fn get_replay(State(state): State<AppState>, Path(local_ref): Path<String>
             };
         }
     }
-    (StatusCode::NOT_FOUND, "No finished game with that reference").into_response()
+    (
+        StatusCode::NOT_FOUND,
+        "No finished game with that reference",
+    )
+        .into_response()
 }
 
 async fn meta() -> Json<MetaResponse> {

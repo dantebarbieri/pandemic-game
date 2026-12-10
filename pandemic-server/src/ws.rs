@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
-use futures::stream::SplitSink;
+use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
 
@@ -41,12 +41,12 @@ pub async fn handle_socket(socket: WebSocket, state: AppState, room: SharedRoom,
 
     loop {
         if restarting {
-            close_for_restart(&mut ws_tx).await;
+            close_for_restart(&mut ws_tx, &mut ws_rx).await;
             break;
         }
         tokio::select! {
             _ = shutdown.changed() => {
-                close_for_restart(&mut ws_tx).await;
+                close_for_restart(&mut ws_tx, &mut ws_rx).await;
                 break;
             }
             incoming = ws_rx.next() => match incoming {
@@ -183,7 +183,7 @@ pub fn schedule_reap(state: &AppState, room: &SharedRoom, delay: Duration) {
 /// Close code 1012 "Service Restart": clients reconnect once the server is back.
 pub const CLOSE_RESTART: u16 = 1012;
 
-async fn close_for_restart(ws_tx: &mut WsSink) {
+async fn close_for_restart(ws_tx: &mut WsSink, ws_rx: &mut SplitStream<WebSocket>) {
     let reason = "Server updating".to_string();
     send_msg(
         ws_tx,
@@ -198,7 +198,19 @@ async fn close_for_restart(ws_tx: &mut WsSink) {
             reason: reason.into(),
         })))
         .await;
+    // Finish the closing handshake: closing with unread input resets the
+    // connection, and a reset can drop the frames above before the client reads them.
+    let _ = tokio::time::timeout(CLOSE_HANDSHAKE, async {
+        while let Some(Ok(msg)) = ws_rx.next().await {
+            if matches!(msg, Message::Close(_)) {
+                break;
+            }
+        }
+    })
+    .await;
 }
+
+const CLOSE_HANDSHAKE: Duration = Duration::from_millis(400);
 
 async fn send_msg(ws_tx: &mut WsSink, msg: &ServerMessage) -> bool {
     match serde_json::to_string(msg) {
