@@ -30,7 +30,7 @@ fn playout(players: usize, difficulty: Difficulty, seed: u64, max_steps: usize) 
             "no legal action while waiting for {waiting:?}"
         );
 
-        // Favour progress: cures and treating over wandering and idling.
+        // Favor progress: cures and treating over wandering and idling.
         let weights: Vec<usize> = options
             .iter()
             .map(|(_, a)| match a {

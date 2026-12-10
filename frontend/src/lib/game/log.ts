@@ -124,6 +124,7 @@ export function describeEvent(ev: GameEvent, ctx: LogContext): LogLine {
 			return { text: 'The request is approved.', tone: 'info' };
 		case 'RequestDeclined':
 			return { text: 'The request is declined.', tone: 'warn' };
+		case 'RequestCanceled':
 		case 'RequestCancelled':
 			return { text: 'The request is withdrawn.', tone: 'info' };
 		case 'Skipped':

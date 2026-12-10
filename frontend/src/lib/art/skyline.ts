@@ -1,4 +1,4 @@
-// Deterministic skyline silhouettes for city cards. Each disease colour gets its own building
+// Deterministic skyline silhouettes for city cards. Each disease color gets its own building
 // vocabulary (towers, domes, minarets, stepped roofs) so the four regions read apart at a glance.
 
 import type { MarkerShape } from '#lib/game/info.ts';

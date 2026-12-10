@@ -6,7 +6,7 @@
 //! pandemic-calibrate check FILE [--engine-build ID]
 //! ```
 //!
-//! Build with `--profile calibrate`: the release profile optimises for size.
+//! Build with `--profile calibrate`: the release profile optimizes for size.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};

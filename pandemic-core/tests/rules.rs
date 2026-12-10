@@ -220,9 +220,9 @@ fn cards_are_drawn_one_at_a_time() {
 // ----- Quarantine Specialist and Medic --------------------------------------
 
 #[test]
-fn quarantine_specialist_blocks_her_city_and_its_neighbours() {
+fn quarantine_specialist_blocks_her_city_and_its_neighbors() {
     let mut s = blank(&[Role::QuarantineSpecialist, Role::Researcher]);
-    // Atlanta and its neighbours are protected; New York is two steps away.
+    // Atlanta and its neighbors are protected; New York is two steps away.
     infect_next(&mut s, &[c::ATLANTA, c::WASHINGTON, c::NEW_YORK]);
     s.infection_rate_index = 3; // three cards per infection step
     let events = must_apply(&mut s, 0, PlayerAction::EndActions);

@@ -62,7 +62,7 @@ describe('buildTimeline (full motion)', () => {
 		expect(t.important).toBe(false);
 	});
 
-	it('fans an outbreak out to neighbours in order, one level after the other', () => {
+	it('fans an outbreak out to neighbors in order, one level after the other', () => {
 		const view = makeView({
 			outbreaks: 2,
 			cities: CITIES.map((_, id) => ({ cubes: id === 2 ? [3, 0, 0, 0] : [0, 0, 0, 0], station: false }))

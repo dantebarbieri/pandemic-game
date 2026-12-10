@@ -109,7 +109,7 @@ describe('marker offsets', () => {
 		expect(offsets.every((o) => o.y < 0)).toBe(true);
 	});
 
-	it('shows at most three cube pips per colour', () => {
+	it('shows at most three cube pips per color', () => {
 		expect(cubeOffsets(0, 3)).toHaveLength(3);
 		expect(cubeOffsets(2, 9)).toHaveLength(3);
 		expect(cubeOffsets(1, 0)).toHaveLength(0);
@@ -120,7 +120,7 @@ describe('marker offsets', () => {
 		expect(cubeOffsets(3, 3).slice(0, 2)).toEqual(two);
 	});
 
-	it('gives each colour its own pile', () => {
+	it('gives each color its own pile', () => {
 		const firsts = [0, 1, 2, 3].map((c) => cubeOffsets(c, 1)[0]);
 		const keys = new Set(firsts.map((p) => `${p.x},${p.y}`));
 		expect(keys.size).toBe(4);
@@ -128,7 +128,7 @@ describe('marker offsets', () => {
 });
 
 describe('curved routes', () => {
-	it('bows towards the top of the map in either direction', () => {
+	it('bows toward the top of the map in either direction', () => {
 		const a = { x: 100, y: 300 };
 		const b = { x: 400, y: 260 };
 		const fwd = bendCurve(a, b);
@@ -198,7 +198,7 @@ describe('label placement', () => {
 		}
 	});
 
-	it('moves a label away from a neighbouring dot instead of overlapping it', () => {
+	it('moves a label away from a neighboring dot instead of overlapping it', () => {
 		const pair = [city(0, 'Northtown', 10, 10, []), city(1, 'Southtown', 9, 10, [])];
 		const points = [
 			{ x: 600, y: 300 },

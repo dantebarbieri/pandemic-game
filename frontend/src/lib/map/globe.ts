@@ -1,5 +1,5 @@
 // The globe: an orthographic projection that turns, with routes drawn as great circles. Everything
-// here is plain TypeScript (no Svelte) so the maths and the layout can be tested on their own.
+// here is plain TypeScript (no Svelte) so the math and the layout can be tested on their own.
 
 import { geoDistance, geoGraticule, geoInterpolate, geoOrthographic, geoPath, geoRotation, type GeoProjection } from 'd3-geo';
 import type { CityId, MapCity } from '#lib/play/types.ts';
@@ -8,7 +8,7 @@ import { landShape } from './land';
 import type { Bounds, EdgeLine, GlobeRoutes, MapLayout, PathSample, Point } from './types';
 import { cartesian, delta, fromAngles, multiply, toAngles } from './versor';
 
-/** d3's rotation angles `[lambda, phi, gamma]` in degrees: the view centre is `[-lambda, -phi]`. */
+/** d3's rotation angles `[lambda, phi, gamma]` in degrees: the view center is `[-lambda, -phi]`. */
 export type Rotation = [number, number, number];
 
 export interface GlobeFrame {
@@ -28,9 +28,9 @@ export type GlobeSize = keyof typeof GLOBE_FRAMES;
 export const ZOOM_MIN = 1;
 export const ZOOM_MAX = 3;
 export const MAX_LATITUDE = 85;
-/** A city further than this from the view centre is on the far side and not drawn. */
+/** A city further than this from the view center is on the far side and not drawn. */
 export const HIDE_ANGLE = 86;
-/** Between this angle and `HIDE_ANGLE` a city fades out towards the limb. */
+/** Between this angle and `HIDE_ANGLE` a city fades out toward the limb. */
 export const FADE_ANGLE = 72;
 
 const DEG = Math.PI / 180;
@@ -48,31 +48,31 @@ export function rotationFor(lon: number, lat: number): Rotation {
 }
 
 /** The `[lon, lat]` in the middle of the globe (correct for a rolled view too). */
-export function centreOf(rot: Rotation): [number, number] {
+export function centerOf(rot: Rotation): [number, number] {
 	const at = geoRotation(rot).invert([0, 0]);
 	return [wrapLongitude(at[0]), at[1]];
 }
 
-/** The same centre with north up and the pole latitude kept in range: where a drag settles. */
-export function levelled(rot: Rotation): Rotation {
-	const [lon, lat] = centreOf(rot);
+/** The same center with north up and the pole latitude kept in range: where a drag settles. */
+export function leveled(rot: Rotation): Rotation {
+	const [lon, lat] = centerOf(rot);
 	return rotationFor(lon, lat);
 }
 
 /** Turn the view by whole degrees east/north (the keyboard). Always ends north-up. */
 export function turnBy(rot: Rotation, east: number, north: number): Rotation {
-	const [lon, lat] = centreOf(rot);
+	const [lon, lat] = centerOf(rot);
 	return rotationFor(lon + east, lat + north);
 }
 
 /** How far a position is from the middle of the globe, in degrees. */
-export function angleFromCentre(rot: Rotation, lon: number, lat: number): number {
-	return geoDistance(centreOf(rot), [lon, lat]) / DEG;
+export function angleFromCenter(rot: Rotation, lon: number, lat: number): number {
+	return geoDistance(centerOf(rot), [lon, lat]) / DEG;
 }
 
 /** The view to turn to so `[lon, lat]` is in the middle, or null while it is already within `threshold` degrees. */
 export function turnTarget(rot: Rotation, lon: number, lat: number, threshold = 50): Rotation | null {
-	return angleFromCentre(rot, lon, lat) > threshold ? rotationFor(lon, lat) : null;
+	return angleFromCenter(rot, lon, lat) > threshold ? rotationFor(lon, lat) : null;
 }
 
 /** The point half way along the great circle between two positions, or the second one when they are far apart. */
@@ -116,7 +116,7 @@ export function dragRotation(rot: Rotation, from: Point, to: Point, size: GlobeS
 export function turnPath(from: Rotation, to: Rotation): { angle: number; at: (t: number) => Rotation } {
 	const spin = wrapLongitude(to[0] - from[0]);
 	const unroll = wrapLongitude((to[2] ?? 0) - (from[2] ?? 0));
-	const angle = geoDistance(centreOf(from), centreOf(to)) / DEG;
+	const angle = geoDistance(centerOf(from), centerOf(to)) / DEG;
 	return {
 		angle,
 		at: (t) => [from[0] + spin * t, from[1] + (to[1] - from[1]) * t, (from[2] ?? 0) + unroll * t]
@@ -227,7 +227,7 @@ export class GlobeLayouter {
 		const frame = GLOBE_FRAMES[size];
 		const scale = frame.radius * clampZoom(zoom);
 		const projection = globeProjection(rot, size, zoom);
-		const centre = centreOf(rot);
+		const center = centerOf(rot);
 		const cx = frame.width / 2;
 		const cy = frame.height / 2;
 
@@ -235,7 +235,7 @@ export class GlobeLayouter {
 		const fade: number[] = [];
 		const origins: Point[] = [];
 		for (const c of cities) {
-			const angle = geoDistance(centre, [c.lon, c.lat]) / DEG;
+			const angle = geoDistance(center, [c.lon, c.lat]) / DEG;
 			visible.push(angle < HIDE_ANGLE);
 			fade.push(Math.min(1, Math.max(0, (HIDE_ANGLE - angle) / (HIDE_ANGLE - FADE_ANGLE))));
 			const p = projection([c.lon, c.lat]);
@@ -277,7 +277,7 @@ export class GlobeLayouter {
 			return {
 				x: p[0] + a.x + (b.x - a.x) * t,
 				y: p[1] + a.y + (b.y - a.y) * t,
-				far: geoDistance(centre, ll) / DEG >= HORIZON
+				far: geoDistance(center, ll) / DEG >= HORIZON
 			};
 		};
 

@@ -9,19 +9,19 @@
 		/** Small seat number on the corner, 1-based. */
 		seat?: number;
 		/** Announce the role name (otherwise the badge is decorative). */
-		labelled?: boolean;
+		labeled?: boolean;
 	}
 
-	let { role, size = 36, seat, labelled = false }: Props = $props();
+	let { role, size = 36, seat, labeled = false }: Props = $props();
 	const info = $derived(ROLE_INFO[role]);
 </script>
 
 <span
 	class="badge"
 	style="--s:{size}px;--fill:{info.fill};--ink:{info.text}"
-	role={labelled ? 'img' : undefined}
-	aria-label={labelled ? info.name : undefined}
-	aria-hidden={labelled ? undefined : 'true'}
+	role={labeled ? 'img' : undefined}
+	aria-label={labeled ? info.name : undefined}
+	aria-hidden={labeled ? undefined : 'true'}
 >
 	<Icon name={info.glyph} size={Math.round(size * 0.58)} stroke={2.1} />
 	{#if seat !== undefined}<span class="seat">{seat}</span>{/if}

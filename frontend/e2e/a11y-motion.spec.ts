@@ -78,7 +78,7 @@ test.describe('motion on', () => {
 });
 
 test.describe('reduced motion: the Animation control', () => {
-	test('the control is labelled and offers "off"', async ({ page }) => {
+	test('the control is labeled and offers "off"', async ({ page }) => {
 		await page.goto('/');
 		const select = page.getByLabel('Animation');
 		await expect(select).toBeVisible();

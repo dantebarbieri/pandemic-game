@@ -27,7 +27,7 @@ pub mod api {
         adjacent: Vec<pandemic_core::CityId>,
     }
 
-    /// Static map data: every city with its color, coordinates and neighbours.
+    /// Static map data: every city with its color, coordinates and neighbors.
     pub fn map_json() -> String {
         let cities: Vec<CityDto> = CITIES
             .iter()

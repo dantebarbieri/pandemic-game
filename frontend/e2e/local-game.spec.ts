@@ -42,7 +42,7 @@ test.describe('local game', () => {
 		await expectTeammateHands();
 	});
 
-	test('a pawn can drive to a neighbouring city and treat a disease there', async ({ page }) => {
+	test('a pawn can drive to a neighboring city and treat a disease there', async ({ page }) => {
 		await startLocalGame(page, { players: 3, seed: SEED });
 		const actions = page.getByRole('region', { name: 'Actions' });
 		await expect(actions.getByText(/4 actions left/)).toBeVisible();

@@ -1,5 +1,5 @@
 // Structural checks for views the lab builds or edits. A scene that breaks the rules of the game
-// (for example more than 24 cubes of a colour) would make the UI look wrong in ways real play
+// (for example more than 24 cubes of a color) would make the UI look wrong in ways real play
 // never produces, so tests run every scene through this.
 
 import {

@@ -1,7 +1,7 @@
 // Regenerates the PWA icon set in static/icons/ from the original logo motif (static/logo.svg).
 // Run from frontend/:  node scripts/build-icons.mjs
 //
-// The SVG is rasterised with the Chromium that Playwright already installs, so no native image
+// The SVG is rasterized with the Chromium that Playwright already installs, so no native image
 // library is needed. Variants:
 //   icon-192 / icon-512      "any" purpose: the rounded logo tile, transparent corners
 //   maskable-512             full-bleed tile, art kept inside the central 80 % safe zone
@@ -23,7 +23,7 @@ const defs = /<defs>[\s\S]*?<\/defs>/.exec(logo)?.[0];
 const art = logo.slice(logo.indexOf('/>', logo.indexOf('<rect')) + 2, logo.lastIndexOf('</svg>'));
 if (!defs || !art.trim()) throw new Error('static/logo.svg no longer has the expected structure');
 
-/** The logo art scaled around its centre; `bleed` swaps the rounded tile for a full square. */
+/** The logo art scaled around its center; `bleed` swaps the rounded tile for a full square. */
 function svg({ bleed, scale }) {
 	const tile = bleed
 		? '<rect width="64" height="64" fill="url(#tile)"/>'

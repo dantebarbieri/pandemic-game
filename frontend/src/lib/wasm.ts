@@ -54,7 +54,7 @@ export function loadWasm(): Promise<WasmApi> {
 	return loading;
 }
 
-/** Synchronous initialisation from raw bytes (Node tests). */
+/** Synchronous initialization from raw bytes (Node tests). */
 export async function loadWasmFromBytes(bytes: BufferSource): Promise<WasmApi> {
 	if (cached) return cached;
 	const mod = (await import('#lib/pkg/pandemic_wasm.js')) as unknown as WasmApi;

@@ -60,7 +60,7 @@ describe.each(FLAT)('%s frame', (id) => {
 		expect(Math.max(...far)).toBeLessThan(90);
 	});
 
-	it('is memoised per city list and projection', () => {
+	it('is memoized per city list and projection', () => {
 		expect(layoutMap(cities, id)).toBe(layoutMap(cities, id));
 		expect(layoutMap([...cities], id)).not.toBe(layoutMap(cities, id));
 	});
@@ -138,7 +138,7 @@ describe('frames', () => {
 		expect(flatFrame('mercator').outlinePath()).toBeNull();
 	});
 
-	it('puts the Pacific seam away from every city on the centred maps', () => {
+	it('puts the Pacific seam away from every city on the centered maps', () => {
 		for (const id of ['mercator', 'equal-earth'] as const) {
 			const frame = flatFrame(id);
 			const seamEdge = Math.max(...cities.map((c) => frame.project(c.lat, c.lon).x));
@@ -158,7 +158,7 @@ describe('wrap crossing latitude', () => {
 		const tokyo = byName('Tokyo');
 		const sf = byName('San Francisco');
 		const lat = greatCircleLatitude(tokyo, sf, 180);
-		// Great circles bulge towards the pole: north of both ends, over the north Pacific.
+		// Great circles bulge toward the pole: north of both ends, over the north Pacific.
 		expect(lat).toBeGreaterThan(Math.max(sf.lat, tokyo.lat));
 		expect(lat).toBeLessThan(66);
 		expect(greatCircleLatitude(tokyo, sf, tokyo.lon)).toBeCloseTo(tokyo.lat, 6);

@@ -37,7 +37,7 @@
 		max-width: 100%;
 	}
 
-	/* The widget follows the OS colour scheme by default; follow the site's theme toggle instead. */
+	/* The widget follows the OS color scheme by default; follow the site's theme toggle instead. */
 	accounts-header {
 		display: block;
 		max-width: 100%;

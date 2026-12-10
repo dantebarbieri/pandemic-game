@@ -56,7 +56,7 @@ impl Strategy {
         Strategy::ALL.into_iter().find(|s| s.id() == id)
     }
 
-    /// Bumped whenever the strategy's behaviour changes.
+    /// Bumped whenever the strategy's behavior changes.
     pub fn version(self) -> u32 {
         match self {
             Strategy::Random | Strategy::Heuristic => 1,

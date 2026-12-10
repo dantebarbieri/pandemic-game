@@ -35,7 +35,7 @@ Rule behavior is re-implemented from scratch in original wording. See `docs/rule
 | --- | --- | --- | --- |
 | Continent outlines (`frontend/src/lib/map/land-data.ts`) | Natural Earth, 1:110m physical vectors, `ne_110m_land` | Public domain | https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/ |
 | `d3-geo` 3.1 (map projections, graticule, sphere outline, great circles; runtime dependency, imported by name so unused projections are tree-shaken) | Mike Bostock and contributors | ISC | https://github.com/d3/d3-geo |
-| Drag-to-rotate ("versor") maths (`frontend/src/lib/map/versor.ts`, ported from the same author's well-known globe-rotation technique) | Mike Bostock | ISC | https://observablehq.com/@d3/versor-dragging |
+| Drag-to-rotate ("versor") math (`frontend/src/lib/map/versor.ts`, ported from the same author's well-known globe-rotation technique) | Mike Bostock | ISC | https://observablehq.com/@d3/versor-dragging |
 | Projection and globe approach (orthographic drag, fly-to path, horizon handling, view fitting) | Adapted from the project author's own attacks viewer, `attacks.danteb.com` | Same author as this repository | https://attacks.danteb.com |
 
 The land outline is simplified from the Natural Earth data (GeoJSON mirror: https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_land.geojson) by `frontend/scripts/build-land.py`; rerun it to regenerate the file. It is stored as plain longitude/latitude (zigzag varint deltas in tenths of a degree, about 10 KB) so every projection, including the globe, can draw it with `d3-geo`. Natural Earth asks for no attribution; it is credited here as a courtesy.

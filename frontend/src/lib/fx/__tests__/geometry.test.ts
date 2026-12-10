@@ -17,7 +17,7 @@ describe('routeQuads', () => {
 		expect(near(back.b, LAYOUT.points[0])).toBe(true);
 	});
 
-	it('flies an arc between cities that are not neighbours', () => {
+	it('flies an arc between cities that are not neighbors', () => {
 		const quads = route(0, 3);
 		expect(quads).toHaveLength(1);
 		expect(near(quads[0].a, LAYOUT.points[0])).toBe(true);
@@ -40,7 +40,7 @@ describe('routeQuads', () => {
 		}
 	});
 
-	it('flies a wrapping arc for non-neighbours across the Pacific', () => {
+	it('flies a wrapping arc for non-neighbors across the Pacific', () => {
 		const quads = route(4, 0);
 		expect(quads).toHaveLength(2);
 		expect(near(quads[1].b, LAYOUT.points[0])).toBe(true);

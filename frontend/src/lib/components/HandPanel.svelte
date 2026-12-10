@@ -40,7 +40,7 @@
 		</p>
 	{:else}
 		<header class="who" title={role.ability}>
-			<RoleBadge role={me.role} size={42} labelled />
+			<RoleBadge role={me.role} size={42} labeled />
 			<div class="id">
 				<strong class="display">{role.name}</strong>
 				<span class="tag">{role.tagline}</span>

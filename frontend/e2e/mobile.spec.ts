@@ -49,7 +49,7 @@ async function smallTargets(page: Page): Promise<string[]> {
 	}, MIN_TARGET);
 }
 
-/** The element is what a finger would hit at its centre, so nothing is stacked on top of it. */
+/** The element is what a finger would hit at its center, so nothing is stacked on top of it. */
 async function isTappable(locator: Locator): Promise<boolean> {
 	await locator.evaluate((el) => el.scrollIntoView({ block: 'center' }));
 	return locator.evaluate((el) => {

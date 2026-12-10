@@ -58,8 +58,8 @@
 				is reached first.
 			</p>
 			<p>
-				Every disease has a colour, a letter and a shape on the map and in your hand, so the game
-				can be read without relying on colour alone.
+				Every disease has a color, a letter and a shape on the map and in your hand, so the game
+				can be read without relying on color alone.
 			</p>
 		</section>
 
@@ -77,12 +77,12 @@
 				<li>If you hold more than <strong>seven cards</strong>, discard down to seven. Event cards may be played instead of discarding.</li>
 				<li>
 					Infect cities: reveal as many infection cards as the current <strong>infection rate</strong>
-					and add one cube of the city&rsquo;s colour to each.
+					and add one cube of the city&rsquo;s color to each.
 				</li>
 			</ol>
 			<p>
-				A city never holds more than three cubes of a colour. Adding a fourth causes an
-				<strong>outbreak</strong>: every connected city receives one cube of that colour instead. If that
+				A city never holds more than three cubes of a color. Adding a fourth causes an
+				<strong>outbreak</strong>: every connected city receives one cube of that color instead. If that
 				fills another city, the outbreak chains, but a city breaks out only once per chain. Each outbreak
 				moves the outbreak track one step.
 			</p>
@@ -103,9 +103,9 @@
 				<li><strong>Charter flight:</strong> discard the card of the city you are in to reach any city.</li>
 				<li><strong>Shuttle:</strong> from one research station to any other.</li>
 				<li><strong>Build a station</strong> in your city by discarding its card. Only six stations can exist; building a seventh means picking one to take down.</li>
-				<li><strong>Treat</strong> one cube of a colour in your city. Once a disease is cured, a single action clears every cube of that colour from the city.</li>
+				<li><strong>Treat</strong> one cube of a color in your city. Once a disease is cured, a single action clears every cube of that color from the city.</li>
 				<li><strong>Share knowledge</strong> with another player in the same city: hand over the card of that city (the Researcher may give any city card). Both players must agree.</li>
-				<li><strong>Discover a cure</strong> at a station by discarding five cards of one colour (four for the Scientist).</li>
+				<li><strong>Discover a cure</strong> at a station by discarding five cards of one color (four for the Scientist).</li>
 			</ul>
 			<p>
 				A cured disease with no cubes left on the board is <strong>eradicated</strong>. It can never
@@ -115,7 +115,7 @@
 
 		<section id="roles">
 			<h2>Roles</h2>
-			<p>Each player receives a different role at the start. Each one bends one rule in the team&rsquo;s favour.</p>
+			<p>Each player receives a different role at the start. Each one bends one rule in the team&rsquo;s favor.</p>
 			<dl class="cards">
 				{#each ROLES as r (r)}
 					<div class="item">

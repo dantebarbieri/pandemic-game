@@ -61,6 +61,7 @@ describe('describeEvent', () => {
 			{ type: 'RequestMade', requester: 0, responder: 1 },
 			{ type: 'RequestApproved' },
 			{ type: 'RequestDeclined' },
+			{ type: 'RequestCanceled' },
 			{ type: 'RequestCancelled' },
 			{ type: 'Skipped', what: 'infection' }
 		];

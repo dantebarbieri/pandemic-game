@@ -19,7 +19,7 @@ test.describe('keyboard', () => {
 		await expect(page.getByRole('dialog')).toBeHidden();
 	});
 
-	test('Tab reaches a city on the map that can be travelled to', async ({ page }) => {
+	test('Tab reaches a city on the map that can be traveled to', async ({ page }) => {
 		await openScene(page, 'board');
 		const city = page.getByRole('button', { name: /: move there/i }).first();
 		await expect(city).toBeVisible();

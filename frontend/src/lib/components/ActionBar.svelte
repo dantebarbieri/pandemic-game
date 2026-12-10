@@ -48,7 +48,7 @@
 			groups.takeEvents.length >
 			0 || (waiting.type === 'Actions' && groups.canEnd)
 	);
-	// Greyed-out actions (with reasons) only make sense while it is my turn and I can still act.
+	// Grayed-out actions (with reasons) only make sense while it is my turn and I can still act.
 	const showBlocked = $derived(
 		view.viewer !== null &&
 			waiting.type === 'Actions' &&
