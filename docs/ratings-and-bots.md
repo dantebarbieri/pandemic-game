@@ -31,7 +31,7 @@ The virtual opponents need ratings before any human plays. We get them by having
 
 ### The fit
 
-Every game is one observation: "this team of bots, against this setup, won or lost." All the unknowns (each bot's rating and each setup's opponent rating) are fitted together by maximum likelihood with the same win-probability curve that live play uses. One anchor fixes the scale: the default bot, **Heuristic**, is pinned at exactly 1500. Everything else is measured relative to it. So "Standard, 4 players: 1980" means a team of four Heuristic bots beats it about 1 time in 15.
+Every game is one observation: "this team of bots, against this setup, won or lost." All the unknowns (each bot's rating and each setup's opponent rating) are fitted together by maximum likelihood with the same win-probability curve that live play uses. One anchor fixes the scale: the default bot, **Heuristic**, is pinned at exactly 1500. Everything else is measured relative to it. In the current fit, for example, "Introductory, 2 players" rates 1586 and two Heuristic bots beat it about 38 % of the time, while "Standard, 4 players" rates 2101 and four Heuristic bots beat it only about 3 % of the time.
 
 The fit only uses bots that can actually win sometimes. A strategy whose win rate is below 1% (the Random bot, which never wins) is listed as excluded instead of being given a meaningless rating.
 
@@ -118,7 +118,7 @@ The Rollout bot is a Monte Carlo search on top of the Heuristic. On its own turn
 
 Outside its action phase it decides like the Heuristic.
 
-**Time budget.** The budget (4 candidates x 8 futures, one extra turn, greedy simulated turns) was chosen so a decision takes about 9 ms median and under 150 ms worst case on one core, comfortably under the 1 s target. Version 1 used 16 futures with the full 8-wide planner in every simulated turn. It was about 2.5 to 5 times slower, and in matched tests it was no stronger. Version 2, the current one, is the cheaper setting. In testing the two bots win at similar rates; the calibration report shows the measured gap. A larger budget is a one-line change (`RolloutBudget::DEFAULT`), but it requires a `strategy_version` bump and a recalibration.
+**Time budget.** The budget (4 candidates x 8 futures, one extra turn, greedy simulated turns) was chosen so a decision takes about 9 ms median and under 150 ms worst case on one core, comfortably under the 1 s target. Version 1 used 16 futures with the full 8-wide planner in every simulated turn. It was about 2.5 to 5 times slower, and in matched tests it was no stronger. Version 2, the current one, is the cheaper setting. In the current calibration Rollout fits at 1458 (95 % interval 1443–1472), slightly below Heuristic: sampling only 8 futures of a game this random sometimes prefers a move that just got lucky in the samples. It stays offered because it plays differently and its rating is measured, not assumed. A larger budget is a one-line change (`RolloutBudget::DEFAULT`), but it requires a `strategy_version` bump and a recalibration.
 
 ### Bot versions and accounts
 
