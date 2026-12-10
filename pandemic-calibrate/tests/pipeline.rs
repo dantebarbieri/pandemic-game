@@ -106,6 +106,22 @@ fn lineups_cover_every_mix() {
 }
 
 #[test]
+fn three_bot_pairs_share_a_deck_and_one_challenger() {
+    let mut challengers = std::collections::BTreeSet::new();
+    for pair in 0..600 {
+        let (s0, even, g0) = plan_game(3, 2 * pair, 3);
+        let (s1, odd, g1) = plan_game(3, 2 * pair + 1, 3);
+        assert_eq!((s0, g0), (s1, g1));
+        assert!(even.iter().all(|b| *b == 0));
+        let seated: std::collections::BTreeSet<usize> =
+            odd.iter().copied().filter(|b| *b != 0).collect();
+        assert_eq!(seated.len(), 1, "{odd:?}");
+        challengers.extend(seated);
+    }
+    assert_eq!(challengers, [1, 2].into());
+}
+
+#[test]
 fn engine_games_finish() {
     let sim = EngineSimulator {
         bots: vec![Strategy::Heuristic, Strategy::Random],
