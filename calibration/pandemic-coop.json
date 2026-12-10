@@ -2,7 +2,7 @@
   "format_version": 1,
   "algo_version": "skillratings-0.29.3/adapter-1",
   "pool": "pandemic:coop",
-  "engine_build": "pandemic-core-src:9e5ec5f6eb3459dd2c5bd12f6e4fea0d3fb13df3",
+  "engine_build": "pandemic-core-src:d90691bd5d722d5b3b5e72db3c10b7238cbae823",
   "rules_version": "2",
   "fitting_games": 50000,
   "held_out_games": 2000,
