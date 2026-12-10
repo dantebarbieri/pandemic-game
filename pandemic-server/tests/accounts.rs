@@ -1,0 +1,540 @@
+//! Shared accounts (design doc §8) against the in-process fake accounts
+//! service: Hello sign-in, revocation, bearer REST calls, rated rooms and
+//! their ledger, and the deploy quiesce barrier.
+
+mod common;
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use common::{Client, TestServer};
+use game_accounts::client::unix_now;
+use game_accounts::fake::FakeAccounts;
+use game_accounts::protocol::{AccessClaims, AccountKind, AccountsEvent, Terminal};
+use game_accounts::{AccountId, AccountsClient, BotProfile};
+use pandemic_core::PlayerId;
+use pandemic_core::bot::{self, BotContext, Strategy};
+use pandemic_server::accounts::Accounts;
+use pandemic_server::lobby::Lobby;
+use pandemic_server::room::{Services, Timings};
+use pandemic_server::store::Store;
+use pandemic_server::{AppStateInner, admin, bots, resume_games};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+const ISSUER: &str = "https://accounts.danteb.com";
+
+struct Env {
+    server: TestServer,
+    fake: Arc<FakeAccounts>,
+    accounts: Arc<Accounts>,
+    heuristic_bot: AccountId,
+    admin: String,
+}
+
+async fn env_on(dir: &Path, rated_rooms: bool, fake: Arc<FakeAccounts>) -> Env {
+    let store = Arc::new(Store::open(dir).unwrap());
+    let heuristic_bot = Uuid::from_u128(7);
+    fake.set_bots(vec![BotProfile {
+        strategy: "heuristic".into(),
+        strategy_version: "1".into(),
+        account_id: heuristic_bot,
+        name: "Heuristic-PA".into(),
+    }]);
+    let client = AccountsClient::with_transport(
+        ISSUER,
+        "pandemic",
+        store.accounts_store(),
+        fake.clone(),
+        unix_now(),
+    )
+    .await
+    .unwrap();
+    let accounts = Accounts::new(client, ISSUER.into(), rated_rooms);
+    accounts.start().await;
+    // Wait for the health poll and the admission snapshot.
+    let probe = token(&fake, Uuid::new_v4(), Uuid::new_v4(), false);
+    for _ in 0..100 {
+        if accounts.rated_available() && accounts.verify(&probe).is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(accounts.rated_available(), "fake accounts never came up");
+    assert!(accounts.bot_account(Strategy::Heuristic).is_some());
+
+    let state = Arc::new(AppStateInner {
+        lobby: Lobby::with_timings(
+            100,
+            Timings {
+                bot_delay: Duration::ZERO,
+                ..Timings::default()
+            },
+        )
+        .with_store(Some(store))
+        .with_services(Services {
+            accounts: Some(accounts.clone()),
+            ..Services::default()
+        }),
+    });
+    resume_games(&state).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let admin = format!("http://{}", listener.local_addr().unwrap());
+    let router = admin::router(state.clone());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    Env {
+        server: TestServer::serve(state, None).await,
+        fake,
+        accounts,
+        heuristic_bot,
+        admin,
+    }
+}
+
+fn token(fake: &FakeAccounts, sub: AccountId, sid: Uuid, guest: bool) -> String {
+    let now = unix_now();
+    fake.issuer.issue(&AccessClaims {
+        iss: ISSUER.into(),
+        sub,
+        sid,
+        aud: "pandemic".into(),
+        kind: if guest {
+            AccountKind::Guest
+        } else {
+            AccountKind::Full
+        },
+        name: if guest {
+            "Guest-1".into()
+        } else {
+            "Ada".into()
+        },
+        flag: None,
+        iat: now,
+        exp: now + 600,
+        kv: 1,
+    })
+}
+
+impl Env {
+    async fn post_as(&self, path: &str, bearer: Option<&str>, body: Value) -> reqwest::Response {
+        let mut req = self.server.http().post(self.server.url(path)).json(&body);
+        if let Some(bearer) = bearer {
+            req = req.bearer_auth(bearer);
+        }
+        req.send().await.unwrap()
+    }
+
+    /// Connect without a room token and sign in with `Hello`.
+    async fn hello(&self, code: &str, bearer: &str) -> (Client, Value) {
+        let url = format!("ws://{}/api/rooms/{code}/ws", self.server.addr);
+        let mut client = Client::connect(&url).await;
+        client
+            .send(json!({ "type": "Hello", "token": bearer }))
+            .await;
+        let welcome = client.recv().await;
+        (client, welcome)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hello_signs_in_and_a_revoked_session_is_closed_with_4401() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_on(dir.path(), false, Arc::default()).await;
+    let (ada, sid) = (Uuid::new_v4(), Uuid::new_v4());
+    let bearer = token(&env.fake, ada, sid, false);
+
+    let resp = env.post_as("/rooms", Some(&bearer), json!({})).await;
+    assert_eq!(resp.status(), 200);
+    let code = resp.json::<Value>().await.unwrap()["room_code"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let (mut client, welcome) = env.hello(&code, &bearer).await;
+    assert_eq!(welcome["type"], "Welcome");
+    assert_eq!(welcome["player_index"], 0);
+    let state = client.recv_until("RoomState").await;
+    assert_eq!(state["state"]["players"][0]["name"], "Ada");
+
+    // An account with no place in the room is turned away.
+    let stranger = token(&env.fake, Uuid::new_v4(), Uuid::new_v4(), false);
+    let (_, kicked) = env.hello(&code, &stranger).await;
+    assert_eq!(kicked["type"], "Kicked");
+
+    // A bad first frame fails the sign-in.
+    let url = format!("ws://{}/api/rooms/{code}/ws", env.server.addr);
+    let mut bad = Client::connect(&url).await;
+    bad.send(json!({ "type": "Ping" })).await;
+    assert_eq!(bad.recv().await["code"], "Unauthorized");
+    assert_eq!(bad.close_code().await, Some(4401));
+
+    env.fake.publish(AccountsEvent::Revoked {
+        sid,
+        until: unix_now() + 600,
+    });
+    assert_eq!(client.close_code().await, Some(4401));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signed_in_player_gets_their_seat_back_and_can_list_their_rooms() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_on(dir.path(), false, Arc::default()).await;
+    let host = token(&env.fake, Uuid::new_v4(), Uuid::new_v4(), false);
+    let guest_id = Uuid::new_v4();
+    let guest = token(&env.fake, guest_id, Uuid::new_v4(), true);
+
+    let created: Value = env
+        .post_as("/rooms", Some(&host), json!({ "player_name": "" }))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let code = created["room_code"].as_str().unwrap();
+
+    let first: Value = env
+        .post_as(&format!("/rooms/{code}/join"), Some(&guest), json!({}))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let again: Value = env
+        .post_as(&format!("/rooms/{code}/join"), Some(&guest), json!({}))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(first["player_index"], 1);
+    assert_eq!(first, again, "a second join returns the same seat");
+
+    let mine: Value = env
+        .server
+        .http()
+        .get(env.server.url("/me/rooms"))
+        .bearer_auth(&guest)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(mine[0]["room_code"], code);
+    assert_eq!(mine[0]["session_token"], first["session_token"]);
+    assert_eq!(mine[0]["spectator"], false);
+
+    let bad = env.post_as("/rooms", Some("not-a-jwt"), json!({})).await;
+    assert_eq!(bad.status(), 401);
+    let anonymous = env
+        .server
+        .http()
+        .get(env.server.url("/me/rooms"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anonymous.status(), 401);
+
+    let meta: Value = env
+        .server
+        .http()
+        .get(env.server.url("/meta"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(meta["accounts"]["public_url"], ISSUER);
+    assert_eq!(meta["accounts"]["rated_rooms"], false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rated_rooms_need_the_flag_and_a_full_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_on(dir.path(), false, Arc::default()).await;
+    let host = token(&env.fake, Uuid::new_v4(), Uuid::new_v4(), false);
+    let resp = env
+        .post_as("/rooms", Some(&host), json!({ "rated": true }))
+        .await;
+    assert_eq!(resp.status(), 400);
+
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_on(dir.path(), true, Arc::default()).await;
+    let guest = token(&env.fake, Uuid::new_v4(), Uuid::new_v4(), true);
+    let resp = env
+        .post_as("/rooms", Some(&guest), json!({ "rated": true }))
+        .await;
+    assert_eq!(resp.status(), 400);
+    let anonymous = env
+        .post_as(
+            "/rooms",
+            None,
+            json!({ "player_name": "Bo", "rated": true }),
+        )
+        .await;
+    assert_eq!(anonymous.status(), 400);
+}
+
+/// Play the host's seat with random legal moves through the room until the
+/// game ends. The heuristic bot plays the other seat.
+async fn play_out(env: &Env, code: &str, token: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+    loop {
+        assert!(tokio::time::Instant::now() < deadline, "game did not end");
+        let shared = env.server.state.lobby.get_room(code).unwrap();
+        let mut room = shared.lock().await;
+        let game = room.game.as_ref().unwrap();
+        if game.state().outcome.is_some() {
+            return;
+        }
+        let humans = [true, false];
+        let next = bot::seat_to_act(game.state(), &humans).and_then(|seat: PlayerId| {
+            let ctx = BotContext {
+                seat,
+                strategy: Strategy::Random,
+                action_idx: game.revision(),
+                bot_seats: vec![false, true],
+            };
+            bot::decide(game.state(), &ctx)
+        });
+        if let Some(decision) = next {
+            let rev = room.rev().unwrap();
+            room.apply_action(token, rev, decision.action).unwrap();
+            bots::kick(&shared, &mut room);
+        }
+        drop(room);
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rated_game_has_no_undo_and_reports_one_team_result() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_on(dir.path(), true, Arc::default()).await;
+    let ada = Uuid::new_v4();
+    let host = token(&env.fake, ada, Uuid::new_v4(), false);
+    let created: Value = env
+        .post_as("/rooms", Some(&host), json!({ "rated": true }))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let code = created["room_code"].as_str().unwrap().to_string();
+    let room_token = created["session_token"].as_str().unwrap().to_string();
+
+    let mut client = env.server.connect(&code, &room_token).await;
+    client
+        .send(json!({ "type": "AddBot", "strategy": "heuristic" }))
+        .await;
+    client.send(json!({ "type": "StartGame" })).await;
+    client.recv_until("GameStarted").await;
+
+    let game_id = {
+        let room = env.server.state.lobby.get_room(&code).unwrap();
+        let room = room.lock().await;
+        assert!(room.rated);
+        room.game_id.clone().unwrap()
+    };
+    let match_ref: Uuid = game_id.parse().unwrap();
+    let opened = env.fake.match_state(match_ref);
+    let opened = match opened {
+        Some(m) => m,
+        None => {
+            // The open is delivered in the background.
+            let mut found = None;
+            for _ in 0..100 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                found = env.fake.match_state(match_ref);
+                if found.is_some() {
+                    break;
+                }
+            }
+            found.expect("match was opened")
+        }
+    };
+    assert_eq!(opened.open.pool, "pandemic:coop");
+    assert!(opened.open.rated);
+    let seats: Vec<_> = opened
+        .open
+        .seats
+        .iter()
+        .map(|s| (s.seat, s.account_id, s.bot))
+        .collect();
+    assert_eq!(seats, vec![(0, ada, false), (1, env.heuristic_bot, true)]);
+
+    let rev = {
+        let room = env.server.state.lobby.get_room(&code).unwrap();
+        let room = room.lock().await;
+        room.rev().unwrap()
+    };
+    client
+        .send(json!({ "type": "Action", "rev": rev, "action": { "type": "Undo" } }))
+        .await;
+    assert_eq!(client.recv_until("Error").await["code"], "RatedNoUndo");
+
+    play_out(&env, &code, &room_token).await;
+    let mut terminal = None;
+    for _ in 0..100 {
+        terminal = env.fake.match_state(match_ref).and_then(|m| m.terminal);
+        if terminal.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let Some(Terminal::Result(result)) = terminal else {
+        panic!("no result delivered: {terminal:?}");
+    };
+    assert!(result.placements.iter().all(|p| p.place == 1));
+    assert_eq!(result.extra["difficulty"], "standard");
+    assert!(result.extra["won"].is_boolean());
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(env.fake.result_count(), 1);
+    let results = env
+        .fake
+        .calls()
+        .iter()
+        .filter(|(_, path, _)| path.ends_with("/result"))
+        .count();
+    assert_eq!(results, 1, "the result is sent once");
+    drop(env.accounts);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rated_game_cannot_start_while_accounts_is_failing() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_on(dir.path(), true, Arc::default()).await;
+    let host = token(&env.fake, Uuid::new_v4(), Uuid::new_v4(), false);
+    let created: Value = env
+        .post_as("/rooms", Some(&host), json!({ "rated": true }))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let code = created["room_code"].as_str().unwrap().to_string();
+    let mut client = env
+        .server
+        .connect(&code, created["session_token"].as_str().unwrap())
+        .await;
+    client
+        .send(json!({ "type": "AddBot", "strategy": "heuristic" }))
+        .await;
+
+    env.fake.fail_next(503);
+    env.accounts.client.poll_health().await;
+    assert!(!env.accounts.rated_available());
+    client.send(json!({ "type": "StartGame" })).await;
+    assert_eq!(client.recv_until("Error").await["code"], "RatedUnavailable");
+
+    env.accounts.client.poll_health().await;
+    client.send(json!({ "type": "StartGame" })).await;
+    client.recv_until("GameStarted").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn quiesce_pauses_new_work_until_released() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_on(dir.path(), false, Arc::default()).await;
+    let (code, host) = env.server.create_room("Ada").await;
+    let (_, _) = env.server.join(&code, "Bo").await;
+    let mut client = env.server.connect(&code, &host).await;
+    client.recv_until("RoomState").await;
+
+    let http = reqwest::Client::new();
+    let quiesced: Value = http
+        .post(format!("{}/admin/quiesce", env.admin))
+        .json(&json!({ "ttl_secs": 60 }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(quiesced["quiesced"], true);
+
+    let resp = env
+        .post_as("/rooms", None, json!({ "player_name": "Cy" }))
+        .await;
+    assert_eq!(resp.status(), 503);
+    assert!(resp.headers().contains_key("retry-after"));
+
+    client.send(json!({ "type": "StartGame" })).await;
+    let error = client.recv_until("Error").await;
+    assert_eq!(error["code"], "paused");
+    assert!(error["retry_after_ms"].as_u64().unwrap() > 0);
+
+    let released: Value = http
+        .post(format!("{}/admin/release", env.admin))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(released["quiesced"], false);
+    assert!(released["paused_ms"].is_u64());
+
+    client.send(json!({ "type": "StartGame" })).await;
+    client.recv_until("GameStarted").await;
+    let resp = env
+        .post_as("/rooms", None, json!({ "player_name": "Cy" }))
+        .await;
+    assert_eq!(resp.status(), 200);
+}
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rated_result_waits_out_an_outage_and_is_delivered_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_on(dir.path(), true, Arc::default()).await;
+    let host = token(&env.fake, Uuid::new_v4(), Uuid::new_v4(), false);
+    let created: Value = env
+        .post_as("/rooms", Some(&host), json!({ "rated": true }))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let code = created["room_code"].as_str().unwrap().to_string();
+    let room_token = created["session_token"].as_str().unwrap().to_string();
+    let mut client = env.server.connect(&code, &room_token).await;
+    client
+        .send(json!({ "type": "AddBot", "strategy": "heuristic" }))
+        .await;
+    // Accounts goes away right after the game opens.
+    for _ in 0..100_000 {
+        env.fake.fail_next(503);
+    }
+    client.send(json!({ "type": "StartGame" })).await;
+    client.recv_until("GameStarted").await;
+    let game_id = {
+        let room = env.server.state.lobby.get_room(&code).unwrap();
+        room.lock().await.game_id.clone().unwrap()
+    };
+
+    // A stale rated game is kept while penalties cannot be applied.
+    env.accounts.client.poll_health().await;
+    assert!(!env.accounts.penalties_allowed());
+    env.server
+        .state
+        .lobby
+        .cleanup_stale_rooms(Duration::ZERO, Duration::ZERO);
+    assert!(env.server.state.lobby.get_room(&code).is_some());
+
+    play_out(&env, &code, &room_token).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(env.fake.result_count(), 0);
+    env.accounts.shutdown().await;
+
+    // The next server process delivers the open and the result from the outbox.
+    let fake = Arc::new(FakeAccounts::default());
+    let env = env_on(dir.path(), true, fake).await;
+    let match_ref: Uuid = game_id.parse().unwrap();
+    let mut terminal = None;
+    for _ in 0..100 {
+        terminal = env.fake.match_state(match_ref).and_then(|m| m.terminal);
+        if terminal.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        matches!(terminal, Some(Terminal::Result(_))),
+        "{terminal:?}"
+    );
+}

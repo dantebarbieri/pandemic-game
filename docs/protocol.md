@@ -44,17 +44,42 @@ viewer field differ by recipient).
 
 | Method / path | Request | Response |
 | --- | --- | --- |
-| `POST /rooms` | `{ "player_name": str }` | `{ "room_code", "session_token", "player_index" }` (`player_index` = slot) |
-| `GET /rooms/{code}` | – | `{ "room_code", "players_joined", "max_players", "difficulty", "phase" }` or 404 |
+| `POST /rooms` | `{ "player_name": str, "rated"?: bool }` | `{ "room_code", "session_token", "player_index" }` (`player_index` = slot) |
+| `GET /rooms/{code}` | – | `{ "room_code", "players_joined", "max_players", "difficulty", "phase", "rated"? }` or 404 |
 | `POST /rooms/{code}/join` | `{ "player_name" }` | `{ "session_token", "player_index" }` (400 when full, started, or name empty) |
 | `POST /rooms/{code}/spectate` | `{ "player_name" }` | `{ "session_token", "spectator_index" }` |
-| `GET /meta` | – | `{ "min_players": 2, "max_players": 6, "difficulties": [..], "bots": [ { "strategy", "version", "label", "account", "description", "default" } ] }` |
+| `GET /meta` | – | `{ "min_players": 2, "max_players": 6, "difficulties": [..], "bots": [ { "strategy", "version", "label", "account", "description", "default" } ], "accounts"?: { "public_url", "rated_rooms" } }` |
+| `GET /me/rooms` | `Authorization: Bearer` (accounts only) | `[ { "room_code", "session_token", "phase", "spectator", "rated" } ]`, the seats held by the signed-in account |
 | `GET /replays/{ref}` | – | replay bundle JSON of a finished game (404 otherwise; see Replays) |
 | `GET /health` | – | `200 "ok"` |
 | `GET /rooms/{code}/ws?token=…` | WebSocket upgrade | see below (401 bad token, 403 wrong room, 404 no room) |
+| `GET /rooms/{code}/ws` | WebSocket upgrade, accounts only | the first frame must be `Hello` (see Accounts) |
 
 Errors are plain text bodies with a 4xx status. Names are trimmed and capped at 24
 characters; a name already in the room is rejected.
+
+### Accounts (only when the server has `ACCOUNTS_INTERNAL_URL`)
+
+Without accounts configured, none of this exists: `meta` has no `accounts`, `/me/rooms` is
+401, `Authorization` headers are ignored and `rated` is refused, so play is exactly as before.
+
+- `POST /rooms`, `/join` and `/spectate` accept `Authorization: Bearer <game token>` from the
+  shared accounts service (audience `pandemic`). The seat is then bound to that account: a
+  repeat join by the same account returns the same seat and a fresh token, and an empty
+  `player_name` uses the account's name. An invalid or expired token is 401 "Sign in again";
+  no header is the anonymous play of today.
+- `rated: true` needs `accounts.rated_rooms` and a full (not guest) account; otherwise 400.
+  A rated room is a team-vs-game match: every seat (bots through their bot accounts) shares
+  one result. Rated games refuse `Undo` and `Reset` with `Error{RatedNoUndo}`, and `StartGame`
+  is refused with `Error{RatedUnavailable}` while the accounts service is not healthy.
+- A WebSocket opened without `?token=` must send `{"type":"Hello","token":"<game token>"}`
+  within five seconds. The server answers `Welcome { player_index?, spectator_index? }` and
+  then behaves as a token socket for the account's seat, or sends `Kicked` when the account
+  holds no seat in the room. A bad `Hello`, or the account's session being revoked later,
+  sends `Error{Unauthorized}` (on a bad `Hello`) and closes with code **4401**; sign in again.
+- During a deploy the server may hold writes for at most 120 s (see Operational behaviour):
+  REST writes get **503** with `Retry-After`, and socket messages get
+  `Error{ code: "paused", retry_after_ms }`. Nothing was applied; resend after the delay.
 
 ## WebSocket: client → server
 
@@ -92,7 +117,8 @@ Tagged by `"type"`.
 { "type": "Kicked", "reason": str }
 { "type": "Restarting", "reason": str }                    the server is shutting down for an update; the socket closes with code 1012 next
 { "type": "Replaced" }                                     this socket was replaced by a newer one with the same token; it is closed next
-{ "type": "Error", "code": str, "message": str }          only to the sender; state is unchanged
+{ "type": "Error", "code": str, "message": str, "retry_after_ms"?: u64 } only to the sender; state is unchanged
+{ "type": "Welcome", "player_index"?: slot, "spectator_index"?: idx } reply to `Hello` (accounts only)
 { "type": "Pong" }
 ```
 
@@ -123,6 +149,7 @@ Ordering and extras:
 
 Error `code`s: `StorageError` (the game log could not be written; the action was not applied), `BadRequest` (unparseable, including an `Action` without `rev`), `NotHost`,
 `WrongPhase`, `NotSeated` (spectator tried to act), `RoomFull`, `NeedPlayers`, `StaleState`,
+`paused`, `Unauthorized`, `RatedNoUndo`, `RatedUnavailable` (accounts only),
 and every `pandemic_core::ErrorKind`
 name for rejected actions (`NotYourTurn`, `WrongPhase`, `MissingCard`, `IllegalAction`, …).
 
@@ -257,6 +284,13 @@ that save with its usual "could not be resumed" notice.
   is away.
 - `STATE_DIR` (unset: memory only), `PANDEMIC_PORT` (default 8080), `PANDEMIC_CORS_ORIGIN` (default
   `http://localhost:5173`; `""`/`none` disables CORS), `RUST_LOG`.
+- Quiesce: an admin listener on `PANDEMIC_ADMIN_ADDR` (default `127.0.0.1:9090`; empty or
+  `none` disables it) takes `POST /admin/quiesce {"ttl_secs"?}` and `POST /admin/release`.
+  Quiesce holds every write (see Accounts for what clients see) until release or the TTL
+  (default and maximum 120 s) and returns once the log is flushed. The image ships the CLI
+  `game-admin quiesce [TTL] | release`. Paused time is credited to deadlines.
+- With accounts, rated matches and their results go through a durable outbox in `game.db`
+  and are delivered after a restart; a rated room is not reaped while its result is pending.
 - The only seed source is the server's OS RNG when a game starts (`StartGame` /
   `PlayAgain`); clients never choose it.
 

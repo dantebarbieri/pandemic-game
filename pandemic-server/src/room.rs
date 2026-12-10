@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use game_accounts::{AccountId, MatchResult, MatchSource, OpenMatch, Placement, Seat, TimeControl};
 use pandemic_core::bot::{self, Annotation, BotContext, Decision, Strategy};
 use pandemic_core::replay::{ReplayBundle, ReplaySeat};
 use pandemic_core::{
@@ -12,10 +13,12 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, mpsc};
 
+use crate::accounts::{self, Accounts};
 pub use crate::messages::RoomPhase;
 use crate::messages::{LobbyPlayer, LobbySpectator, RoomLobbyState, ServerMessage};
+use crate::quiesce::Quiesce;
 use crate::session::SessionToken;
-use crate::store::{self, Finish, Store};
+use crate::store::{self, Finish, NewGame, Store, Terminal};
 
 pub const MIN_PLAYERS: usize = 2;
 pub const MAX_PLAYERS: usize = 6;
@@ -68,6 +71,8 @@ pub struct Member {
     pub bot: Option<Strategy>,
     /// A person's seat played by a bot until they reconnect.
     pub takeover: bool,
+    /// The signed-in account (or bot account) holding this place.
+    pub account_id: Option<AccountId>,
 }
 
 impl Member {
@@ -80,6 +85,7 @@ impl Member {
             disconnected_at: Some(Instant::now()),
             bot: None,
             takeover: false,
+            account_id: None,
         }
     }
 
@@ -92,6 +98,7 @@ impl Member {
             disconnected_at: None,
             bot: Some(strategy),
             takeover: false,
+            account_id: None,
         }
     }
 
@@ -124,6 +131,8 @@ pub enum Who {
 pub struct RoomError {
     pub code: &'static str,
     pub message: String,
+    /// Set on `paused`: when to resend.
+    pub retry_after_ms: Option<u64>,
 }
 
 impl RoomError {
@@ -131,6 +140,7 @@ impl RoomError {
         Self {
             code,
             message: message.into(),
+            retry_after_ms: None,
         }
     }
 
@@ -185,6 +195,15 @@ pub fn error_code(kind: ErrorKind) -> &'static str {
     }
 }
 
+/// The difficulty as rated results name it (`extra.difficulty`).
+pub fn difficulty_label(d: Difficulty) -> &'static str {
+    match d {
+        Difficulty::Introductory => "introductory",
+        Difficulty::Standard => "standard",
+        Difficulty::Heroic => "heroic",
+    }
+}
+
 /// Trim, drop control characters and cap at [`MAX_NAME_CHARS`].
 pub fn validate_name(raw: &str) -> Result<String, String> {
     let cleaned: String = raw.chars().filter(|c| !c.is_control()).collect();
@@ -228,6 +247,34 @@ pub struct Room {
     pub(crate) bot_driver_active: bool,
     /// The room was closed; bots stop playing.
     closed: bool,
+    /// A rated room (§7.7): full accounts only, no Undo or Reset, results
+    /// reported through the match ledger.
+    pub rated: bool,
+    /// Unix seconds when the current game started.
+    started_at: i64,
+    pub services: Services,
+}
+
+/// What every room shares with the server.
+#[derive(Clone, Default)]
+pub struct Services {
+    pub accounts: Option<Arc<Accounts>>,
+    pub quiesce: Arc<Quiesce>,
+}
+
+/// Who is asking for a place in a room, when they signed in.
+#[derive(Debug, Clone, Copy)]
+pub struct Identity {
+    pub account_id: AccountId,
+    pub guest: bool,
+}
+
+fn paused_error(retry_after_ms: u64) -> RoomError {
+    RoomError {
+        code: "paused",
+        message: "The server is updating. Your move will be resent shortly.".to_string(),
+        retry_after_ms: Some(retry_after_ms),
+    }
 }
 
 pub type SharedRoom = Arc<Mutex<Room>>;
@@ -248,6 +295,8 @@ pub struct SeatSnapshot {
     pub bot: Option<Strategy>,
     #[serde(default)]
     pub takeover: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<AccountId>,
 }
 
 /// What survives a restart about a room with a live game.
@@ -260,6 +309,10 @@ pub struct RoomSnapshot {
     pub game_slots: Vec<usize>,
     #[serde(default)]
     pub last_replay: Option<String>,
+    #[serde(default)]
+    pub rated: bool,
+    #[serde(default)]
+    pub started_at: i64,
 }
 
 fn seat_snapshot(m: &Member) -> SeatSnapshot {
@@ -268,6 +321,7 @@ fn seat_snapshot(m: &Member) -> SeatSnapshot {
         token: m.token.to_string(),
         bot: m.bot,
         takeover: m.takeover,
+        account_id: m.account_id,
     }
 }
 
@@ -275,6 +329,7 @@ fn member_from(s: SeatSnapshot) -> Member {
     let mut m = Member::new(s.name, SessionToken::from(s.token));
     m.bot = s.bot;
     m.takeover = s.takeover;
+    m.account_id = s.account_id;
     if m.is_bot_seat() {
         m.disconnected_at = None;
     }
@@ -306,6 +361,9 @@ impl Room {
             last_replay: None,
             bot_driver_active: false,
             closed: false,
+            rated: false,
+            started_at: 0,
+            services: Services::default(),
         }
     }
 
@@ -313,6 +371,67 @@ impl Room {
     pub fn with_store(mut self, store: Option<Arc<Store>>) -> Self {
         self.store = store;
         self
+    }
+
+    pub fn with_services(mut self, services: Services) -> Self {
+        self.services = services;
+        self
+    }
+
+    /// The creator's account, and whether the room is rated. A rated room
+    /// needs a full account and a server with rated rooms enabled.
+    pub fn with_owner(mut self, identity: Option<Identity>, rated: bool) -> Result<Self, String> {
+        if rated {
+            let enabled = self
+                .services
+                .accounts
+                .as_ref()
+                .is_some_and(|a| a.rated_rooms);
+            if !enabled {
+                return Err("Rated rooms are not available on this server".to_string());
+            }
+            Self::require_full(identity)?;
+        }
+        self.rated = rated;
+        if let Some(Some(m)) = self.slots.first_mut() {
+            m.account_id = identity.map(|i| i.account_id);
+        }
+        Ok(self)
+    }
+
+    fn require_full(identity: Option<Identity>) -> Result<(), String> {
+        match identity {
+            Some(Identity { guest: false, .. }) => Ok(()),
+            _ => Err("Rated rooms need a full account. Sign in to join.".to_string()),
+        }
+    }
+
+    /// The token of the place `account` already holds here, if any.
+    pub fn token_of_account(&self, account: AccountId) -> Option<(Who, String)> {
+        self.members()
+            .find(|(_, m)| m.account_id == Some(account) && !m.is_bot_seat())
+            .map(|(who, m)| (who, m.token.to_string()))
+    }
+
+    /// Paused for a deploy: the error to answer with.
+    fn check_paused(&self) -> Result<(), RoomError> {
+        match self.services.quiesce.retry_after_ms() {
+            Some(ms) => Err(paused_error(ms)),
+            None => Ok(()),
+        }
+    }
+
+    /// Push the room's timers forward by a deploy pause, so the pause does
+    /// not count against anyone (§8.5).
+    pub fn credit_pause(&mut self, paused: Duration) {
+        let now = Instant::now();
+        let shift = |t: Instant| (t + paused).min(now);
+        self.last_activity = shift(self.last_activity);
+        for m in self.slots.iter_mut().flatten().chain(&mut self.spectators) {
+            if let Some(t) = m.disconnected_at {
+                m.disconnected_at = Some(shift(t));
+            }
+        }
     }
 
     pub fn snapshot(&self) -> RoomSnapshot {
@@ -327,6 +446,8 @@ impl Room {
             spectators: self.spectators.iter().map(seat_snapshot).collect(),
             game_slots: self.game_slots.clone(),
             last_replay: self.last_replay.clone(),
+            rated: self.rated,
+            started_at: self.started_at,
         }
     }
 
@@ -368,6 +489,8 @@ impl Room {
         room.annotations = annotations;
         room.store = store;
         room.last_replay = snapshot.last_replay;
+        room.rated = snapshot.rated;
+        room.started_at = snapshot.started_at;
         *room.persisted_room.borrow_mut() =
             serde_json::to_string(&room.snapshot()).unwrap_or_default();
         room
@@ -470,8 +593,21 @@ impl Room {
 
     /// Seat a new player in the lowest free slot. Lobby only.
     pub fn join_player(&mut self, name: String, token: SessionToken) -> Result<usize, String> {
+        self.join_player_as(name, token, None)
+    }
+
+    /// [`Room::join_player`] for a signed-in player.
+    pub fn join_player_as(
+        &mut self,
+        name: String,
+        token: SessionToken,
+        identity: Option<Identity>,
+    ) -> Result<usize, String> {
         if self.phase != RoomPhase::Lobby {
             return Err("Game already started".to_string());
+        }
+        if self.rated {
+            Self::require_full(identity)?;
         }
         if self.name_taken(&name) {
             return Err("That name is already taken in this room".to_string());
@@ -481,7 +617,9 @@ impl Room {
             .iter()
             .position(Option::is_none)
             .ok_or_else(|| "Room is full".to_string())?;
-        self.slots[slot] = Some(Member::new(name.clone(), token));
+        let mut member = Member::new(name.clone(), token);
+        member.account_id = identity.map(|i| i.account_id);
+        self.slots[slot] = Some(member);
         if self.creator.is_none() {
             self.creator = Some(slot);
         }
@@ -499,13 +637,24 @@ impl Room {
 
     /// Spectators may join in any phase. Returns their index in the list.
     pub fn add_spectator(&mut self, name: String, token: SessionToken) -> Result<usize, String> {
+        self.add_spectator_as(name, token, None)
+    }
+
+    pub fn add_spectator_as(
+        &mut self,
+        name: String,
+        token: SessionToken,
+        identity: Option<Identity>,
+    ) -> Result<usize, String> {
         if self.name_taken(&name) {
             return Err("That name is already taken in this room".to_string());
         }
         if self.spectators.len() >= MAX_SPECTATORS {
             return Err("Too many spectators".to_string());
         }
-        self.spectators.push(Member::new(name, token));
+        let mut member = Member::new(name, token);
+        member.account_id = identity.map(|i| i.account_id);
+        self.spectators.push(member);
         self.touch();
         self.broadcast_lobby_state();
         Ok(self.spectators.len() - 1)
@@ -591,6 +740,9 @@ impl Room {
     /// connected player if needed. Returns the session tokens that were removed.
     pub fn reap(&mut self) -> Vec<String> {
         let mut removed = Vec::new();
+        if self.services.quiesce.active() {
+            return removed;
+        }
         let mut changed = false;
         let grace = self.timings.disconnect_grace;
         let spectator_grace = self.timings.spectator_grace;
@@ -631,6 +783,9 @@ impl Room {
     }
 
     pub fn is_stale(&self, finished_timeout: Duration, disconnect_timeout: Duration) -> bool {
+        if self.services.quiesce.active() {
+            return false;
+        }
         let elapsed = self.last_activity.elapsed();
         let abandoned = !self.anyone_connected() && elapsed > disconnect_timeout;
         match self.phase {
@@ -640,10 +795,29 @@ impl Room {
         }
     }
 
+    /// Whether a stale room may be closed now. Abandoning a rated game counts
+    /// as a team loss, which is only charged while accounts is healthy
+    /// (§8.5); until then the room waits, its timers restarted.
+    pub fn may_close(&mut self) -> bool {
+        if !self.rated || self.phase != RoomPhase::Playing {
+            return true;
+        }
+        let allowed = self
+            .services
+            .accounts
+            .as_ref()
+            .is_some_and(|a| a.penalties_allowed());
+        if !allowed {
+            self.touch();
+        }
+        allowed
+    }
+
     /// Tell everyone still connected that the room is gone and drop their sockets.
     pub fn close(&mut self, reason: &str) {
         self.closed = true;
-        self.end_stored_game(store::status::ABANDONED);
+        let terminal = self.forfeit_terminal();
+        self.end_stored_game(store::status::ABANDONED, terminal);
         self.broadcast(
             &ServerMessage::Kicked {
                 reason: reason.to_string(),
@@ -984,11 +1158,77 @@ impl Room {
 
     // ─── Game lifecycle ─────────────────────────────────────────────
 
+    /// The account seated at each engine seat, for the game's ledger row.
+    /// Casual games list whoever is signed in; a rated game needs every seat
+    /// to have an account, bots included, and accounts to be up.
+    fn ledger_seats(&self, seated: &[usize]) -> Result<Vec<Seat>, RoomError> {
+        let accounts = self.services.accounts.as_ref();
+        if self.rated && !accounts.is_some_and(|a| a.rated_available()) {
+            return Err(RoomError::new(
+                "RatedUnavailable",
+                "Accounts are unreachable, so rated games cannot start right now",
+            ));
+        }
+        let mut seats = Vec::new();
+        for (seat, slot) in seated.iter().enumerate() {
+            let Some(m) = self.slots[*slot].as_ref() else {
+                continue;
+            };
+            let bot = m.is_bot_seat();
+            let account = if bot {
+                m.bot.and_then(|s| accounts.and_then(|a| a.bot_account(s)))
+            } else {
+                m.account_id
+            };
+            match account {
+                Some(account_id) => seats.push(Seat {
+                    seat: seat as u16,
+                    account_id,
+                    bot,
+                }),
+                None if self.rated => {
+                    return Err(RoomError::new(
+                        "RatedUnavailable",
+                        format!("{} has no account for a rated game", m.name),
+                    ));
+                }
+                None => {}
+            }
+        }
+        Ok(seats)
+    }
+
+    /// The rated result of the finished current game (§7.7): the team wins
+    /// or loses together against the game.
+    fn rated_result(&self, won: bool) -> Option<MatchResult> {
+        if !self.rated {
+            return None;
+        }
+        let game = self.game.as_ref()?;
+        let ended_at = store::now();
+        Some(MatchResult {
+            placements: (0..self.game_slots.len())
+                .map(|seat| Placement {
+                    seat: seat as u16,
+                    place: 1,
+                })
+                .collect(),
+            ended_at,
+            duration_secs: (ended_at - self.started_at).max(0) as u64,
+            moves: game.revision(),
+            extra: serde_json::json!({
+                "won": won,
+                "difficulty": difficulty_label(self.difficulty),
+            }),
+        })
+    }
+
     pub fn start_game(&mut self, token: &str) -> Result<(), RoomError> {
         self.require_host(token)?;
         if self.phase != RoomPhase::Lobby {
             return Err(RoomError::wrong_phase("A game is already in progress"));
         }
+        self.check_paused()?;
         let seated: Vec<usize> = self
             .slots
             .iter()
@@ -1001,32 +1241,65 @@ impl Room {
                 format!("Need {MIN_PLAYERS}-{MAX_PLAYERS} seated players to start"),
             ));
         }
+        let ledger_seats = self.ledger_seats(&seated)?;
 
         let seed: u64 = rand::rng().random();
         let config = GameConfig::new(seated.len(), self.difficulty, seed);
         let game = Game::new(config).map_err(|e| RoomError::bad_request(e.to_string()))?;
-        let game_id = uuid::Uuid::new_v4().to_string();
+        let game_id = uuid::Uuid::new_v4();
 
         self.game_slots = seated;
         if let Some(store) = &self.store {
             let snapshot = serde_json::to_string(&self.snapshot()).unwrap_or_default();
-            if let Err(e) = store.start_game(
-                &game_id,
-                &self.code,
-                self.rev_base,
-                GameHistory::RULES_REV,
-                &game.state().config,
-                &snapshot,
-            ) {
-                tracing::error!("room {}: saving the new game failed: {e}", self.code);
+            let open = self.rated.then(|| OpenMatch {
+                local_ref: game_id,
+                pool: accounts::POOL.to_string(),
+                rules_version: GameHistory::RULES_REV.to_string(),
+                source: MatchSource::Room,
+                request_id: None,
+                room_code: self.code.clone(),
+                seats: ledger_seats.clone(),
+                time_control: TimeControl::Realtime { turn_secs: 0 },
+                rated: true,
+                variant: difficulty_label(self.difficulty).to_string(),
+                config: serde_json::json!({
+                    "players": self.game_slots.len(),
+                    "difficulty": difficulty_label(self.difficulty),
+                }),
+            });
+            let written = store.start_game(NewGame {
+                game_id: &game_id.to_string(),
+                room_code: &self.code,
+                rev_base: self.rev_base,
+                rules_rev: GameHistory::RULES_REV,
+                config: &game.state().config,
+                room: &snapshot,
+                seats: ledger_seats,
+                rated: self.rated,
+                open,
+            });
+            if let Err(e) = written {
                 self.game_slots.clear();
+                if e.is_paused() {
+                    return Err(paused_error(
+                        self.services.quiesce.retry_after_ms().unwrap_or(1000),
+                    ));
+                }
+                tracing::error!("room {}: saving the new game failed: {e}", self.code);
                 return Err(storage_error());
             }
             *self.persisted_room.borrow_mut() = snapshot;
+        } else if self.rated {
+            self.game_slots.clear();
+            return Err(RoomError::new(
+                "RatedUnavailable",
+                "Rated games need the server's game log",
+            ));
         }
 
         self.game = Some(game);
-        self.game_id = Some(game_id);
+        self.game_id = Some(game_id.to_string());
+        self.started_at = store::now();
         self.annotations.clear();
         self.phase = RoomPhase::Playing;
         self.last_outcome = None;
@@ -1082,6 +1355,13 @@ impl Room {
         annotation: Option<Annotation>,
     ) -> Result<(), RoomError> {
         let store = self.store.clone();
+        if self.rated && matches!(action, PlayerAction::Undo | PlayerAction::Reset) {
+            return Err(RoomError::new(
+                "RatedNoUndo",
+                "Undo and Reset are off in rated games",
+            ));
+        }
+        self.check_paused()?;
         let game = self
             .game
             .as_mut()
@@ -1094,11 +1374,12 @@ impl Room {
 
         if let (Some(store), Some(game_id)) = (&store, &self.game_id) {
             let idx = game.revision() - 1;
-            let finish = outcome.and_then(|_| {
+            let finish = outcome.and_then(|outcome| {
                 let bundle = self.replay_bundle()?;
                 Some(Finish {
                     local_ref: game_id.clone(),
                     bundle_json: serde_json::to_vec(&bundle).ok()?,
+                    result: self.rated_result(matches!(outcome, Outcome::Won)),
                 })
             });
             let written = store.append_action(
@@ -1108,12 +1389,17 @@ impl Room {
                 &action,
                 self.annotations.last().and_then(Option::as_ref),
                 &game.state_hash(),
-                finish.as_ref(),
+                finish,
             );
             if let Err(e) = written {
-                tracing::error!("room {}: logging action {idx} failed: {e}", self.code);
                 self.game = before;
                 self.annotations.pop();
+                if e.is_paused() {
+                    return Err(paused_error(
+                        self.services.quiesce.retry_after_ms().unwrap_or(1000),
+                    ));
+                }
+                tracing::error!("room {}: logging action {idx} failed: {e}", self.code);
                 return Err(storage_error());
             }
         }
@@ -1154,7 +1440,7 @@ impl Room {
                 ReplaySeat {
                     seat,
                     display_name: m.map(|m| m.name.clone()).unwrap_or_default(),
-                    account_id: None,
+                    account_id: m.and_then(|m| m.account_id).map(|a| a.to_string()),
                     bot_strategy: bot.map(|s| s.id().to_string()),
                     bot_strategy_version: bot.map(Strategy::version),
                 }
@@ -1185,16 +1471,28 @@ impl Room {
         Ok(())
     }
 
-    fn end_stored_game(&self, status: &str) {
+    fn end_stored_game(&self, status: &str, terminal: Option<Terminal>) {
         if let (Some(store), Some(game_id)) = (&self.store, &self.game_id)
-            && let Err(e) = store.end_game(game_id, status)
+            && let Err(e) = store.end_game(game_id, status, terminal)
         {
             tracing::error!("room {}: closing the stored game failed: {e}", self.code);
         }
     }
 
+    /// What ending the live game early reports for a rated game: a team loss
+    /// (§7.7). `None` for casual games and games already finished.
+    fn forfeit_terminal(&self) -> Option<Terminal> {
+        if self.phase != RoomPhase::Playing {
+            return None;
+        }
+        let result = self.rated_result(false)?;
+
+        Some(Terminal::Result(result))
+    }
+
     fn back_to_lobby(&mut self) {
-        self.end_stored_game(store::status::ABANDONED);
+        let terminal = self.forfeit_terminal();
+        self.end_stored_game(store::status::ABANDONED, terminal);
         if let Some(game) = self.game.take() {
             self.rev_base += game.revision() + 1;
         }

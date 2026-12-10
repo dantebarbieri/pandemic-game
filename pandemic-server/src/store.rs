@@ -1,61 +1,64 @@
-//! Durable game log (design doc §8.4): one SQLite file under `STATE_DIR`.
+//! Durable game log (design doc §8.4) in `STATE_DIR/game.db`, kept in the
+//! shared `game-accounts` schema so the accounts ledger can be staged in the
+//! same transaction as the game write it belongs to (§8.2).
 //!
 //! Every accepted action is committed here before it is broadcast, so a
 //! restarted server can rebuild each live game with `Game::replay` and check
 //! the result against the logged `state_hash`. A finished game's replay bundle
-//! is written in the same transaction as its final action.
+//! (and, for rated games, its result) is written in the same transaction as
+//! its final action.
+//!
+//! Rooms call this from inside their lock, synchronously. All database work
+//! runs on one dedicated thread, one job at a time, which also makes
+//! [`Store::barrier`] wait for every commit already queued (§8.5 quiesce).
 
+use std::future::Future;
 use std::io;
 use std::path::Path;
-use std::sync::Mutex;
+use std::pin::Pin;
+use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use game_accounts::{
+    AbandonReason, GameRoom, LoggedAction, MatchRef, MatchResult, OpenMatch, RecordError,
+    ReplayBundle, Seat,
+};
 use pandemic_core::bot::Annotation;
+use pandemic_core::replay::REPLAY_FORMAT;
 use pandemic_core::{GameConfig, PlayerAction, PlayerId};
-use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sqlx::Row;
+use tokio::sync::{mpsc, oneshot};
+use uuid::Uuid;
 
-const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS game_rooms (
-    game_id    TEXT PRIMARY KEY,
-    room_code  TEXT NOT NULL,
-    status     TEXT NOT NULL,
-    rev_base   INTEGER NOT NULL,
-    rules_rev  INTEGER NOT NULL,
-    config     TEXT NOT NULL,
-    room       TEXT NOT NULL,
-    created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS game_rooms_status ON game_rooms(status);
-CREATE TABLE IF NOT EXISTS game_actions (
-    game_id    TEXT NOT NULL REFERENCES game_rooms(game_id),
-    idx        INTEGER NOT NULL,
-    actor      INTEGER NOT NULL,
-    action     TEXT NOT NULL,
-    annotation TEXT,
-    state_hash TEXT NOT NULL,
-    created_at INTEGER NOT NULL,
-    PRIMARY KEY (game_id, idx)
-);
-CREATE TABLE IF NOT EXISTS game_replays (
-    local_ref  TEXT PRIMARY KEY,
-    game_id    TEXT NOT NULL,
-    bundle     BLOB NOT NULL,
-    created_at INTEGER NOT NULL
-);
-";
+use crate::quiesce::Quiesce;
 
-/// Status values of `game_rooms.status`.
+/// Status values of a stored room, as the shared schema spells them.
 pub mod status {
-    pub const LIVE: &str = "live";
+    pub const LIVE: &str = "active";
     pub const FINISHED: &str = "finished";
     pub const ABANDONED: &str = "abandoned";
     /// Replay failed or did not reproduce the logged hash; never resumed.
-    pub const BROKEN: &str = "broken";
+    pub const BROKEN: &str = "unrecoverable";
 }
+
+/// Identifies this server build in stored rooms and replays.
+pub const ENGINE_BUILD: &str = concat!("pandemic-server/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug)]
 pub struct StoreError(pub String);
+
+const PAUSED: &str = "the server is quiesced for an update";
+
+impl StoreError {
+    /// The write reached the database thread while a quiesce was active.
+    pub fn is_paused(&self) -> bool {
+        self.0 == PAUSED
+    }
+}
 
 impl std::fmt::Display for StoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -65,8 +68,14 @@ impl std::fmt::Display for StoreError {
 
 impl std::error::Error for StoreError {}
 
-impl From<rusqlite::Error> for StoreError {
-    fn from(e: rusqlite::Error) -> Self {
+impl From<RecordError> for StoreError {
+    fn from(e: RecordError) -> Self {
+        Self(e.to_string())
+    }
+}
+
+impl From<sqlx::Error> for StoreError {
+    fn from(e: sqlx::Error) -> Self {
         Self(e.to_string())
     }
 }
@@ -99,75 +108,225 @@ pub struct StoredGame {
     pub config: GameConfig,
     /// The room's [`crate::room::RoomSnapshot`] as JSON.
     pub room: String,
+    pub rated: bool,
+    pub created_at: i64,
     pub actions: Vec<LoggedRow>,
 }
 
-/// The finishing write: the replay bundle stored with the last action.
+/// The finishing write: the replay bundle stored with the last action, and
+/// the rated result staged with it.
 pub struct Finish {
     pub local_ref: String,
     pub bundle_json: Vec<u8>,
+    pub result: Option<MatchResult>,
 }
+
+/// What a new game writes besides its room row.
+pub struct NewGame<'a> {
+    pub game_id: &'a str,
+    pub room_code: &'a str,
+    pub rev_base: u64,
+    pub rules_rev: u32,
+    pub config: &'a GameConfig,
+    pub room: &'a str,
+    pub seats: Vec<Seat>,
+    pub rated: bool,
+    /// Staged in the same transaction for rated games.
+    pub open: Option<OpenMatch>,
+}
+
+/// The game-specific part of a stored room (`GameRoom::config`).
+#[derive(Serialize, Deserialize)]
+struct RoomBody {
+    config: GameConfig,
+    rev_base: u64,
+    room: String,
+    created_at: i64,
+    #[serde(default)]
+    rated: bool,
+}
+
+/// The game-specific part of a logged action (`LoggedAction::action`).
+#[derive(Serialize, Deserialize)]
+struct ActionBody {
+    actor: PlayerId,
+    action: PlayerAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    annotation: Option<Annotation>,
+}
+
+type BoxFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
+type Job = Box<dyn FnOnce(game_accounts::Store) -> BoxFuture + Send>;
 
 pub struct Store {
-    conn: Mutex<Connection>,
+    jobs: mpsc::UnboundedSender<Job>,
+    inner: game_accounts::Store,
+    /// Checked on the database thread right before a game write, so no write
+    /// queued behind [`Store::barrier`] can commit while quiesced.
+    gate: OnceLock<Arc<Quiesce>>,
 }
 
-fn now() -> i64 {
+pub fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
 }
 
+fn check_gate(gate: &Option<Arc<Quiesce>>) -> Result<(), StoreError> {
+    if gate.as_ref().is_some_and(|q| q.active()) {
+        return Err(StoreError(PAUSED.into()));
+    }
+    Ok(())
+}
+
+fn parse_ref(game_id: &str) -> Result<MatchRef, StoreError> {
+    Uuid::parse_str(game_id).map_err(|_| StoreError(format!("bad game id {game_id:?}")))
+}
+
 impl Store {
-    /// Open (creating if needed) `dir/game.db`.
+    /// Open (creating if needed) `dir/game.db`, migrating a log written by an
+    /// older build of this server.
     pub fn open(dir: &Path) -> Result<Self, StoreError> {
         std::fs::create_dir_all(dir)?;
-        let conn = Connection::open(dir.join("game.db"))?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "FULL")?;
-        conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.execute_batch(SCHEMA)?;
+        let path = dir.join("game.db");
+        // `sqlite:PATH`, not `sqlite://PATH`, which reads a Windows drive
+        // letter as a URL host.
+        let url = format!(
+            "sqlite:{}?mode=rwc",
+            path.display().to_string().replace('\\', "/")
+        );
+        let (jobs, mut rx) = mpsc::unbounded_channel::<Job>();
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("game-db".into())
+            .spawn(move || {
+                let rt = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt,
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(StoreError::from(e)));
+                        return;
+                    }
+                };
+                rt.block_on(async move {
+                    let opened = async {
+                        migrate_legacy_schema(&url).await?;
+                        let store = game_accounts::Store::connect(&url).await?;
+                        copy_legacy_rows(&store).await?;
+                        Ok::<_, StoreError>(store)
+                    }
+                    .await;
+                    let store = match opened {
+                        Ok(store) => {
+                            let _ = ready_tx.send(Ok(store.clone()));
+                            store
+                        }
+                        Err(e) => {
+                            let _ = ready_tx.send(Err(e));
+                            return;
+                        }
+                    };
+                    while let Some(job) = rx.recv().await {
+                        job(store.clone()).await;
+                    }
+                });
+            })?;
+        let inner = ready_rx
+            .recv()
+            .map_err(|_| StoreError("the database thread stopped".into()))??;
         Ok(Self {
-            conn: Mutex::new(conn),
+            jobs,
+            inner,
+            gate: OnceLock::new(),
         })
     }
 
-    fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    /// Refuse game writes while `quiesce` is active.
+    pub fn set_gate(&self, quiesce: Arc<Quiesce>) {
+        let _ = self.gate.set(quiesce);
     }
 
-    pub fn start_game(
-        &self,
-        game_id: &str,
-        room_code: &str,
-        rev_base: u64,
-        rules_rev: u32,
-        config: &GameConfig,
-        room: &str,
-    ) -> Result<(), StoreError> {
-        let config = serde_json::to_string(config)?;
+    fn gate(&self) -> Option<Arc<Quiesce>> {
+        self.gate.get().cloned()
+    }
+
+    /// The shared store, for the accounts client (which runs its own tasks).
+    pub fn accounts_store(&self) -> game_accounts::Store {
+        self.inner.clone()
+    }
+
+    /// Run `f` on the database thread and wait for its result.
+    fn run<T, F, Fut>(&self, f: F) -> Result<T, StoreError>
+    where
+        T: Send + 'static,
+        F: FnOnce(game_accounts::Store) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<T, StoreError>> + Send + 'static,
+    {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let job: Job = Box::new(move |store| {
+            Box::pin(async move {
+                let _ = tx.send(f(store).await);
+            })
+        });
+        self.jobs
+            .send(job)
+            .map_err(|_| StoreError("the database thread stopped".into()))?;
+        rx.recv()
+            .map_err(|_| StoreError("the database thread stopped".into()))?
+    }
+
+    /// Resolves once every write queued before it has committed.
+    pub async fn barrier(&self) {
+        let (tx, rx) = oneshot::channel();
+        let job: Job = Box::new(move |_| {
+            Box::pin(async move {
+                let _ = tx.send(());
+            })
+        });
+        if self.jobs.send(job).is_ok() {
+            let _ = rx.await;
+        }
+    }
+
+    pub fn start_game(&self, game: NewGame<'_>) -> Result<(), StoreError> {
+        let local_ref = parse_ref(game.game_id)?;
         let t = now();
-        self.conn().execute(
-            "INSERT INTO game_rooms
-                (game_id, room_code, status, rev_base, rules_rev, config, room, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
-            params![
-                game_id,
-                room_code,
-                status::LIVE,
-                rev_base as i64,
-                rules_rev,
-                config,
-                room,
-                t
-            ],
-        )?;
-        Ok(())
+        let room = GameRoom {
+            local_ref,
+            room_code: game.room_code.to_string(),
+            seats: game.seats,
+            config: serde_json::to_value(RoomBody {
+                config: game.config.clone(),
+                rev_base: game.rev_base,
+                room: game.room.to_string(),
+                created_at: t,
+                rated: game.rated,
+            })?,
+            rules_rev: game.rules_rev,
+            engine_build: ENGINE_BUILD.to_string(),
+            status: status::LIVE.to_string(),
+            updated_at: t,
+        };
+        let open = game.open;
+        let gate = self.gate();
+        self.run(move |store| async move {
+            check_gate(&gate)?;
+            let mut tx = store.begin().await?;
+            tx.put_room(&room).await?;
+            if let Some(open) = open {
+                let _ = tx.open_match(open).await?;
+            }
+            tx.commit().await?;
+            Ok(())
+        })
     }
 
-    /// Commit action `idx`. With `finish`, the game is marked finished and its
-    /// replay bundle stored in the same transaction.
+    /// Commit action `idx` (0-based). With `finish`, the game is marked
+    /// finished and its replay bundle (and result) stored in the same
+    /// transaction.
     #[allow(clippy::too_many_arguments)]
     pub fn append_action(
         &self,
@@ -177,145 +336,378 @@ impl Store {
         action: &PlayerAction,
         annotation: Option<&Annotation>,
         state_hash: &str,
-        finish: Option<&Finish>,
+        finish: Option<Finish>,
     ) -> Result<(), StoreError> {
-        let action = serde_json::to_string(action)?;
-        let annotation = annotation.map(serde_json::to_string).transpose()?;
-        let bundle = finish
-            .map(|f| zstd::encode_all(f.bundle_json.as_slice(), 9))
-            .transpose()?;
+        let local_ref = parse_ref(game_id)?;
         let t = now();
-        let mut conn = self.conn();
-        let tx = conn.transaction()?;
-        tx.execute(
-            "INSERT INTO game_actions (game_id, idx, actor, action, annotation, state_hash, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![game_id, idx as i64, actor as i64, action, annotation, state_hash, t],
-        )?;
-        let status = if finish.is_some() {
-            status::FINISHED
-        } else {
-            status::LIVE
+        let logged = LoggedAction {
+            idx: idx + 1,
+            actor_seat: Some(actor as u16),
+            action: serde_json::to_value(ActionBody {
+                actor,
+                action: action.clone(),
+                annotation: annotation.cloned(),
+            })?,
+            state_hash: state_hash.to_string(),
+            at: t,
         };
-        tx.execute(
-            "UPDATE game_rooms SET status = ?2, updated_at = ?3 WHERE game_id = ?1",
-            params![game_id, status, t],
-        )?;
-        if let (Some(f), Some(bundle)) = (finish, bundle) {
-            tx.execute(
-                "INSERT OR REPLACE INTO game_replays (local_ref, game_id, bundle, created_at)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![f.local_ref, game_id, bundle, t],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
+        let finish = finish
+            .map(|f| -> Result<_, StoreError> {
+                let compressed = zstd::encode_all(f.bundle_json.as_slice(), 9)?;
+                let bundle = ReplayBundle {
+                    replay_format: REPLAY_FORMAT,
+                    rules_rev: pandemic_core::GameHistory::RULES_REV,
+                    engine_build: ENGINE_BUILD.to_string(),
+                    bundle: BASE64.encode(compressed),
+                    finished_at: t,
+                };
+                Ok((bundle, f.result))
+            })
+            .transpose()?;
+        let gate = self.gate();
+        self.run(move |store| async move {
+            check_gate(&gate)?;
+            let mut tx = store.begin().await?;
+            tx.append_action(local_ref, &logged).await?;
+            if let Some((bundle, result)) = finish {
+                if let Some(mut room) = load_room(&mut tx, local_ref).await? {
+                    room.status = status::FINISHED.to_string();
+                    room.updated_at = t;
+                    tx.put_room(&room).await?;
+                }
+                tx.write_replay(local_ref, &bundle).await?;
+                if let Some(result) = result {
+                    let _ = tx.report_result(local_ref, result).await?;
+                }
+            }
+            tx.commit().await?;
+            Ok(())
+        })
     }
 
-    pub fn update_room(&self, game_id: &str, room: &str) -> Result<(), StoreError> {
-        self.conn().execute(
-            "UPDATE game_rooms SET room = ?2, updated_at = ?3 WHERE game_id = ?1",
-            params![game_id, room, now()],
-        )?;
-        Ok(())
+    pub fn update_room(&self, game_id: &str, room_json: &str) -> Result<(), StoreError> {
+        let local_ref = parse_ref(game_id)?;
+        let room_json = room_json.to_string();
+        self.run(move |store| async move {
+            let mut tx = store.begin().await?;
+            if let Some(mut room) = load_room(&mut tx, local_ref).await? {
+                let mut body: RoomBody = serde_json::from_value(room.config)?;
+                body.room = room_json;
+                room.config = serde_json::to_value(body)?;
+                room.updated_at = now();
+                tx.put_room(&room).await?;
+            }
+            tx.commit().await?;
+            Ok(())
+        })
     }
 
-    /// Set the status of a game that is still live; finished games keep theirs.
-    pub fn end_game(&self, game_id: &str, new_status: &str) -> Result<(), StoreError> {
-        self.conn().execute(
-            "UPDATE game_rooms SET status = ?2, updated_at = ?3
-             WHERE game_id = ?1 AND status = ?4",
-            params![game_id, new_status, now(), status::LIVE],
-        )?;
-        Ok(())
+    /// Set the status of a game that is still live; finished games keep
+    /// theirs. `abandon` is staged with it when the game had a ledger entry.
+    pub fn end_game(
+        &self,
+        game_id: &str,
+        new_status: &str,
+        terminal: Option<Terminal>,
+    ) -> Result<(), StoreError> {
+        let local_ref = parse_ref(game_id)?;
+        let new_status = new_status.to_string();
+        self.run(move |store| async move {
+            let mut tx = store.begin().await?;
+            if let Some(mut room) = load_room(&mut tx, local_ref).await?
+                && room.status == status::LIVE
+            {
+                room.status = new_status;
+                room.updated_at = now();
+                tx.put_room(&room).await?;
+                match terminal {
+                    Some(Terminal::Abandon(reason)) => {
+                        let _ = tx.abandon(local_ref, reason).await?;
+                    }
+                    Some(Terminal::Result(result)) => {
+                        let _ = tx.report_result(local_ref, result).await?;
+                    }
+                    None => {}
+                }
+            }
+            tx.commit().await?;
+            Ok(())
+        })
     }
 
+    /// Never resume this game; a rated one is reported as unrecoverable.
     pub fn mark_broken(&self, game_id: &str) -> Result<(), StoreError> {
-        self.conn().execute(
-            "UPDATE game_rooms SET status = ?2, updated_at = ?3 WHERE game_id = ?1",
-            params![game_id, status::BROKEN, now()],
-        )?;
-        Ok(())
+        let local_ref = parse_ref(game_id)?;
+        self.run(move |store| async move {
+            let mut tx = store.begin().await?;
+            if let Some(mut room) = load_room(&mut tx, local_ref).await? {
+                room.status = status::BROKEN.to_string();
+                room.updated_at = now();
+                tx.put_room(&room).await?;
+            }
+            tx.commit().await?;
+            if store.ledger(local_ref).await?.is_some() {
+                store.recover(local_ref, false).await?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Startup recovery for a game that resumed normally (§8.3).
+    pub fn mark_resumed(&self, game_id: &str) -> Result<(), StoreError> {
+        let local_ref = parse_ref(game_id)?;
+        self.run(move |store| async move {
+            if store.ledger(local_ref).await?.is_some() {
+                store.recover(local_ref, true).await?;
+            }
+            Ok(())
+        })
     }
 
     pub fn status(&self, game_id: &str) -> Result<Option<String>, StoreError> {
-        Ok(self
-            .conn()
-            .query_row(
-                "SELECT status FROM game_rooms WHERE game_id = ?1",
-                params![game_id],
-                |row| row.get(0),
-            )
-            .optional()?)
+        let Ok(local_ref) = parse_ref(game_id) else {
+            return Ok(None);
+        };
+        self.run(move |store| async move {
+            let mut tx = store.begin().await?;
+            let room = load_room(&mut tx, local_ref).await?;
+            tx.commit().await?;
+            Ok(room.map(|r| r.status))
+        })
     }
 
     /// Every game still marked live, with its logged actions in order.
     pub fn live_games(&self) -> Result<Vec<StoredGame>, StoreError> {
-        let conn = self.conn();
-        let mut games = Vec::new();
-        let mut rooms = conn.prepare(
-            "SELECT game_id, room_code, rev_base, rules_rev, config, room
-             FROM game_rooms WHERE status = ?1 ORDER BY created_at",
-        )?;
-        let rows = rooms.query_map(params![status::LIVE], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, u32>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-            ))
-        })?;
-        let mut actions = conn.prepare(
-            "SELECT actor, action, annotation, state_hash FROM game_actions
-             WHERE game_id = ?1 ORDER BY idx",
-        )?;
-        for row in rows {
-            let (game_id, room_code, rev_base, rules_rev, config, room) = row?;
-            let logged = actions
-                .query_map(params![game_id], |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, String>(3)?,
-                    ))
-                })?
-                .map(|r| {
-                    let (actor, action, annotation, state_hash) = r?;
-                    Ok(LoggedRow {
-                        actor: actor as PlayerId,
-                        action: serde_json::from_str(&action)?,
-                        annotation: annotation.map(|a| serde_json::from_str(&a)).transpose()?,
-                        state_hash,
-                    })
-                })
-                .collect::<Result<Vec<_>, StoreError>>()?;
-            games.push(StoredGame {
-                game_id,
-                room_code,
-                rev_base: rev_base as u64,
-                rules_rev,
-                config: serde_json::from_str(&config)?,
-                room,
-                actions: logged,
+        self.run(|store| async move {
+            let mut rooms = store.active_rooms().await?;
+            rooms.sort_by_key(|r| {
+                serde_json::from_value::<RoomBody>(r.config.clone())
+                    .map(|b| b.created_at)
+                    .unwrap_or(0)
             });
-        }
-        Ok(games)
+            let mut games = Vec::with_capacity(rooms.len());
+            for room in rooms {
+                let game_id = room.local_ref.to_string();
+                let body: RoomBody = match serde_json::from_value(room.config) {
+                    Ok(body) => body,
+                    Err(e) => {
+                        tracing::error!("game {game_id}: unreadable room row: {e}");
+                        continue;
+                    }
+                };
+                let actions = store
+                    .actions(room.local_ref)
+                    .await?
+                    .into_iter()
+                    .map(|a| {
+                        let body: ActionBody = serde_json::from_value(a.action)?;
+                        Ok(LoggedRow {
+                            actor: body.actor,
+                            action: body.action,
+                            annotation: body.annotation,
+                            state_hash: a.state_hash,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, StoreError>>();
+                // A row that does not parse still yields a game, with no
+                // actions and a hash that cannot match, so it is marked broken.
+                let actions = actions.unwrap_or_else(|e| {
+                    tracing::error!("game {game_id}: unreadable action log: {e}");
+                    vec![LoggedRow {
+                        actor: 0,
+                        action: PlayerAction::EndActions,
+                        annotation: None,
+                        state_hash: String::new(),
+                    }]
+                });
+                games.push(StoredGame {
+                    game_id,
+                    room_code: room.room_code,
+                    rev_base: body.rev_base,
+                    rules_rev: room.rules_rev,
+                    config: body.config,
+                    room: body.room,
+                    rated: body.rated,
+                    created_at: body.created_at,
+                    actions,
+                });
+            }
+            Ok(games)
+        })
     }
 
     /// The replay bundle JSON for `local_ref`, decompressed.
     pub fn replay(&self, local_ref: &str) -> Result<Option<Vec<u8>>, StoreError> {
-        let blob: Option<Vec<u8>> = self
-            .conn()
-            .query_row(
-                "SELECT bundle FROM game_replays WHERE local_ref = ?1",
-                params![local_ref],
-                |row| row.get(0),
-            )
-            .optional()?;
-        blob.map(|b| zstd::decode_all(b.as_slice()).map_err(StoreError::from))
+        let Ok(local_ref) = parse_ref(local_ref) else {
+            return Ok(None);
+        };
+        let bundle = self.run(move |store| async move { Ok(store.replay(local_ref).await?) })?;
+        bundle
+            .map(|b| {
+                let compressed = BASE64
+                    .decode(b.bundle)
+                    .map_err(|e| StoreError(e.to_string()))?;
+                Ok(zstd::decode_all(compressed.as_slice())?)
+            })
             .transpose()
     }
+}
+
+/// A terminal ledger item staged when a live game ends without a final move.
+pub enum Terminal {
+    Abandon(AbandonReason),
+    Result(MatchResult),
+}
+
+async fn load_room(
+    tx: &mut game_accounts::StoreTx<'_>,
+    local_ref: MatchRef,
+) -> Result<Option<GameRoom>, StoreError> {
+    let sql = tx.sql("SELECT body FROM game_rooms WHERE local_ref=?");
+    let row = sqlx::query(&sql)
+        .bind(local_ref.to_string())
+        .fetch_optional(tx.connection())
+        .await?;
+    row.map(|r| {
+        let body: String = r.try_get("body")?;
+        Ok(serde_json::from_str(&body)?)
+    })
+    .transpose()
+}
+
+// ─── Migration from the first durable-log schema ────────────────────
+
+/// The first release of this log used the same table names with a
+/// `game_id` column. Move those tables aside before the shared schema is
+/// created; [`copy_legacy_rows`] then converts their rows.
+async fn migrate_legacy_schema(url: &str) -> Result<(), StoreError> {
+    use sqlx::Connection;
+    let mut conn = sqlx::SqliteConnection::connect(url).await?;
+    let legacy: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pragma_table_info('game_rooms') WHERE name = 'game_id'",
+    )
+    .fetch_one(&mut conn)
+    .await?;
+    if legacy > 0 {
+        tracing::info!("migrating the game log to the shared accounts schema");
+        let mut tx = conn.begin().await?;
+        for sql in [
+            "DROP INDEX IF EXISTS game_rooms_status",
+            "ALTER TABLE game_rooms RENAME TO legacy_v1_rooms",
+            "ALTER TABLE game_actions RENAME TO legacy_v1_actions",
+            "ALTER TABLE game_replays RENAME TO legacy_v1_replays",
+        ] {
+            sqlx::query(sql).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+    }
+    conn.close().await?;
+    Ok(())
+}
+
+async fn copy_legacy_rows(store: &game_accounts::Store) -> Result<(), StoreError> {
+    let present: i64 = sqlx::query(
+        "SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name='legacy_v1_rooms'",
+    )
+    .fetch_one(store.pool())
+    .await?
+    .try_get("n")?;
+    if present == 0 {
+        return Ok(());
+    }
+    let mut tx = store.begin().await?;
+    let rooms = sqlx::query(
+        "SELECT game_id, room_code, status, rev_base, rules_rev, config, room, created_at, updated_at
+         FROM legacy_v1_rooms",
+    )
+    .fetch_all(tx.connection())
+    .await?;
+    for row in rooms {
+        let game_id: String = row.try_get("game_id")?;
+        let Ok(local_ref) = Uuid::parse_str(&game_id) else {
+            continue;
+        };
+        let legacy_status: String = row.try_get("status")?;
+        let status = match legacy_status.as_str() {
+            "live" => status::LIVE,
+            "finished" => status::FINISHED,
+            "broken" => status::BROKEN,
+            _ => status::ABANDONED,
+        };
+        let config: String = row.try_get("config")?;
+        let body = RoomBody {
+            config: serde_json::from_str(&config)?,
+            rev_base: row.try_get::<i64, _>("rev_base")? as u64,
+            room: row.try_get("room")?,
+            created_at: row.try_get("created_at")?,
+            rated: false,
+        };
+        tx.put_room(&GameRoom {
+            local_ref,
+            room_code: row.try_get("room_code")?,
+            seats: Vec::new(),
+            config: serde_json::to_value(body)?,
+            rules_rev: row.try_get::<i64, _>("rules_rev")? as u32,
+            engine_build: ENGINE_BUILD.to_string(),
+            status: status.to_string(),
+            updated_at: row.try_get("updated_at")?,
+        })
+        .await?;
+        let actions = sqlx::query(
+            "SELECT idx, actor, action, annotation, state_hash, created_at
+             FROM legacy_v1_actions WHERE game_id = ? ORDER BY idx",
+        )
+        .bind(&game_id)
+        .fetch_all(tx.connection())
+        .await?;
+        for a in actions {
+            let actor = a.try_get::<i64, _>("actor")? as PlayerId;
+            let action: String = a.try_get("action")?;
+            let annotation: Option<String> = a.try_get("annotation")?;
+            let body = json!({
+                "actor": actor,
+                "action": serde_json::from_str::<Value>(&action)?,
+                "annotation": annotation.map(|s| serde_json::from_str::<Value>(&s)).transpose()?,
+            });
+            tx.append_action(
+                local_ref,
+                &LoggedAction {
+                    idx: a.try_get::<i64, _>("idx")? as u64 + 1,
+                    actor_seat: Some(actor as u16),
+                    action: body,
+                    state_hash: a.try_get("state_hash")?,
+                    at: a.try_get("created_at")?,
+                },
+            )
+            .await?;
+        }
+        let replay =
+            sqlx::query("SELECT bundle, created_at FROM legacy_v1_replays WHERE local_ref = ?")
+                .bind(&game_id)
+                .fetch_optional(tx.connection())
+                .await?;
+        if let Some(r) = replay {
+            let blob: Vec<u8> = r.try_get("bundle")?;
+            tx.write_replay(
+                local_ref,
+                &ReplayBundle {
+                    replay_format: REPLAY_FORMAT,
+                    rules_rev: row.try_get::<i64, _>("rules_rev")? as u32,
+                    engine_build: ENGINE_BUILD.to_string(),
+                    bundle: BASE64.encode(blob),
+                    finished_at: r.try_get("created_at")?,
+                },
+            )
+            .await?;
+        }
+    }
+    for sql in [
+        "DROP TABLE legacy_v1_replays",
+        "DROP TABLE legacy_v1_actions",
+        "DROP TABLE legacy_v1_rooms",
+    ] {
+        sqlx::query(sql).execute(tx.connection()).await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }

@@ -1,5 +1,7 @@
 export interface CreateRoomRequest {
 	player_name: string;
+	/** Ask for a rated room; needs a signed-in full account and a server with rated rooms on. */
+	rated?: boolean;
 }
 export interface CreateRoomResponse {
 	room_code: string;
@@ -29,6 +31,7 @@ export interface RoomInfoResponse {
 	max_players: number;
 	difficulty: string;
 	phase: string;
+	rated?: boolean;
 }
 
 export interface MetaResponse {
@@ -37,6 +40,23 @@ export interface MetaResponse {
 	difficulties: string[];
 	/** Bots the host can seat; missing on older servers. */
 	bots?: BotMeta[];
+	/** Present when the server is connected to shared accounts. */
+	accounts?: AccountsMeta;
+}
+
+export interface AccountsMeta {
+	/** Browser-facing accounts origin for sign-in. */
+	public_url: string;
+	rated_rooms: boolean;
+}
+
+/** A seat held by the signed-in account (`GET /api/me/rooms`). */
+export interface MyRoom {
+	room_code: string;
+	session_token: string;
+	phase: string;
+	spectator: boolean;
+	rated: boolean;
 }
 
 export interface BotMeta {
@@ -76,13 +96,17 @@ async function rpc<T>(
 	method: 'GET' | 'POST',
 	path: string,
 	body?: unknown,
-	base: string = DEFAULT_SERVER_URL
+	base: string = DEFAULT_SERVER_URL,
+	auth?: string
 ): Promise<T> {
 	let res: Response;
+	const headers: Record<string, string> = {};
+	if (body !== undefined) headers['content-type'] = 'application/json';
+	if (auth) headers.authorization = `Bearer ${auth}`;
 	try {
 		res = await fetch(`${base}${path}`, {
 			method,
-			headers: body !== undefined ? { 'content-type': 'application/json' } : undefined,
+			headers,
 			body: body !== undefined ? JSON.stringify(body) : undefined
 		});
 	} catch {
@@ -99,21 +123,28 @@ export function normalizeRoomCode(raw: string): string {
 	return raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
-export function createRoom(req: CreateRoomRequest, base?: string) {
-	return rpc<CreateRoomResponse>('POST', '/api/rooms', req, base);
+/** `auth` is an accounts game token; it binds the seat to the signed-in account. */
+export function createRoom(req: CreateRoomRequest, base?: string, auth?: string) {
+	return rpc<CreateRoomResponse>('POST', '/api/rooms', req, base, auth);
 }
 
-export function joinRoom(code: string, req: JoinRoomRequest, base?: string) {
-	return rpc<JoinRoomResponse>('POST', `/api/rooms/${encodeURIComponent(code)}/join`, req, base);
+export function joinRoom(code: string, req: JoinRoomRequest, base?: string, auth?: string) {
+	return rpc<JoinRoomResponse>('POST', `/api/rooms/${encodeURIComponent(code)}/join`, req, base, auth);
 }
 
-export function spectateRoom(code: string, req: SpectateRoomRequest, base?: string) {
+export function spectateRoom(code: string, req: SpectateRoomRequest, base?: string, auth?: string) {
 	return rpc<SpectateRoomResponse>(
 		'POST',
 		`/api/rooms/${encodeURIComponent(code)}/spectate`,
 		req,
-		base
+		base,
+		auth
 	);
+}
+
+/** Rooms where the signed-in account holds a seat, with a token to reconnect on this device. */
+export function myRooms(auth: string, base?: string) {
+	return rpc<MyRoom[]>('GET', '/api/me/rooms', undefined, base, auth);
 }
 
 export function roomInfo(code: string, base?: string) {

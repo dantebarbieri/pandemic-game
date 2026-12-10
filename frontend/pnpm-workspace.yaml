@@ -1,0 +1,4 @@
+# The vendored accounts-svelte tarball depends on accounts-client@0.1.0, which is not on npm.
+# Point it at the vendored tarball too (see scripts/vendor-accounts.mjs).
+overrides:
+  '@danteb/accounts-client': file:vendor/danteb-accounts-client-0.1.0.tgz

@@ -9,7 +9,9 @@ use pandemic_core::{Game, GameHistory, LoggedAction};
 use rand::Rng;
 use tokio::sync::{Mutex, watch};
 
-use crate::room::{Room, RoomSnapshot, SharedRoom, Timings, validate_name};
+use crate::room::{
+    Identity, Room, RoomSnapshot, Services, SharedRoom, Timings, Who, validate_name,
+};
 use crate::session::SessionToken;
 use crate::store::{Store, StoredGame};
 
@@ -39,6 +41,10 @@ pub struct SessionRef {
 pub enum LobbyError {
     NotFound,
     BadRequest(String),
+    /// Quiesced for a deploy; retry after this many milliseconds.
+    Paused(u64),
+    /// A bearer token was sent but is not valid.
+    Unauthorized,
 }
 
 impl std::fmt::Display for LobbyError {
@@ -46,6 +52,8 @@ impl std::fmt::Display for LobbyError {
         match self {
             LobbyError::NotFound => f.write_str("Room not found"),
             LobbyError::BadRequest(msg) => f.write_str(msg),
+            LobbyError::Paused(_) => f.write_str("updating"),
+            LobbyError::Unauthorized => f.write_str("Sign in again"),
         }
     }
 }
@@ -63,6 +71,16 @@ impl IntoResponse for LobbyError {
         let status = match self {
             LobbyError::NotFound => StatusCode::NOT_FOUND,
             LobbyError::BadRequest(_) => StatusCode::BAD_REQUEST,
+            LobbyError::Unauthorized => StatusCode::UNAUTHORIZED,
+            LobbyError::Paused(ms) => {
+                let secs = ms.div_ceil(1000).max(1).to_string();
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    [(axum::http::header::RETRY_AFTER, secs)],
+                    "updating",
+                )
+                    .into_response();
+            }
         };
         (status, self.to_string()).into_response()
     }
@@ -77,6 +95,18 @@ pub struct Lobby {
     pub store: Option<Arc<Store>>,
     /// Flipped to `true` when the server begins shutting down.
     pub shutdown: watch::Sender<bool>,
+    /// Accounts and the deploy barrier, shared with every room.
+    pub services: Services,
+}
+
+/// A room a signed-in account holds a place in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountRoom {
+    pub code: String,
+    pub session_token: String,
+    pub phase: &'static str,
+    pub spectator: bool,
+    pub rated: bool,
 }
 
 impl Lobby {
@@ -92,12 +122,41 @@ impl Lobby {
             timings,
             store: None,
             shutdown: watch::channel(false).0,
+            services: Services::default(),
         }
     }
 
     pub fn with_store(mut self, store: Option<Arc<Store>>) -> Self {
         self.store = store;
+        self.gate_store();
         self
+    }
+
+    pub fn with_services(mut self, services: Services) -> Self {
+        self.services = services;
+        self.gate_store();
+        self
+    }
+
+    fn gate_store(&self) {
+        if let Some(store) = &self.store {
+            store.set_gate(self.services.quiesce.clone());
+        }
+    }
+
+    fn check_paused(&self) -> Result<(), LobbyError> {
+        match self.services.quiesce.retry_after_ms() {
+            Some(ms) => Err(LobbyError::Paused(ms)),
+            None => Ok(()),
+        }
+    }
+
+    /// Credit a finished deploy pause to every room's timers (§8.5).
+    pub async fn credit_pause(&self, paused: Duration) {
+        let rooms: Vec<SharedRoom> = self.rooms.iter().map(|e| e.value().clone()).collect();
+        for room in rooms {
+            room.lock().await.credit_pause(paused);
+        }
     }
 
     /// Tell every socket the server is restarting; they close with code 1012.
@@ -123,7 +182,12 @@ impl Lobby {
         for stored in games {
             let game_id = stored.game_id.clone();
             match self.resume_one(store, stored) {
-                Ok(room) => resumed.push(room),
+                Ok(room) => {
+                    if let Err(e) = store.mark_resumed(&game_id) {
+                        tracing::error!("recovering the ledger of game {game_id} failed: {e}");
+                    }
+                    resumed.push(room);
+                }
                 Err(reason) => {
                     tracing::error!("game {game_id} cannot be resumed: {reason}");
                     if let Err(e) = store.mark_broken(&game_id) {
@@ -175,7 +239,8 @@ impl Lobby {
             annotations,
             self.timings,
             Some(store.clone()),
-        );
+        )
+        .with_services(self.services.clone());
         for (_, token) in room.human_tokens() {
             self.sessions
                 .insert(token, SessionRef { code: code.clone() });
@@ -191,6 +256,17 @@ impl Lobby {
         &self,
         player_name: &str,
     ) -> Result<(String, SessionToken, usize), LobbyError> {
+        self.create_room_as(player_name, None, false)
+    }
+
+    /// [`Lobby::create_room`] for a signed-in creator, optionally rated.
+    pub fn create_room_as(
+        &self,
+        player_name: &str,
+        identity: Option<Identity>,
+        rated: bool,
+    ) -> Result<(String, SessionToken, usize), LobbyError> {
+        self.check_paused()?;
         let name = validate_name(player_name)?;
         if self.rooms.len() >= self.max_rooms {
             return Err(LobbyError::BadRequest(
@@ -204,7 +280,9 @@ impl Lobby {
             let code = random_room_code(&mut rng);
             if let Entry::Vacant(slot) = self.rooms.entry(code.clone()) {
                 let room = Room::new(code.clone(), name, token.clone(), self.timings)
-                    .with_store(self.store.clone());
+                    .with_store(self.store.clone())
+                    .with_services(self.services.clone())
+                    .with_owner(identity, rated)?;
                 slot.insert(Arc::new(Mutex::new(room)));
                 self.sessions
                     .insert(token.to_string(), SessionRef { code: code.clone() });
@@ -219,12 +297,28 @@ impl Lobby {
         code: &str,
         player_name: &str,
     ) -> Result<(SessionToken, usize), LobbyError> {
+        self.join_room_as(code, player_name, None).await
+    }
+
+    /// [`Lobby::join_room`] for a signed-in player. An account that already
+    /// holds a seat here gets that seat back instead of a second one.
+    pub async fn join_room_as(
+        &self,
+        code: &str,
+        player_name: &str,
+        identity: Option<Identity>,
+    ) -> Result<(SessionToken, usize), LobbyError> {
         let name = validate_name(player_name)?;
         let room_ref = self.get_room(code).ok_or(LobbyError::NotFound)?;
         let mut room = room_ref.lock().await;
+        if let Some(id) = identity
+            && let Some((Who::Player(slot), token)) = room.token_of_account(id.account_id)
+        {
+            return Ok((SessionToken::from(token), slot));
+        }
 
         let token = SessionToken::new();
-        let slot = room.join_player(name, token.clone())?;
+        let slot = room.join_player_as(name, token.clone(), identity)?;
         self.sessions.insert(
             token.to_string(),
             SessionRef {
@@ -240,12 +334,26 @@ impl Lobby {
         code: &str,
         player_name: &str,
     ) -> Result<(SessionToken, usize), LobbyError> {
+        self.spectate_room_as(code, player_name, None).await
+    }
+
+    pub async fn spectate_room_as(
+        &self,
+        code: &str,
+        player_name: &str,
+        identity: Option<Identity>,
+    ) -> Result<(SessionToken, usize), LobbyError> {
         let name = validate_name(player_name)?;
         let room_ref = self.get_room(code).ok_or(LobbyError::NotFound)?;
         let mut room = room_ref.lock().await;
+        if let Some(id) = identity
+            && let Some((Who::Spectator(idx), token)) = room.token_of_account(id.account_id)
+        {
+            return Ok((SessionToken::from(token), idx));
+        }
 
         let token = SessionToken::new();
-        let idx = room.add_spectator(name, token.clone())?;
+        let idx = room.add_spectator_as(name, token.clone(), identity)?;
         self.sessions.insert(
             token.to_string(),
             SessionRef {
@@ -253,6 +361,26 @@ impl Lobby {
             },
         );
         Ok((token, idx))
+    }
+
+    /// Every room `account` holds a place in, for "resume your games".
+    pub async fn rooms_of(&self, account: game_accounts::AccountId) -> Vec<AccountRoom> {
+        let rooms: Vec<SharedRoom> = self.rooms.iter().map(|e| e.value().clone()).collect();
+        let mut found = Vec::new();
+        for room in rooms {
+            let room = room.lock().await;
+            if let Some((who, token)) = room.token_of_account(account) {
+                found.push(AccountRoom {
+                    code: room.code.clone(),
+                    session_token: token,
+                    phase: room.phase_label(),
+                    spectator: matches!(who, Who::Spectator(_)),
+                    rated: room.rated,
+                });
+            }
+        }
+        found.sort_by(|a, b| a.code.cmp(&b.code));
+        found
     }
 
     pub fn get_session(&self, token: &str) -> Option<SessionRef> {
@@ -277,7 +405,7 @@ impl Lobby {
             for token in room.reap() {
                 self.sessions.remove(&token);
             }
-            if room.is_stale(finished_timeout, disconnect_timeout) {
+            if room.is_stale(finished_timeout, disconnect_timeout) && room.may_close() {
                 room.close("This room was closed due to inactivity");
                 for token in room.tokens() {
                     self.sessions.remove(&token);

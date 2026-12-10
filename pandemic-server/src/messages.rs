@@ -101,6 +101,16 @@ pub enum ServerMessage {
     Error {
         code: String,
         message: String,
+        /// With `paused`: resend the same message after this long.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        retry_after_ms: Option<u64>,
+    },
+    /// The reply to a valid `Hello`: where the signed-in account sits.
+    Welcome {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        player_index: Option<usize>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        spectator_index: Option<usize>,
     },
     Pong,
 }
@@ -170,7 +180,12 @@ pub struct RoomLobbyState {
 
 #[derive(Debug, Deserialize)]
 pub struct CreateRoomRequest {
+    /// Ignored when signed in: the account's name is used.
+    #[serde(default)]
     pub player_name: String,
+    /// Ask for a rated room (signed-in full accounts only).
+    #[serde(default)]
+    pub rated: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -182,6 +197,7 @@ pub struct CreateRoomResponse {
 
 #[derive(Debug, Deserialize)]
 pub struct JoinRoomRequest {
+    #[serde(default)]
     pub player_name: String,
 }
 
@@ -198,10 +214,13 @@ pub struct RoomInfoResponse {
     pub max_players: usize,
     pub difficulty: Difficulty,
     pub phase: RoomPhase,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rated: bool,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct SpectateRoomRequest {
+    #[serde(default)]
     pub player_name: String,
 }
 
@@ -217,6 +236,27 @@ pub struct MetaResponse {
     pub max_players: usize,
     pub difficulties: Vec<Difficulty>,
     pub bots: Vec<BotInfo>,
+    /// Present when the server is connected to accounts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accounts: Option<AccountsMeta>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AccountsMeta {
+    /// Browser-facing accounts origin for sign-in.
+    pub public_url: String,
+    /// Whether rated rooms can be created.
+    pub rated_rooms: bool,
+}
+
+/// `GET /api/me/rooms`: rooms the signed-in account holds a place in.
+#[derive(Debug, Serialize)]
+pub struct MyRoom {
+    pub room_code: String,
+    pub session_token: String,
+    pub phase: &'static str,
+    pub spectator: bool,
+    pub rated: bool,
 }
 
 #[derive(Debug, Serialize)]
