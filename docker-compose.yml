@@ -40,6 +40,10 @@ services:
       # Same-origin deploy: nginx proxies /api/*, so no CORS is needed.
       PANDEMIC_CORS_ORIGIN: ${PANDEMIC_CORS_ORIGIN:-}
       RUST_LOG: ${RUST_LOG:-pandemic_server=info,tower_http=info}
+      # The image's default; games in progress are logged here and resume after a restart.
+      STATE_DIR: /data
+    volumes:
+      - pandemic-state:/data
     networks:
       pandemic:
         aliases:
@@ -47,3 +51,6 @@ services:
 
 networks:
   pandemic:
+
+volumes:
+  pandemic-state:

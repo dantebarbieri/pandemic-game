@@ -15,6 +15,8 @@ export interface LocalSave {
 	history: string;
 	names: string[];
 	difficulty: Difficulty;
+	/** Bot strategy per seat, `null` for a human. Missing in older saves (all human). */
+	bots?: (string | null)[];
 }
 
 /** Hands are always public, so there is no hand setting; a stored legacy `openHands` is ignored. */
@@ -22,12 +24,23 @@ export interface LocalSetup {
 	players: number;
 	difficulty: Difficulty;
 	names: string[];
+	/** Bot strategy per seat (`heuristic`, `rollout`), `null` for a human. */
+	bots?: (string | null)[];
+}
+
+export const BOT_STRATEGIES = ['heuristic', 'rollout'] as const;
+
+/** Keep only known strategy ids; anything else is a human seat. */
+export function parseBots(v: unknown): (string | null)[] {
+	if (!Array.isArray(v)) return [];
+	return v.slice(0, 6).map((b) => ((BOT_STRATEGIES as readonly unknown[]).includes(b) ? (b as string) : null));
 }
 
 export const DEFAULT_LOCAL_SETUP: LocalSetup = {
 	players: 2,
 	difficulty: 'Standard',
-	names: []
+	names: [],
+	bots: []
 };
 
 const SESSION_KEY = 'pandemic:online-session';
@@ -171,7 +184,8 @@ export function loadLocalSave(store: StorageLike | null = sessionStore()): Local
 	return {
 		history: s.history,
 		names: s.names.map(String),
-		difficulty: s.difficulty ?? 'Standard'
+		difficulty: s.difficulty ?? 'Standard',
+		bots: parseBots(s.bots)
 	};
 }
 
@@ -198,7 +212,8 @@ export function loadLocalSetup(store: StorageLike | null = sessionStore()): Loca
 	return {
 		players,
 		difficulty: s.difficulty ?? DEFAULT_LOCAL_SETUP.difficulty,
-		names: Array.isArray(s.names) ? s.names.map(String).slice(0, 6) : []
+		names: Array.isArray(s.names) ? s.names.map(String).slice(0, 6) : [],
+		bots: parseBots(s.bots)
 	};
 }
 

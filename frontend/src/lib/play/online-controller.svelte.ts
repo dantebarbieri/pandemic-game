@@ -31,6 +31,8 @@ export class OnlineController implements GameSource {
 	ended = $state<string | null>(null);
 	/** The same seat was opened in another tab or window, which now holds the connection. */
 	replaced = $state(false);
+	/** The server said it is restarting for an update; cleared once reconnected. */
+	restarting = $state(false);
 	session: OnlineSession;
 
 	/** Revision of the newest game state received; `null` until one arrives. */
@@ -151,11 +153,13 @@ export class OnlineController implements GameSource {
 		if (this.ended || this.replaced) return;
 		if (status === 'open') {
 			this.status = 'open';
+			this.restarting = false;
 		} else if (status === 'connecting') {
 			this.status = attempt > 0 ? 'reconnecting' : 'connecting';
 		} else if (status === 'closed') {
 			this.status = 'reconnecting';
-			void this.#checkRoomExists();
+			// While the server restarts it is simply down; the room comes back with it.
+			if (!this.restarting) void this.#checkRoomExists();
 		}
 	}
 
@@ -165,7 +169,7 @@ export class OnlineController implements GameSource {
 			await roomInfo(this.session.code, this.#baseUrl);
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 404) {
-				this.#end('This room no longer exists. Rooms are kept in memory only and expire when idle.');
+				this.#end('This room no longer exists. Rooms expire when idle, and only games in progress survive a server update.');
 			}
 		}
 	}
@@ -248,6 +252,10 @@ export class OnlineController implements GameSource {
 				clearSession();
 				this.disconnect();
 				break;
+			case 'Restarting':
+				// The socket closes next; the client reconnects with the same token and the game resumes.
+				this.restarting = true;
+				break;
 			case 'Kicked':
 				this.#end(`You were removed from the room${msg.reason ? `: ${msg.reason}` : '.'}`);
 				break;
@@ -292,6 +300,16 @@ export class OnlineController implements GameSource {
 
 	promoteHost(slot: number) {
 		this.#send({ type: 'PromoteHost', slot });
+	}
+
+	/** Seat a bot (host, lobby). */
+	addBot(strategy?: string, slot?: number) {
+		this.#send({ type: 'AddBot', strategy, slot });
+	}
+
+	/** Let a bot play an away player's seat until they come back (host, in game). */
+	handToBot(slot: number) {
+		this.#send({ type: 'HandToBot', slot });
 	}
 
 	startGame() {

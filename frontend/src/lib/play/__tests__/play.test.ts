@@ -94,8 +94,8 @@ describe('session storage', () => {
 			'pandemic:local-setup': JSON.stringify({ players: 3, difficulty: 'Heroic', openHands: false, names: [] }),
 			'pandemic:local-game': JSON.stringify({ history: '{}', names: ['a'], difficulty: 'Heroic', openHands: false })
 		});
-		expect(loadLocalSetup(store)).toEqual({ players: 3, difficulty: 'Heroic', names: [] });
-		expect(loadLocalSave(store)).toEqual({ history: '{}', names: ['a'], difficulty: 'Heroic' });
+		expect(loadLocalSetup(store)).toEqual({ players: 3, difficulty: 'Heroic', names: [], bots: [] });
+		expect(loadLocalSave(store)).toEqual({ history: '{}', names: ['a'], difficulty: 'Heroic', bots: [] });
 	});
 });
 

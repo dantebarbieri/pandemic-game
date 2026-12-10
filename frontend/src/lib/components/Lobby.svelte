@@ -5,6 +5,8 @@
 	import { toasts } from '#lib/play/toasts.svelte.ts';
 	import Avatar from './ui/Avatar.svelte';
 	import Icon from './ui/Icon.svelte';
+	import { meta, type BotMeta } from '#lib/play/rest-client.ts';
+	import { onMount } from 'svelte';
 
 	interface Props {
 		ctrl: OnlineController;
@@ -37,6 +39,20 @@
 				? { text: 'Disconnected', cls: 'bad' }
 				: { text: ctrl.status === 'reconnecting' ? 'Reconnecting' : 'Connecting', cls: 'warn' }
 	);
+
+	/** Bots the server offers; fetched once, older servers have none. */
+	let bots = $state<BotMeta[]>([]);
+	let botChoice = $state('');
+	onMount(() => {
+		meta()
+			.then((m) => {
+				bots = m.bots ?? [];
+				botChoice = (bots.find((b) => b.default) ?? bots[0])?.strategy ?? '';
+			})
+			.catch(() => (bots = []));
+	});
+	const botLabel = (id: string) => bots.find((b) => b.strategy === id)?.label ?? id;
+	const freeSlots = $derived(slots.filter((p) => p === null).length);
 
 	let copied = $state<'link' | 'code' | null>(null);
 	let copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -89,8 +105,8 @@
 				</button>
 			</div>
 			<p class="muted small">
-				Rooms live only in server memory: they disappear when the server restarts or after sitting idle
-				{#if lobby.idle_timeout_secs}(about {Math.max(1, Math.round(lobby.idle_timeout_secs / 60))} minutes){/if}.
+				A room that sits idle in the lobby is dropped
+				{#if lobby.idle_timeout_secs}after about {Math.max(1, Math.round(lobby.idle_timeout_secs / 60))} minutes{/if}.
 			</p>
 			{#if outcomeText()}<p class="small outcome">{outcomeText()}</p>{/if}
 		</section>
@@ -106,7 +122,8 @@
 								<span class="nm">{player.name}</span>
 								{#if lobby.creator === i}<span class="chip">Host</span>{/if}
 								{#if me.role === 'player' && me.index === i}<span class="chip you">You</span>{/if}
-								{#if !player.connected}
+								{#if player.bot}<span class="chip bot" data-testid="bot-chip">Bot · {botLabel(player.bot)}</span>{/if}
+								{#if !player.connected && !player.bot}
 									<span class="chip away">
 										Away{player.disconnect_secs !== null ? ` ${player.disconnect_secs}s` : ''}
 									</span>
@@ -114,9 +131,11 @@
 							</span>
 							{#if ctrl.isHost && lobby.creator !== i}
 								<span class="ops">
-									<button type="button" class="btn small ghost" disabled={!ctrl.connected} onclick={() => ctrl.promoteHost(i)}>
-										Make host
-									</button>
+									{#if !player.bot}
+										<button type="button" class="btn small ghost" disabled={!ctrl.connected} onclick={() => ctrl.promoteHost(i)}>
+											Make host
+										</button>
+									{/if}
 									<button type="button" class="btn small danger" disabled={!ctrl.connected} onclick={() => ctrl.kickPlayer(i)}>
 										Remove
 									</button>
@@ -132,6 +151,25 @@
 					</li>
 				{/each}
 			</ul>
+			{#if ctrl.isHost && bots.length > 0 && freeSlots > 0}
+				<div class="addbot">
+					<label class="field">
+						Add a bot
+						<select bind:value={botChoice}>
+							{#each bots as b (b.strategy)}
+								<option value={b.strategy} title={b.description}>{b.label}</option>
+							{/each}
+						</select>
+					</label>
+					<button
+						type="button"
+						class="btn small"
+						data-testid="add-bot"
+						disabled={!ctrl.connected || !botChoice}
+						onclick={() => ctrl.addBot(botChoice)}>Add bot</button
+					>
+				</div>
+			{/if}
 			{#if me.role === 'player'}
 				<button type="button" class="btn small ghost" disabled={!ctrl.connected} onclick={() => ctrl.becomeSpectator()}>
 					Give up my seat and watch instead
@@ -419,6 +457,23 @@
 	.away {
 		color: var(--warn);
 		border-color: var(--warn);
+	}
+
+	.chip.bot {
+		color: var(--muted);
+		border-style: dashed;
+	}
+
+	.addbot {
+		display: flex;
+		align-items: flex-end;
+		gap: 0.5rem;
+		margin: 0.2rem 0 0.6rem;
+	}
+
+	.addbot .field {
+		flex: 1;
+		min-width: 0;
 	}
 
 	h3 {

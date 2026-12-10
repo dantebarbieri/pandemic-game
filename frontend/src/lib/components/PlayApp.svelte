@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy, onMount, untrack } from 'svelte';
-	import { replaceState } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
+	import { stashReplay } from '#lib/replay/bundle.ts';
 	import { roleName } from '#lib/game/info.ts';
 	import { LocalController } from '#lib/play/local-controller.svelte.ts';
 	import { OnlineController } from '#lib/play/online-controller.svelte.ts';
@@ -267,6 +268,18 @@
 		setUrl('/play');
 	}
 
+	/** Open the replay viewer on the local game so far. */
+	function openLocalReplay(ctrl: LocalController) {
+		try {
+			const bundle = ctrl.replayBundle();
+			if (!bundle) return;
+			stashReplay(bundle);
+			void goto('/replay?from=local');
+		} catch (e) {
+			toasts.error(e instanceof Error ? e.message : String(e));
+		}
+	}
+
 	function startLocalGame(setup: LocalSetupValues) {
 		saveLocalSetup(setup);
 		local?.start(setup);
@@ -423,7 +436,11 @@
 	{@const ctrl = online}
 	{@const lobby = ctrl.lobby}
 	{#snippet banner()}
-		{#if ctrl.status === 'connecting' && connectivity.online}
+		{#if ctrl.restarting && !ctrl.connected}
+			<p class="banner" role="status" data-testid="restarting-banner">
+				<Icon name="hourglass" size={16} /> The server is updating. Reconnecting; your game picks up where it was.
+			</p>
+		{:else if ctrl.status === 'connecting' && connectivity.online}
 			<p class="banner" role="status"><Icon name="globe" size={16} /> Connecting to the room…</p>
 		{:else if !ctrl.connected}
 			<div class="banner warn" role="alert" data-testid="disconnected-banner">
@@ -498,6 +515,15 @@
 				<Icon name="link" size={14} /> Copy link
 			</button>
 			{#if ctrl.isHost && view.outcome === null}
+				{#each lobby.players.filter((p) => !p.connected && !p.bot) as p (p.slot)}
+					<button
+						type="button"
+						class="btn small ghost"
+						disabled={!ctrl.connected}
+						title="A bot plays this seat until they reconnect"
+						onclick={() => ctrl.handToBot(p.slot)}>Let a bot play for {p.name}</button
+					>
+				{/each}
 				<button
 					type="button"
 					class="btn small ghost"
@@ -527,6 +553,9 @@
 			>
 		{/snippet}
 		{#snippet over()}
+			{#if lobby.replay_ref}
+				<a class="btn" href={`/replay?ref=${encodeURIComponent(lobby.replay_ref)}`}>Watch the replay</a>
+			{/if}
 			{#if ctrl.isHost}
 				<button type="button" class="btn primary" disabled={!ctrl.connected} onclick={() => ctrl.playAgain()}>Play again</button>
 				<button type="button" class="btn" disabled={!ctrl.connected} onclick={() => ctrl.returnToLobby()}>Return to lobby</button>
@@ -575,11 +604,19 @@
 						onchange={(e) => ctrl.switchSeat(Number(e.currentTarget.value))}
 					>
 						{#each view.players as p, i (i)}
-							<option value={i}>{seatName(ctrl.names, i)} ({roleName(p.role)})</option>
+							<option value={i} disabled={ctrl.bots[i] !== null}
+								>{seatName(ctrl.names, i)} ({roleName(p.role)}){ctrl.bots[i] ? ' · bot' : ''}</option
+							>
 						{/each}
 					</select>
 				</label>
+				{#if ctrl.thinking !== null}
+					<span class="muted thinking" role="status" data-testid="bot-thinking"
+						><Icon name="hourglass" size={14} /> {seatName(ctrl.names, ctrl.thinking)} is thinking…</span
+					>
+				{/if}
 			{/if}
+			<button type="button" class="btn small ghost" onclick={() => openLocalReplay(ctrl)}>Replay</button>
 			<button
 				type="button"
 				class="btn small ghost"
@@ -594,6 +631,7 @@
 		{/snippet}
 		{#snippet over()}
 			<button type="button" class="btn primary" onclick={() => ctrl.newGame()}>New game, same settings</button>
+			<button type="button" class="btn" onclick={() => openLocalReplay(ctrl)}>Watch the replay</button>
 			<button type="button" class="btn" onclick={() => ctrl.quit()}>Change settings</button>
 		{/snippet}
 		<GameScreen
@@ -872,6 +910,13 @@
 		font-family: var(--mono);
 		letter-spacing: 0.15em;
 		color: var(--accent-text);
+	}
+
+	.thinking {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		font-size: 0.85rem;
 	}
 
 	.seat {

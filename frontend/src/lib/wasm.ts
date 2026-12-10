@@ -3,12 +3,16 @@
 
 import type {
 	ApplyReply,
+	Difficulty,
 	GameConfig,
 	GameEvent,
 	MapCity,
+	Outcome,
 	PlayerAction,
-	PlayerView
+	PlayerView,
+	RuleError
 } from '#lib/play/types.ts';
+import type { Annotation, ReplayBundle } from '#lib/replay/bundle.ts';
 
 interface RawWasmGame {
 	free(): void;
@@ -16,12 +20,17 @@ interface RawWasmGame {
 	start_events(): string;
 	apply(actor: number, actionJson: string): string;
 	history(): string;
+	bot_to_act(botSeatsJson: string): number;
+	bot_move(seat: number, strategy: string, botSeatsJson: string): string;
+	replay_bundle(seatsJson: string): string;
 }
 
 export interface WasmApi {
 	default: (module_or_path?: unknown) => Promise<unknown>;
 	initSync: (module: { module: BufferSource }) => unknown;
 	map_json: () => string;
+	bots_json: () => string;
+	simulate: (specJson: string) => string;
 	WasmGame: {
 		new (configJson: string): RawWasmGame;
 		from_history(historyJson: string): RawWasmGame;
@@ -52,6 +61,43 @@ export async function loadWasmFromBytes(bytes: BufferSource): Promise<WasmApi> {
 	mod.initSync({ module: bytes });
 	cached = mod;
 	return mod;
+}
+
+export interface BotInfo {
+	strategy: string;
+	version: number;
+	label: string;
+}
+
+export type BotReply =
+	| { ok: true; events: GameEvent[]; action: PlayerAction; annotation: Annotation | null }
+	| { ok: false; error: RuleError };
+
+export interface SimSpec {
+	difficulty: Difficulty;
+	/** One strategy id per seat. */
+	strategies: string[];
+	seed: string;
+}
+
+export interface SimResult {
+	seed: string;
+	outcome: Outcome | null;
+	actions: number;
+	turns: number;
+	cures: number;
+	outbreaks: number;
+	epidemics: number;
+}
+
+/** Bots a player can seat (Heuristic, Rollout). */
+export function listBots(wasm: WasmApi): BotInfo[] {
+	return JSON.parse(wasm.bots_json()) as BotInfo[];
+}
+
+/** Bots play one whole game. Synchronous; a Rollout game can take a few seconds. */
+export function simulate(wasm: WasmApi, spec: SimSpec): SimResult {
+	return JSON.parse(wasm.simulate(JSON.stringify(spec))) as SimResult;
 }
 
 let mapCache: MapCity[] | null = null;
@@ -93,6 +139,22 @@ export class LocalEngine {
 
 	history(): string {
 		return this.#game.history();
+	}
+
+	/** The bot seat the game is waiting on, or `null`. `bots[i]` is true for bot seats. */
+	botToAct(bots: readonly boolean[]): number | null {
+		const seat = this.#game.bot_to_act(JSON.stringify(bots));
+		return seat < 0 ? null : seat;
+	}
+
+	/** Let the bot at `seat` choose and play one action. */
+	botMove(seat: number, strategy: string, bots: readonly boolean[]): BotReply {
+		return JSON.parse(this.#game.bot_move(seat, strategy, JSON.stringify(bots))) as BotReply;
+	}
+
+	/** Replay bundle of the game so far. */
+	replayBundle(seats: readonly { name: string; bot?: string | null }[]): ReplayBundle {
+		return JSON.parse(this.#game.replay_bundle(JSON.stringify(seats))) as ReplayBundle;
 	}
 
 	dispose(): void {

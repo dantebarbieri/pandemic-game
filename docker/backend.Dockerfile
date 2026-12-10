@@ -24,7 +24,12 @@ RUN apt-get update \
 
 COPY --from=build /usr/local/bin/pandemic-server /usr/local/bin/pandemic-server
 
+# Durable game log (SQLite). Mount a named volume here so games survive a redeploy;
+# without one the log lives in the container and is lost when it is recreated.
+RUN mkdir -p /data
+
 ENV PANDEMIC_PORT=8080 \
+    STATE_DIR=/data \
     PANDEMIC_CORS_ORIGIN="" \
     RUST_LOG="pandemic_server=info,tower_http=info"
 

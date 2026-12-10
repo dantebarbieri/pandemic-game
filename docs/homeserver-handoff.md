@@ -22,13 +22,14 @@ This release has no accounts, ratings or public matchmaking. Hosted play is loca
 |---|---|---|
 | `PANDEMIC_PORT` | `8080` | Port the server listens on inside the backend container. |
 | `PANDEMIC_CORS_ORIGIN` | empty in the image | Empty or `none` disables CORS (same-origin through nginx). `*` or an origin enables it. |
+| `STATE_DIR` | `/data` in the image | Directory for `game.db`, the SQLite log of games in progress. Mount a named volume here. |
 | `RUST_LOG` | `pandemic_server=info,tower_http=info` | Log filter. |
 
-Endpoints: `GET /api/health` (returns `ok`), `GET /api/meta`, `POST /api/rooms`, `GET /api/rooms/{code}`, `POST /api/rooms/{code}/join`, `POST /api/rooms/{code}/spectate`, `GET /api/rooms/{code}/ws?token=`.
+Endpoints: `GET /api/health` (returns `ok`), `GET /api/meta`, `POST /api/rooms`, `GET /api/rooms/{code}`, `POST /api/rooms/{code}/join`, `POST /api/rooms/{code}/spectate`, `GET /api/rooms/{code}/ws?token=`, `GET /api/replays/{ref}`.
 
 Health checks use `127.0.0.1` (not `localhost`) so they do not depend on IPv6 resolution.
 
-State is held in server memory only. Restarting the backend drops every room; clients get a "room not found" and return to the landing page. There is no database or volume to provision.
+Rooms are held in server memory, and every accepted action of a game in progress is also written to `STATE_DIR/game.db` (SQLite). On SIGTERM the server tells clients it is restarting; on start it replays the logged games and clients reconnect to the same room and seat. Lobbies and finished rooms are not kept. **Provision one named volume mounted at `/data` on the backend**; without it the log is lost when the container is recreated and an update ends live games as before.
 
 ### Build and network summary
 
@@ -48,7 +49,7 @@ The frontend's nginx hard-codes the upstream `backend:8080`, so the backend must
 
 1. **Build context.** Expose a checkout of this repository, pinned to the announced release SHA, to the homeserver compose, for example `PANDEMIC_PATH=/path/to/pandemic-game` in `docker/sample.env`.
 2. **`compose.websites.yml`.** Add two services modelled on the existing Sorry / Skyjo entries:
-   - backend (for example `pandemic_server`): `build.context: ${PANDEMIC_PATH}`, `dockerfile: docker/backend.Dockerfile`, explicit `image: pandemic-server`, `restart: unless-stopped`, environment `PANDEMIC_PORT=8080`, `PANDEMIC_CORS_ORIGIN=` (empty), `RUST_LOG`; attach to the internal game network with the network alias `backend`. No volume or database.
+   - backend (for example `pandemic_server`): `build.context: ${PANDEMIC_PATH}`, `dockerfile: docker/backend.Dockerfile`, explicit `image: pandemic-server`, `restart: unless-stopped`, environment `PANDEMIC_PORT=8080`, `PANDEMIC_CORS_ORIGIN=` (empty), `RUST_LOG`; a named volume (for example `pandemic_state`) mounted at `/data`; attach to the internal game network with the network alias `backend`.
    - frontend (for example `pandemic`): `dockerfile: docker/frontend.Dockerfile`, explicit `image: pandemic-frontend`, attached to the internal network (to reach `backend`) **and** the `proxy` network; no published host port; `depends_on` the backend being healthy.
 3. **Reverse proxy.** Add a proxy host `pandemic.danteb.com` to the frontend container on port 80. **Turn WebSockets support on** (the game socket is `/api/rooms/<code>/ws`). Do not cache `/service-worker.js`, `/manifest.webmanifest` or HTML responses at the proxy. The existing wildcard DNS means no new DNS record; no Authelia, because this is a public, accountless game.
 4. **Homepage.** Add a "Board Game" tile to `homepage/services.yaml` with a `siteMonitor` for the new hostname.
@@ -61,15 +62,16 @@ The frontend's nginx hard-codes the upstream `backend:8080`, so the backend must
    - refresh a player tab mid-game: it should reconnect to the same seat over `wss://`;
 - close that tab, open the room link in a new tab on the same device: it should offer "Rejoin as <name>" and connect only when pressed; opening the seat in a second tab should stop the first with "Open somewhere else" (no back-and-forth reconnects);
    - on a phone, install the app (Add to Home Screen), launch it standalone, start a local game, go offline and reload: the local game continues and says it is offline;
-   - in an online room, stopping the backend shows the disconnected banner and disables actions; after a restart the room is gone ("Connection lost"), as expected for memory-only rooms.
+   - in an online room, stopping the backend shows the disconnected banner and disables actions; after a restart the game resumes in the same room with the same seats (the page reconnects by itself);
+   - seat a bot in a lobby and play a game with it; after the game, open its replay.
 6. **Optional.** List the game on the portfolio site.
 
 ## Things to be aware of
 
 - **Images built and smoke-tested locally; production rollout belongs to the homeserver deployment.** Both images (`pandemic-frontend`, `pandemic-server`) were built with Docker (via WSL) from the release tree and run with `docker-compose.yml` on a spare host port. Through nginx on plain HTTP this was checked: the SPA shell, `/api/health`, the WASM bundle (`application/wasm`, gzip, immutable), the manifest, icons and `/service-worker.js` headers; a WebSocket room with two seats, `rev`-checked actions, Undo and a stale-revision resend; and, in headless Chromium at desktop and phone sizes, local play, offline reload, an online game, the disconnected banner (no actions are sent while down) and the "room no longer exists" message after a backend restart. Not covered: TLS/`wss://`, the real reverse proxy and its WebSocket setting, a physical phone, and Lighthouse. CI (`.github/workflows/ci.yml`) runs the Rust, frontend and `docker` image-build jobs on every push to `main`.
-- **Single instance.** Rooms are in process memory, so run exactly one backend replica and keep it sticky behind the proxy.
+- **Single instance.** Rooms are in process memory and the game log is a single SQLite file, so run exactly one backend replica and keep it sticky behind the proxy.
 - **Memory-only rooms, bounded.** At most 100 rooms (`MAX_ROOMS`), 2-6 seats and 32 spectators each. Cleanup runs every minute: any room with nobody connected and no activity for 10 minutes is closed; an unstarted lobby also closes after 30 idle minutes, and a finished game 30 minutes after its last activity. A game in progress keeps a disconnected player's seat so they can reconnect; in the lobby a disconnected seat is released after 60 s. WebSocket heartbeats run every 30 s with a 90 s timeout, well under the 24 h proxy read timeout.
-- **Updates drop live games.** Redeploying or restarting the backend ends in-progress games (clients see "Connection lost — this room no longer exists"). The user accepts this for memory-only rooms, so normal automatic updates stay enabled and need no occupancy check; only an ordinary player disconnect must be survivable, which the retention rules above cover. Local pass-and-play games live in the browser and are unaffected.
+- **Updates keep live games.** With the `/data` volume, redeploying or restarting the backend pauses games in progress; they resume when the new container starts and the clients reconnect. Lobbies and finished rooms are dropped. Normal automatic updates stay enabled and need no occupancy check. Local pass-and-play games live in the browser and are unaffected.
 - **No turn timer.** A per-room timer was deferred; an idle game is cleaned up after the server's stale-room timeout (see `docs/protocol.md`).
 - **Rules provenance.** See `docs/rules-trace.md` for the player-count house rule (`initial_hand = 6 - N`, 2-6 players).
 - **Installable PWA.** The frontend ships a web manifest and a service worker (`/service-worker.js`). Installing and service workers need HTTPS; the homeserver's TLS proxy already provides it. `docker/nginx.conf` serves `/service-worker.js`, `/manifest.webmanifest` and the HTML shell with `Cache-Control: no-cache`; any outer proxy or CDN must not cache them (or updates will not be noticed) and must keep passing `Service-Worker-Allowed` through. `/_app/` stays immutable. `/api/` and the WebSocket proxying are unchanged, and the worker never caches or intercepts them. No new homeserver configuration is required.

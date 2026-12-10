@@ -35,6 +35,17 @@ export interface MetaResponse {
 	min_players: number;
 	max_players: number;
 	difficulties: string[];
+	/** Bots the host can seat; missing on older servers. */
+	bots?: BotMeta[];
+}
+
+export interface BotMeta {
+	strategy: string;
+	version: number;
+	label: string;
+	account: string | null;
+	description: string;
+	default: boolean;
 }
 
 // Same-origin by default: nginx proxies `/api` in production and Vite proxies it in dev.
