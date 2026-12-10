@@ -85,6 +85,9 @@ for (const size of SIZES) {
 			await page.getByTestId('replay-file').setInputFiles('fixtures/replays/2/heuristic-2p-introductory.json');
 			await expect(page.getByRole('region', { name: 'Replay controls' })).toBeVisible();
 			await noSidewaysScroll(page);
+			await page.goto('/replay?seed=18446744073709551615&difficulty=Introductory&lineup=heuristic,heuristic');
+			await expect(page.getByTestId('replay-sim-seed')).toBeVisible();
+			await noSidewaysScroll(page);
 		});
 
 		test('the account header fits next to the nav', async ({ page }) => {

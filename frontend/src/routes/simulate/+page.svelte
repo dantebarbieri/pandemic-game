@@ -2,7 +2,7 @@
 	import { onDestroy } from 'svelte';
 	import { randomSeed } from '#lib/play/session.ts';
 	import { DIFFICULTIES, type Difficulty } from '#lib/play/types.ts';
-	import { lossKey, summarize, wilson } from '#lib/replay/sim.ts';
+	import { lossKey, summarize, watchHref, wilson } from '#lib/replay/sim.ts';
 	import type { SimResult, SimSpec } from '#lib/wasm.ts';
 
 	const STRATEGIES = [
@@ -16,6 +16,10 @@
 	let strategies = $state<string[]>(Array.from({ length: 6 }, () => 'heuristic'));
 	let count = $state(20);
 	let results = $state.raw<SimResult[]>([]);
+	/** Difficulty and lineup of the last run, so each row can be re-simulated. */
+	let ran = $state.raw<{ difficulty: Difficulty; strategies: string[] }>({ difficulty: 'Introductory', strategies: [] });
+	let watchSeed = $state('');
+	const seedOk = $derived(/^\d{1,20}$/.test(watchSeed.trim()) && BigInt(watchSeed.trim()) <= 0xffff_ffff_ffff_ffffn);
 	let running = $state(false);
 	let error = $state<string | null>(null);
 
@@ -49,6 +53,7 @@
 		running = true;
 		error = null;
 		results = [];
+		ran = { difficulty, strategies: strategies.slice(0, players) };
 		const w = getWorker();
 		try {
 			for (let i = 0; i < count && mine === runId; i++) {
@@ -123,6 +128,35 @@
 			<button type="button" class="btn primary" onclick={run} data-testid="sim-run">Run</button>
 		{/if}
 	</div>
+	<form
+		class="row watch"
+		onsubmit={(e) => {
+			e.preventDefault();
+			if (seedOk) {
+				window.location.href = watchHref({
+					seed: watchSeed.trim(),
+					difficulty,
+					strategies: strategies.slice(0, players)
+				});
+			}
+		}}
+	>
+		<label class="field">
+			Watch one game by seed
+			<input
+				type="text"
+				inputmode="numeric"
+				placeholder="e.g. 1234567890"
+				bind:value={watchSeed}
+				data-testid="sim-watch-seed"
+			/>
+		</label>
+		<button type="submit" class="btn" disabled={!seedOk} data-testid="sim-watch-go">Watch</button>
+	</form>
+	<p class="muted small">
+		Watching replays the game move by move with each bot's reasoning, using the players, difficulty and
+		seats chosen above. The same seed and lineup always play out the same way.
+	</p>
 	{#if error}<p class="error" role="alert">{error}</p>{/if}
 
 	{#if summary.games > 0}
@@ -144,8 +178,10 @@
 		</dl>
 		<details>
 			<summary>Games</summary>
-			<table>
-				<thead><tr><th>Seed</th><th>Result</th><th>Turns</th><th>Cures</th><th>Outbreaks</th></tr></thead>
+			<div class="games"><table>
+				<thead
+					><tr><th>Seed</th><th>Result</th><th>Turns</th><th>Cures</th><th>Outbreaks</th><th></th></tr></thead
+				>
 				<tbody>
 					{#each results as r, i (i)}
 						<tr>
@@ -154,10 +190,17 @@
 							<td>{r.turns}</td>
 							<td>{r.cures}</td>
 							<td>{r.outbreaks}</td>
+							<td>
+								<a
+									class="btn small ghost"
+									href={watchHref({ seed: r.seed, difficulty: ran.difficulty, strategies: ran.strategies })}
+									data-testid="sim-watch">Watch</a
+								>
+							</td>
 						</tr>
 					{/each}
 				</tbody>
-			</table>
+			</table></div>
 		</details>
 	{/if}
 	<p class="small"><a href="/replay">Replays</a></p>
@@ -192,6 +235,28 @@
 
 	.small {
 		font-size: 0.88rem;
+	}
+
+	.watch {
+		flex-wrap: wrap;
+		align-items: flex-end;
+	}
+
+	.watch .field {
+		flex: 1 1 12rem;
+		min-width: 0;
+	}
+
+	.watch input {
+		width: 100%;
+	}
+
+	.games {
+		overflow-x: auto;
+	}
+
+	code {
+		word-break: break-all;
 	}
 
 	.error {

@@ -190,6 +190,10 @@ pub mod api {
         pub fn replay_bundle_json(&self, seats_json: &str) -> Result<String, String> {
             let seats: Vec<SeatSpec> =
                 serde_json::from_str(seats_json).map_err(|e| format!("invalid seats: {e}"))?;
+            self.bundle(seats)
+        }
+
+        fn bundle(&self, seats: Vec<SeatSpec>) -> Result<String, String> {
             let seats = seats
                 .into_iter()
                 .enumerate()
@@ -272,8 +276,10 @@ pub mod api {
         epidemics: u8,
     }
 
-    /// Bots play one whole game: `{"difficulty":..,"strategies":[..],"seed":".."}`.
-    pub fn simulate_json(spec_json: &str) -> Result<String, String> {
+    /// Action cap of a simulated game.
+    const SIM_MAX_ACTIONS: usize = 5_000;
+
+    fn sim_setup(spec_json: &str) -> Result<(SimSpec, Vec<Strategy>, GameConfig), String> {
         let spec: SimSpec =
             serde_json::from_str(spec_json).map_err(|e| format!("invalid simulation: {e}"))?;
         let strategies = spec
@@ -283,7 +289,13 @@ pub mod api {
             .collect::<Result<Vec<_>, _>>()?;
         let config = GameConfig::new(strategies.len(), spec.difficulty, spec.seed);
         Game::new(config.clone()).map_err(|e| e.to_string())?;
-        let game = bot::play_game(config, &strategies, 5_000);
+        Ok((spec, strategies, config))
+    }
+
+    /// Bots play one whole game: `{"difficulty":..,"strategies":[..],"seed":".."}`.
+    pub fn simulate_json(spec_json: &str) -> Result<String, String> {
+        let (spec, strategies, config) = sim_setup(spec_json)?;
+        let game = bot::play_game(config, &strategies, SIM_MAX_ACTIONS);
         let state = game.state();
         serde_json::to_string(&SimResult {
             seed: spec.seed,
@@ -299,6 +311,47 @@ pub mod api {
             epidemics: state.epidemics_drawn,
         })
         .map_err(|e| e.to_string())
+    }
+
+    /// Plays the same game as [`simulate_json`] for the same spec, recording
+    /// why each bot chose its move, and returns its replay bundle. Bots are
+    /// seeded per decision from the game seed, so this reproduces the game
+    /// exactly; it mirrors [`bot::play_game`] step for step.
+    pub fn simulate_replay_json(spec_json: &str) -> Result<String, String> {
+        let (_, strategies, config) = sim_setup(spec_json)?;
+        let mut local = LocalGame {
+            game: Game::new(config).map_err(|e| e.to_string())?,
+            annotations: Vec::new(),
+        };
+        let bots = vec![true; strategies.len()];
+        for _ in 0..SIM_MAX_ACTIONS {
+            let Some(seat) = bot::seat_to_act(local.game.state(), &bots) else {
+                break;
+            };
+            let ctx = BotContext {
+                seat,
+                strategy: strategies[seat],
+                action_idx: local.game.revision(),
+                bot_seats: bots.clone(),
+            };
+            let Some(decision) = bot::decide(local.game.state(), &ctx) else {
+                break;
+            };
+            local
+                .game
+                .apply(seat, decision.action)
+                .map_err(|e| e.to_string())?;
+            local.annotations.push(decision.annotation);
+        }
+        let seats: Vec<SeatSpec> = strategies
+            .iter()
+            .enumerate()
+            .map(|(i, s)| SeatSpec {
+                name: format!("{} {}", s.label(), i + 1),
+                bot: Some(s.id().to_string()),
+            })
+            .collect();
+        local.bundle(seats)
     }
 
     /// Turn-rules revision stamped on saved histories; older saves are refused
@@ -465,6 +518,40 @@ pub mod api {
         }
 
         #[test]
+        fn a_simulated_game_replays_exactly_with_annotations() {
+            for (seed, difficulty, lineup) in [
+                ("3", "Introductory", r#"["heuristic","heuristic"]"#),
+                (
+                    "12345678901234567890",
+                    "Heroic",
+                    r#"["heuristic","random","heuristic"]"#,
+                ),
+                ("77", "Standard", r#"["rollout","heuristic"]"#),
+            ] {
+                let spec = format!(
+                    r#"{{"difficulty":"{difficulty}","strategies":{lineup},"seed":"{seed}"}}"#
+                );
+                let sim = parse(&simulate_json(&spec).unwrap());
+                let bundle = parse(&simulate_replay_json(&spec).unwrap());
+                let steps = bundle["steps"].as_array().unwrap();
+                assert_eq!(bundle["seed"], seed);
+                assert_eq!(bundle["header"]["outcome"], sim["outcome"], "seed {seed}");
+                assert_eq!(steps.len() as u64 - 1, sim["actions"].as_u64().unwrap());
+                let last = &steps.last().unwrap()["view_after"];
+                assert_eq!(last["outbreaks"], sim["outbreaks"]);
+                assert_eq!(
+                    bundle["header"]["seats"][0]["bot_strategy"],
+                    parse(lineup)[0]
+                );
+                assert!(steps.iter().any(|s| s["annotation"].is_object()));
+            }
+            assert!(
+                simulate_replay_json(r#"{"difficulty":"Standard","strategies":["x"],"seed":"1"}"#)
+                    .is_err()
+            );
+        }
+
+        #[test]
         fn bad_input_is_reported_not_panicked() {
             assert!(LocalGame::new("nonsense").is_err());
             assert!(LocalGame::new(r#"{"players":9,"difficulty":"Standard","seed":1}"#).is_err());
@@ -586,5 +673,11 @@ mod bindings {
     #[wasm_bindgen]
     pub fn simulate(spec_json: &str) -> Result<String, JsError> {
         api::simulate_json(spec_json).map_err(|e| JsError::new(&e))
+    }
+
+    /// The same game as `simulate`, as an annotated replay bundle.
+    #[wasm_bindgen]
+    pub fn simulate_replay(spec_json: &str) -> Result<String, JsError> {
+        api::simulate_replay_json(spec_json).map_err(|e| JsError::new(&e))
     }
 }
