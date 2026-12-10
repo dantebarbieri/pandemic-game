@@ -94,6 +94,11 @@
 				</button>
 			</div>
 			<p class="muted small">Friends can join with this code or the link below.</p>
+			{#if lobby.rated}
+				<p class="small" data-testid="rated-note">
+					<strong>Rated room.</strong> Humans only: adding a bot makes it casual.
+				</p>
+			{/if}
 			<div class="row">
 				<span class="linkfield">
 					<Icon name="link" size={16} />
@@ -169,6 +174,9 @@
 						onclick={() => ctrl.addBot(botChoice)}>Add bot</button
 					>
 				</div>
+				{#if lobby.rated}
+					<p class="muted small">Adding a bot makes this room casual (not rated).</p>
+				{/if}
 			{/if}
 			{#if me.role === 'player'}
 				<button type="button" class="btn small ghost" disabled={!ctrl.connected} onclick={() => ctrl.becomeSpectator()}>

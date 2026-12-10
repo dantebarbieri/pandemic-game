@@ -174,6 +174,9 @@ pub struct RoomLobbyState {
     pub last_outcome: Option<Outcome>,
     /// Reference for `GET /api/replays/{ref}` of the last finished game.
     pub replay_ref: Option<String>,
+    /// Rated room (§7.7). Only humans play rated games: seating a bot makes
+    /// the room casual for good.
+    pub rated: bool,
 }
 
 // REST DTOs

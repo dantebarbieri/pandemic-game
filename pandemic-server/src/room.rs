@@ -1083,6 +1083,8 @@ impl Room {
             n += 1;
         }
         self.slots[slot] = Some(Member::new_bot(name, strategy));
+        // Humans vs the game only: a bot teammate makes the room casual.
+        self.rated = false;
         self.touch();
         self.broadcast_lobby_state();
         Ok(slot)
@@ -1170,7 +1172,8 @@ impl Room {
 
     /// The account seated at each engine seat, for the game's ledger row.
     /// Casual games list whoever is signed in; a rated game needs every seat
-    /// to have an account, bots included, and accounts to be up.
+    /// to have an account and accounts to be up. Rated games start with
+    /// humans only; a bot can join one only by taking over an away seat.
     fn ledger_seats(&self, seated: &[usize]) -> Result<Vec<Seat>, RoomError> {
         let accounts = self.services.accounts.as_ref();
         if self.rated && !accounts.is_some_and(|a| a.rated_available()) {
@@ -1256,6 +1259,14 @@ impl Room {
                 "NeedPlayers",
                 format!("Need {MIN_PLAYERS}-{MAX_PLAYERS} seated players to start"),
             ));
+        }
+        if self.rated
+            && seated
+                .iter()
+                .any(|s| self.slots[*s].as_ref().is_some_and(Member::is_bot_seat))
+        {
+            self.rated = false;
+            self.broadcast_lobby_state();
         }
         let ledger_seats = self.ledger_seats(&seated)?;
 
@@ -1580,6 +1591,7 @@ impl Room {
             idle_timeout_secs,
             last_outcome: self.last_outcome,
             replay_ref: self.replay_ref(),
+            rated: self.rated,
         }
     }
 

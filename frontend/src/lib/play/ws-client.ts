@@ -45,6 +45,8 @@ export interface RoomLobbyState {
 	last_outcome: Outcome | null;
 	/** Reference for `GET /api/replays/{ref}` of the last finished game (servers with storage). */
 	replay_ref?: string | null;
+	/** Rated room: humans only. Seating a bot makes it casual for good. */
+	rated?: boolean;
 }
 
 /** `StaleState`: the action was made against an older state, nothing was applied. */

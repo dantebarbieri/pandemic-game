@@ -29,17 +29,15 @@ struct Env {
     server: TestServer,
     fake: Arc<FakeAccounts>,
     accounts: Arc<Accounts>,
-    heuristic_bot: AccountId,
     admin: String,
 }
 
 async fn env_on(dir: &Path, rated_rooms: bool, fake: Arc<FakeAccounts>) -> Env {
     let store = Arc::new(Store::open(dir).unwrap());
-    let heuristic_bot = Uuid::from_u128(7);
     fake.set_bots(vec![BotProfile {
         strategy: "heuristic".into(),
         strategy_version: "1".into(),
-        account_id: heuristic_bot,
+        account_id: Uuid::from_u128(7),
         name: "Heuristic-PA".into(),
     }]);
     let client = AccountsClient::with_transport(
@@ -87,12 +85,16 @@ async fn env_on(dir: &Path, rated_rooms: bool, fake: Arc<FakeAccounts>) -> Env {
         server: TestServer::serve(state, None).await,
         fake,
         accounts,
-        heuristic_bot,
         admin,
     }
 }
 
 fn token(fake: &FakeAccounts, sub: AccountId, sid: Uuid, guest: bool) -> String {
+    let name = if guest { "Guest-1" } else { "Ada" };
+    token_named(fake, sub, sid, guest, name)
+}
+
+fn token_named(fake: &FakeAccounts, sub: AccountId, sid: Uuid, guest: bool, name: &str) -> String {
     let now = unix_now();
     fake.issuer.issue(&AccessClaims {
         iss: ISSUER.into(),
@@ -104,11 +106,7 @@ fn token(fake: &FakeAccounts, sub: AccountId, sid: Uuid, guest: bool) -> String 
         } else {
             AccountKind::Full
         },
-        name: if guest {
-            "Guest-1".into()
-        } else {
-            "Ada".into()
-        },
+        name: name.into(),
         flag: None,
         iat: now,
         exp: now + 600,
@@ -123,6 +121,21 @@ impl Env {
             req = req.bearer_auth(bearer);
         }
         req.send().await.unwrap()
+    }
+
+    /// A second full account, Bo, takes a seat in `code`; returns Bo's
+    /// account and room token.
+    async fn join_bo(&self, code: &str) -> (AccountId, String) {
+        let bo = Uuid::new_v4();
+        let bearer = token_named(&self.fake, bo, Uuid::new_v4(), false, "Bo");
+        let joined: Value = self
+            .post_as(&format!("/rooms/{code}/join"), Some(&bearer), json!({}))
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(joined["player_index"], 1, "{joined}");
+        (bo, joined["session_token"].as_str().unwrap().to_string())
     }
 
     /// Connect without a room token and sign in with `Hello`.
@@ -274,9 +287,9 @@ async fn rated_rooms_need_the_flag_and_a_full_account() {
     assert_eq!(anonymous.status(), 400);
 }
 
-/// Play the host's seat with random legal moves through the room until the
-/// game ends. The heuristic bot plays the other seat.
-async fn play_out(env: &Env, code: &str, token: &str) {
+/// Play every seat with random legal moves through the room until the game
+/// ends; `tokens[i]` is the room token of engine seat `i`.
+async fn play_out(env: &Env, code: &str, tokens: &[&str]) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
     loop {
         assert!(tokio::time::Instant::now() < deadline, "game did not end");
@@ -286,19 +299,20 @@ async fn play_out(env: &Env, code: &str, token: &str) {
         if game.state().outcome.is_some() {
             return;
         }
-        let humans = [true, false];
+        let humans = vec![true; tokens.len()];
         let next = bot::seat_to_act(game.state(), &humans).and_then(|seat: PlayerId| {
             let ctx = BotContext {
                 seat,
                 strategy: Strategy::Random,
                 action_idx: game.revision(),
-                bot_seats: vec![false, true],
+                bot_seats: vec![false; tokens.len()],
             };
-            bot::decide(game.state(), &ctx)
+            bot::decide(game.state(), &ctx).map(|d| (seat, d))
         });
-        if let Some(decision) = next {
+        if let Some((seat, decision)) = next {
             let rev = room.rev().unwrap();
-            room.apply_action(token, rev, decision.action).unwrap();
+            room.apply_action(tokens[seat], rev, decision.action)
+                .unwrap();
             bots::kick(&shared, &mut room);
         }
         drop(room);
@@ -321,10 +335,8 @@ async fn a_rated_game_has_no_undo_and_reports_one_team_result() {
     let code = created["room_code"].as_str().unwrap().to_string();
     let room_token = created["session_token"].as_str().unwrap().to_string();
 
+    let (bo, bo_token) = env.join_bo(&code).await;
     let mut client = env.server.connect(&code, &room_token).await;
-    client
-        .send(json!({ "type": "AddBot", "strategy": "heuristic" }))
-        .await;
     client.send(json!({ "type": "StartGame" })).await;
     client.recv_until("GameStarted").await;
 
@@ -359,9 +371,9 @@ async fn a_rated_game_has_no_undo_and_reports_one_team_result() {
         .iter()
         .map(|s| (s.seat, s.account_id, s.bot))
         .collect();
-    assert_eq!(seats, vec![(0, ada, false), (1, env.heuristic_bot, true)]);
+    assert_eq!(seats, vec![(0, ada, false), (1, bo, false)]);
 
-    // The bot may act between reading the rev and sending, so retry stale sends.
+    // Bo's seat may act between reading the rev and sending, so retry stale sends.
     let mut code_seen = String::new();
     for _ in 0..50 {
         let rev = {
@@ -382,7 +394,7 @@ async fn a_rated_game_has_no_undo_and_reports_one_team_result() {
     }
     assert_eq!(code_seen, "RatedNoUndo");
 
-    play_out(&env, &code, &room_token).await;
+    play_out(&env, &code, &[&room_token, &bo_token]).await;
     let mut terminal = None;
     for _ in 0..400 {
         terminal = env.fake.match_state(match_ref).and_then(|m| m.terminal);
@@ -425,9 +437,7 @@ async fn a_rated_game_cannot_start_while_accounts_is_failing() {
         .server
         .connect(&code, created["session_token"].as_str().unwrap())
         .await;
-    client
-        .send(json!({ "type": "AddBot", "strategy": "heuristic" }))
-        .await;
+    env.join_bo(&code).await;
 
     env.fake.fail_next(503);
     env.accounts.client.poll_health().await;
@@ -438,6 +448,65 @@ async fn a_rated_game_cannot_start_while_accounts_is_failing() {
     env.accounts.client.poll_health().await;
     client.send(json!({ "type": "StartGame" })).await;
     client.recv_until("GameStarted").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bot_teammate_makes_a_rated_room_casual() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_on(dir.path(), true, Arc::default()).await;
+    let host = token(&env.fake, Uuid::new_v4(), Uuid::new_v4(), false);
+    let created: Value = env
+        .post_as("/rooms", Some(&host), json!({ "rated": true }))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let code = created["room_code"].as_str().unwrap().to_string();
+    let mut client = env
+        .server
+        .connect(&code, created["session_token"].as_str().unwrap())
+        .await;
+    assert_eq!(client.recv_until("RoomState").await["state"]["rated"], true);
+
+    client
+        .send(json!({ "type": "AddBot", "strategy": "heuristic" }))
+        .await;
+    let state = loop {
+        let state = client.recv_until("RoomState").await;
+        if state["state"]["players"][1]["bot"].is_string() {
+            break state;
+        }
+    };
+    assert_eq!(state["state"]["rated"], false);
+    let info: Value = env
+        .server
+        .http()
+        .get(env.server.url(&format!("/rooms/{code}")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_ne!(info["rated"], true);
+
+    // Removing the bot does not make the room rated again.
+    client
+        .send(json!({ "type": "KickPlayer", "slot": 1 }))
+        .await;
+    env.join_bo(&code).await;
+    client.send(json!({ "type": "StartGame" })).await;
+    client.recv_until("GameStarted").await;
+    let room = env.server.state.lobby.get_room(&code).unwrap();
+    let room = room.lock().await;
+    assert!(!room.rated);
+    let game_id: Uuid = room.game_id.clone().unwrap().parse().unwrap();
+    drop(room);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        env.fake.match_state(game_id).is_none(),
+        "no rated match opened"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -554,10 +623,8 @@ async fn a_rated_result_waits_out_an_outage_and_is_delivered_after_a_restart() {
         .unwrap();
     let code = created["room_code"].as_str().unwrap().to_string();
     let room_token = created["session_token"].as_str().unwrap().to_string();
+    let (_, bo_token) = env.join_bo(&code).await;
     let mut client = env.server.connect(&code, &room_token).await;
-    client
-        .send(json!({ "type": "AddBot", "strategy": "heuristic" }))
-        .await;
     // Accounts goes away right after the game opens.
     for _ in 0..100_000 {
         env.fake.fail_next(503);
@@ -578,7 +645,7 @@ async fn a_rated_result_waits_out_an_outage_and_is_delivered_after_a_restart() {
         .cleanup_stale_rooms(Duration::ZERO, Duration::ZERO);
     assert!(env.server.state.lobby.get_room(&code).is_some());
 
-    play_out(&env, &code, &room_token).await;
+    play_out(&env, &code, &[&room_token, &bo_token]).await;
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(env.fake.result_count(), 0);
     env.accounts.shutdown().await;
