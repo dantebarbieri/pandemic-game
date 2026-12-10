@@ -451,6 +451,43 @@ async fn a_rated_game_cannot_start_while_accounts_is_failing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn rated_rooms_refuse_role_choice_and_deal_random_roles() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_on(dir.path(), true, Arc::default()).await;
+    let host = token(&env.fake, Uuid::new_v4(), Uuid::new_v4(), false);
+    let created: Value = env
+        .post_as("/rooms", Some(&host), json!({ "rated": true }))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let code = created["room_code"].as_str().unwrap().to_string();
+    let mut client = env
+        .server
+        .connect(&code, created["session_token"].as_str().unwrap())
+        .await;
+    env.join_bo(&code).await;
+
+    client
+        .send(json!({ "type": "SetRoleChoice", "enabled": true }))
+        .await;
+    let err = client.recv_until("Error").await;
+    assert_eq!(err["code"], "BadRequest");
+    assert!(err["message"].as_str().unwrap().contains("casual"));
+
+    client
+        .send(json!({ "type": "SetRolePreferences", "roles": ["Medic"] }))
+        .await;
+    client.send(json!({ "type": "StartGame" })).await;
+    let started = client.recv_until("GameStarted").await;
+    assert!(started["state"]["players"][0]["role_preferences"].is_null());
+    let room = env.server.state.lobby.get_room(&code).unwrap();
+    let room = room.lock().await;
+    assert!(room.rated && !room.role_choice);
+    let config = &room.game.as_ref().unwrap().state().config;
+    assert!(config.role_preferences.is_none());
+}
+#[tokio::test(flavor = "multi_thread")]
 async fn a_bot_teammate_makes_a_rated_room_casual() {
     let dir = tempfile::tempdir().unwrap();
     let env = env_on(dir.path(), true, Arc::default()).await;

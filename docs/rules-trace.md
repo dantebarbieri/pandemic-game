@@ -1,8 +1,8 @@
 # Rules trace
 
-How this implementation's rules were derived, with the evidence behind the one house rule and the defects in the archived code that were deliberately **not** reproduced.
+How this implementation's rules were derived, with the evidence behind the player-count house rule, the optional role-choice house rule, the defects in the archived code that were deliberately **not** reproduced.
 
-The rules are the base-game 2013 rules (48 cities, 7 roles, 5 events, 4 diseases) implemented in original wording. No rulebook text, card text or art is copied. The only deviation from the printed rules is the player-count logic below.
+The rules are the base-game 2013 rules (48 cities, 7 roles, 5 events, 4 diseases) implemented in original wording. No rulebook text, card text or art is copied. The deviations from the printed rules are the player-count logic below and the optional role-choice house rule.
 
 ## Player-count house rule
 
@@ -23,6 +23,10 @@ For N = 2, 3 and 4 the formula equals the printed table. N = 5 and N = 6 extend 
 **First player.** The standard rule (highest-population city card in hand; equal populations are broken by seat order) is used for N = 2-5. At N = 6 every hand is empty, so the first player is chosen at random from the game seed and recorded as part of the game's deterministic setup.
 
 The policy lives in `pandemic-core/src/config.rs` (`PlayerCountPolicy`) and is covered by golden tests in `pandemic-core/tests/setup.rs`.
+
+## Role-choice house rule (optional, casual only)
+
+The printed rules deal roles at random. With this optional rule each player marks the roles they would accept (none marked means any). `pandemic-core/src/role_choice.rs` resolves the marks from the game seed: every way of giving each seat a different role is scored by how many seats get a marked role, and one of the best-scoring ways is drawn uniformly. So overlapping marks are settled fairly, a player who marks a single role gets it whenever that is possible, and when not everyone can be satisfied as many players as possible are, with the rest getting random unused roles. The marks are part of `GameConfig.role_preferences`, so replays deal the same roles. Online, only casual rooms offer the rule; rated rooms always deal random roles.
 
 ## Rules resolved from the official 2013 rulebook
 

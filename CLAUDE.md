@@ -11,7 +11,8 @@ Pandemic (base game, 2013 rules) for the web: `pandemic-core` (Rust rules) -> `p
 - Re-implement rules in original wording. Never paste rulebook text, card text or official art.
 - Do not modify or unarchive the archived repos `pandemic`, `pandemic-cli`, `pandemic-svelte`.
 - Do not change the homeserver repo from here. Deployment is a coordinated follow-up (`docs/homeserver-handoff.md`).
-- The one house rule is `initial_hand = 6 - players` for 2-6 players. Keep it data-driven (`PlayerCountPolicy`) and covered by `pandemic-core/tests/setup.rs`.
+- The always-on house rule is `initial_hand = 6 - players` for 2-6 players. Keep it data-driven (`PlayerCountPolicy`) and covered by `pandemic-core/tests/setup.rs`.
+- The optional role-choice house rule (`GameConfig.role_preferences`, `pandemic-core/src/role_choice.rs`) is for casual games only; rated rooms must always deal random roles.
 
 ## Where things live
 

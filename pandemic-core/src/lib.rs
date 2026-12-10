@@ -11,6 +11,7 @@ pub mod data;
 pub mod game;
 pub mod legal;
 pub mod rng;
+pub mod role_choice;
 pub mod state;
 pub mod types;
 pub mod view;

@@ -355,6 +355,45 @@ async fn legacy_private_hand_requests_are_refused_and_hands_stay_public() {
 }
 
 #[tokio::test]
+async fn role_choice_deals_each_player_a_role_they_marked() {
+    let server = TestServer::start().await;
+    let (code, host_token) = server.create_room("Alice").await;
+    let (bob_token, _) = server.join(&code, "Bob").await;
+    let mut host = server.connect(&code, &host_token).await;
+    let mut bob = server.connect(&code, &bob_token).await;
+
+    // Only the host turns the rule on.
+    bob.send(json!({ "type": "SetRoleChoice", "enabled": true }))
+        .await;
+    assert_eq!(bob.recv_until("Error").await["code"], "NotHost");
+    host.send(json!({ "type": "SetRoleChoice", "enabled": true }))
+        .await;
+    room_state_where(&mut bob, |s| s["role_choice"] == true).await;
+
+    host.send(json!({ "type": "SetRolePreferences", "roles": ["Scientist", "Medic", "Medic"] }))
+        .await;
+    bob.send(json!({ "type": "SetRolePreferences", "roles": ["Medic"] }))
+        .await;
+    // Everyone in the room sees the marks, in a fixed order without repeats.
+    let state = room_state_where(&mut host, |s| {
+        s["players"][0]["role_preferences"] == json!(["Medic", "Scientist"])
+            && s["players"][1]["role_preferences"] == json!(["Medic"])
+    })
+    .await;
+    assert_eq!(state["role_choice"], true);
+
+    host.send(json!({ "type": "StartGame" })).await;
+    let started = bob.recv_until("GameStarted").await;
+    let players = &started["state"]["players"];
+    assert_eq!(players[0]["role"], "Scientist");
+    assert_eq!(players[1]["role"], "Medic");
+    assert_eq!(players[1]["role_preferences"], json!(["Medic"]));
+
+    bob.send(json!({ "type": "SetRolePreferences", "roles": [] }))
+        .await;
+    assert_eq!(bob.recv_until("Error").await["code"], "WrongPhase");
+}
+#[tokio::test]
 async fn slots_map_to_player_ids_in_ascending_slot_order() {
     let server = TestServer::start().await;
     let (code, host_token) = server.create_room("Alice").await;

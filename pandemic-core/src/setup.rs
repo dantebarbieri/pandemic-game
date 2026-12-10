@@ -1,8 +1,9 @@
 //! Game setup: roles, decks, starting hands, first player.
 //!
 //! The random draws happen in a fixed order, so `(config)` alone reproduces a
-//! game: roles (when not fixed), infection deck, player deck, epidemic piles,
-//! and finally the first player (only when nobody holds a city card).
+//! game: roles (when not fixed; from the role preferences when any seat named
+//! some), infection deck, player deck, epidemic piles, and finally the first
+//! player (only when nobody holds a city card).
 
 use crate::action::GameEvent;
 use crate::config::{ConfigError, GameConfig};
@@ -19,9 +20,14 @@ impl GameState {
         let n = config.players;
         let mut rng = GameRng::new(config.seed);
 
-        let roles: Vec<Role> = match &config.roles {
-            Some(roles) => roles.clone(),
-            None => {
+        let preferences = config
+            .role_preferences
+            .as_ref()
+            .filter(|prefs| prefs.iter().any(|p| !p.is_empty()));
+        let roles: Vec<Role> = match (&config.roles, preferences) {
+            (Some(roles), _) => roles.clone(),
+            (None, Some(prefs)) => crate::role_choice::assign_roles(prefs, &mut rng),
+            (None, None) => {
                 let mut all = Role::ALL.to_vec();
                 rng.shuffle(&mut all);
                 all.truncate(n);

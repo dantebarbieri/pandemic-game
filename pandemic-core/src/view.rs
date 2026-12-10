@@ -17,6 +17,11 @@ pub struct PlayerSummary {
     pub hand: Vec<PlayerCard>,
     pub hand_size: usize,
     pub stored_event: Option<EventKind>,
+    /// Role-preference house rule only: the roles this seat would accept
+    /// (empty = any). The seat missed its preference when the list is non-empty
+    /// and does not contain `role`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_preferences: Option<Vec<Role>>,
 }
 
 /// A filtered snapshot: no seed, no deck orders, no RNG, no plan snapshots and
@@ -63,15 +68,18 @@ pub struct PlayerView {
 
 impl GameState {
     pub fn view(&self, viewer: Option<PlayerId>) -> PlayerView {
+        let preferences = self.config.role_preferences.as_ref();
         let players = self
             .players
             .iter()
-            .map(|p| PlayerSummary {
+            .enumerate()
+            .map(|(seat, p)| PlayerSummary {
                 role: p.role,
                 location: p.location,
                 hand: p.hand.clone(),
                 hand_size: p.hand.len(),
                 stored_event: p.stored_event,
+                role_preferences: preferences.and_then(|prefs| prefs.get(seat).cloned()),
             })
             .collect();
         let forecast = match (&self.forecast, viewer) {

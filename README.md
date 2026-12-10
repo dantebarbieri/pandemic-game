@@ -3,6 +3,7 @@
 A web version of the cooperative board game Pandemic (base game, 2013 rules): a Rust rules engine compiled to WebAssembly, a SvelteKit frontend, and an axum WebSocket server for online rooms. It follows the same architecture as `sorry-game`.
 
 - 2-6 players with a house rule for the opening hands: **starting hand = 6 - players** (see [docs/rules-trace.md](docs/rules-trace.md)). With six players every hand starts empty and the first player is random.
+- Optional role-choice house rule for casual games (local or unrated online rooms): each player marks the roles they would accept and the deal gives everyone a different role from their marks whenever possible. Rated rooms always deal random roles.
 - Introductory / Standard / Heroic difficulty (4 / 5 / 6 epidemics), all seven roles, all five event cards.
 - Online play with room codes, spectators, host controls, reconnect after a refresh, and per-player filtered state (hands are always public; deck order, the seed and Forecast cards stay hidden).
 - Local pass-and-play in the browser with no server. Any seat, local or online, can be played by a bot (Heuristic or Rollout).

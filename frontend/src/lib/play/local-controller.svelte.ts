@@ -1,4 +1,5 @@
 import { appendBatch, type LogBatch } from '#lib/game/log.ts';
+import { roleChoiceNotice } from '#lib/game/role-choice.ts';
 import { LocalEngine, loadMap, loadWasm, type WasmApi } from '#lib/wasm.ts';
 import type { GameSource } from './controller';
 import { awaitedSeat, defaultSeatName } from './seating';
@@ -105,7 +106,10 @@ export class LocalController implements GameSource {
 			const engine = LocalEngine.create(this.#wasm, {
 				players: setup.players,
 				difficulty: setup.difficulty,
-				seed: randomSeed()
+				seed: randomSeed(),
+				role_preferences: setup.roleChoice
+					? Array.from({ length: setup.players }, (_, i) => setup.rolePreferences?.[i] ?? [])
+					: null
 			});
 			this.#engine = engine;
 			this.#setup = setup;
@@ -118,6 +122,8 @@ export class LocalController implements GameSource {
 			this.restored = false;
 			this.#persist();
 			this.#showNext(engine.view(null));
+			const notice = roleChoiceNotice(engine.view(null), this.names);
+			if (notice) toasts.info(notice);
 			this.phase = 'playing';
 			this.#scheduleBot();
 		} catch (e) {

@@ -2,7 +2,8 @@
 	import { untrack } from 'svelte';
 	import { defaultSeatName } from '#lib/play/seating.ts';
 	import { MAX_NAME_LENGTH, type LocalSetup } from '#lib/play/session.ts';
-	import { DIFFICULTIES, type Difficulty } from '#lib/play/types.ts';
+	import { DIFFICULTIES, type Difficulty, type Role } from '#lib/play/types.ts';
+	import RolePicker from './RolePicker.svelte';
 	import Avatar from './ui/Avatar.svelte';
 	import Icon from './ui/Icon.svelte';
 
@@ -18,6 +19,9 @@
 	let names = $state<string[]>(untrack(() => Array.from({ length: 6 }, (_, i) => initial.names[i] ?? '')));
 	/** '' is a human seat, otherwise a bot strategy id. */
 	let bots = $state<string[]>(untrack(() => Array.from({ length: 6 }, (_, i) => initial.bots?.[i] ?? '')));
+
+	let roleChoice = $state(untrack(() => initial.roleChoice === true));
+	let marks = $state<Role[][]>(untrack(() => Array.from({ length: 6 }, (_, i) => initial.rolePreferences?.[i] ?? [])));
 
 	const botLabels: Record<string, string> = { heuristic: 'Heuristic bot', rollout: 'Rollout bot' };
 
@@ -36,7 +40,9 @@
 			players,
 			difficulty,
 			names: names.slice(0, players).map((n, i) => n.trim() || (bots[i] ? `${botLabels[bots[i]]} ${i + 1}` : '')),
-			bots: bots.slice(0, players).map((b) => b || null)
+			bots: bots.slice(0, players).map((b) => b || null),
+			roleChoice,
+			rolePreferences: marks.slice(0, players).map((m) => [...m])
 		});
 	}
 </script>
@@ -122,6 +128,33 @@
 				</label>
 			{/each}
 		</div>
+	</fieldset>
+
+	<fieldset>
+		<legend><span class="step">3</span> Roles</legend>
+		<label class="toggle">
+			<input type="checkbox" data-testid="role-choice-toggle" bind:checked={roleChoice} />
+			<span>
+				<strong>Players choose roles</strong> (optional house rule). Mark the roles each seat would play;
+				everyone gets a different role from their marks whenever the marks allow it. Otherwise roles are
+				dealt at random.
+			</span>
+		</label>
+		{#if roleChoice}
+			<div class="marks">
+				{#each Array.from({ length: players }, (_, i) => i) as i (i)}
+					{@const who = names[i].trim() || defaultSeatName(i)}
+					<div class="seat-marks">
+						<p class="small"><strong>{who}</strong></p>
+						<RolePicker
+							selected={marks[i]}
+							label={`Roles ${who} would play`}
+							onchange={(roles) => (marks[i] = roles)}
+						/>
+					</div>
+				{/each}
+			</div>
+		{/if}
 	</fieldset>
 
 	<button type="submit" class="btn primary big deal-btn">
@@ -409,6 +442,28 @@
 		font-size: 0.86rem;
 		line-height: 1.4;
 		color: var(--muted);
+	}
+
+	.toggle {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.6rem;
+		font-size: 0.88rem;
+		line-height: 1.45;
+		cursor: pointer;
+	}
+
+	.toggle input {
+		margin-top: 0.2rem;
+	}
+
+	.marks {
+		display: grid;
+		gap: 0.8rem;
+	}
+
+	.seat-marks p {
+		margin-bottom: 0.35rem;
 	}
 
 	.deal-btn {
