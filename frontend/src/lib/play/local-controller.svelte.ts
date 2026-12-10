@@ -10,6 +10,7 @@ import {
 	saveLocalSave,
 	type LocalSetup
 } from './session';
+import { decideBotMove } from './bot-thinker.ts';
 import { toasts } from './toasts.svelte.ts';
 import type { GameEvent, MapCity, PlayerAction, PlayerView } from './types';
 import type { ReplayBundle } from '#lib/replay/bundle.ts';
@@ -43,6 +44,8 @@ export class LocalController implements GameSource {
 	#setup: LocalSetup | null = null;
 	#batchId = 0;
 	#botTimer: ReturnType<typeof setTimeout> | null = null;
+	/** A bot move is being chosen in the worker. */
+	#botBusy = false;
 	/** Bumped on every new game so a stale timer cannot act on it. */
 	#generation = 0;
 
@@ -207,13 +210,15 @@ export class LocalController implements GameSource {
 		this.#generation++;
 		if (this.#botTimer !== null) clearTimeout(this.#botTimer);
 		this.#botTimer = null;
+		this.#botBusy = false;
 		this.thinking = null;
 	}
 
 	/** If a bot seat is up, play its move after a short pause, then look again. */
 	#scheduleBot() {
 		const engine = this.#engine;
-		if (!engine || this.#botTimer !== null) return;
+		const wasm = this.#wasm;
+		if (!engine || !wasm || this.#botTimer !== null || this.#botBusy) return;
 		const seat = engine.botToAct(this.#isBot());
 		if (seat === null) {
 			this.thinking = null;
@@ -228,16 +233,42 @@ export class LocalController implements GameSource {
 				this.#scheduleBot();
 				return;
 			}
-			const reply = engine.botMove(seat, this.bots[seat] ?? 'heuristic', this.#isBot());
-			if (!reply.ok) {
+			const revision = engine.revision();
+			const stuck = (why: string) => {
 				this.thinking = null;
-				toasts.error(`The bot for ${this.names[seat]} is stuck: ${reply.error.message}`);
-				return;
-			}
-			this.#pushBatch(seat, reply.events);
-			this.#persist();
-			this.#showNext(engine.view(null));
-			this.#scheduleBot();
+				toasts.error(`The bot for ${this.names[seat]} is stuck: ${why}`);
+			};
+			this.#botBusy = true;
+			decideBotMove(wasm, {
+				history: engine.history(),
+				seat,
+				strategy: this.bots[seat] ?? 'heuristic',
+				bots: this.#isBot()
+			}).then(
+				(decision) => {
+					if (gen !== this.#generation || engine !== this.#engine) return;
+					this.#botBusy = false;
+					// Someone acted while the bot was thinking; look again.
+					if (engine.revision() !== revision) {
+						this.#scheduleBot();
+						return;
+					}
+					const reply = engine.applyBot(seat, decision);
+					if (!reply.ok) {
+						stuck(reply.error.message);
+						return;
+					}
+					this.#pushBatch(seat, reply.events);
+					this.#persist();
+					this.#showNext(engine.view(null));
+					this.#scheduleBot();
+				},
+				(e: unknown) => {
+					if (gen !== this.#generation || engine !== this.#engine) return;
+					this.#botBusy = false;
+					stuck(e instanceof Error ? e.message : String(e));
+				}
+			);
 		}, LOCAL_BOT_DELAY_MS);
 	}
 

@@ -115,8 +115,8 @@ fn decisions_ignore_hidden_deck_order() {
             let Some(seat) = seat_to_act(game.state(), &bots) else {
                 break;
             };
-            for strategy in [Strategy::Heuristic, Strategy::Rollout] {
-                if strategy == Strategy::Rollout && step % 20 != 0 {
+            for strategy in [Strategy::Heuristic, Strategy::Rollout, Strategy::Planner] {
+                if strategy != Strategy::Heuristic && step % 20 != 0 {
                     continue;
                 }
                 let ctx = BotContext {
@@ -238,6 +238,18 @@ fn strength_report() {
 #[test]
 #[ignore = "benchmark"]
 fn rollout_time() {
+    thinking_time(Strategy::Rollout);
+}
+
+/// Worst-case Planner thinking time. Run in release:
+/// `cargo test --release -p pandemic-core --test bots -- --ignored --nocapture planner_time`
+#[test]
+#[ignore = "benchmark"]
+fn planner_time() {
+    thinking_time(Strategy::Planner);
+}
+
+fn thinking_time(strategy: Strategy) {
     let mut times = Vec::new();
     for (seed, players) in [(1, 2), (2, 4), (3, 6)] {
         let mut game = Game::new(config(players, Difficulty::Standard, seed)).unwrap();
@@ -245,7 +257,7 @@ fn rollout_time() {
         while let Some(seat) = seat_to_act(game.state(), &bots) {
             let ctx = BotContext {
                 seat,
-                strategy: Strategy::Rollout,
+                strategy,
                 action_idx: game.revision(),
                 bot_seats: bots.clone(),
             };

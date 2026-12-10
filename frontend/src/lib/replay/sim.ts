@@ -4,7 +4,7 @@ import { DIFFICULTIES, type Difficulty } from '#lib/play/types.ts';
 import type { SimResult, SimSpec } from '#lib/wasm.ts';
 
 /** Strategy ids the simulator can seat. */
-export const SIM_STRATEGIES = ['heuristic', 'rollout', 'random'] as const;
+export const SIM_STRATEGIES = ['heuristic', 'rollout', 'planner', 'random'] as const;
 
 /** `/replay` link that re-simulates a bot game and opens it in the viewer. */
 export function watchHref(spec: SimSpec): string {

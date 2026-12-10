@@ -25,7 +25,7 @@ export interface LocalSetup {
 	players: number;
 	difficulty: Difficulty;
 	names: string[];
-	/** Bot strategy per seat (`heuristic`, `rollout`), `null` for a human. */
+	/** Bot strategy per seat (`heuristic`, `rollout`, `planner`), `null` for a human. */
 	bots?: (string | null)[];
 	/** Role-choice house rule: deal roles from each seat's marks. */
 	roleChoice?: boolean;
@@ -33,7 +33,7 @@ export interface LocalSetup {
 	rolePreferences?: Role[][];
 }
 
-export const BOT_STRATEGIES = ['heuristic', 'rollout'] as const;
+export const BOT_STRATEGIES = ['heuristic', 'rollout', 'planner'] as const;
 
 /** Keep only known strategy ids; anything else is a human seat. */
 export function parseBots(v: unknown): (string | null)[] {

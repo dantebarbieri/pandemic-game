@@ -161,7 +161,7 @@ async fn bots_are_listed_in_meta() {
         .iter()
         .map(|b| b["account"].as_str().unwrap())
         .collect();
-    assert_eq!(accounts, ["Heuristic-PA", "Rollout-PA"]);
+    assert_eq!(accounts, ["Heuristic-PA", "Rollout-PA", "Planner-PA"]);
     assert_eq!(bots.iter().filter(|b| b["default"] == true).count(), 1);
 }
 

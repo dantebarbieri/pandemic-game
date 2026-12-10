@@ -93,7 +93,7 @@ pub struct EngineSimulator {
 impl Default for EngineSimulator {
     fn default() -> Self {
         Self {
-            bots: vec![Strategy::Heuristic, Strategy::Rollout],
+            bots: vec![Strategy::Heuristic, Strategy::Rollout, Strategy::Planner],
             excluded: vec![Strategy::Random],
         }
     }

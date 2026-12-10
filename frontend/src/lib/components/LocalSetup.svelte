@@ -23,7 +23,10 @@
 	let roleChoice = $state(untrack(() => initial.roleChoice === true));
 	let marks = $state<Role[][]>(untrack(() => Array.from({ length: 6 }, (_, i) => initial.rolePreferences?.[i] ?? [])));
 
-	const botLabels: Record<string, string> = { heuristic: 'Heuristic bot', rollout: 'Rollout bot' };
+	const botLabels: Record<string, string> = {
+		heuristic: 'Heuristic bot', rollout: 'Rollout bot',
+		planner: 'Planner bot'
+	};
 
 	const counts = [2, 3, 4, 5, 6];
 	const handSize = $derived(6 - players);
