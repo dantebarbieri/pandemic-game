@@ -328,8 +328,10 @@ impl Room {
         self.next_conn_id += 1;
         let id = self.next_conn_id;
         let member = self.member_mut(who)?;
-        // Dropping the old connection's sender ends its socket loop.
-        member.conn = Some(Connection { id, tx });
+        // Tell the old connection why it is going, then drop its sender to end its socket loop.
+        if let Some(old) = member.conn.replace(Connection { id, tx }) {
+            let _ = old.tx.send(ServerMessage::Replaced);
+        }
         member.disconnected_at = None;
         self.touch();
 

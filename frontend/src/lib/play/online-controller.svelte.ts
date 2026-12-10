@@ -2,7 +2,7 @@ import { appendBatch, type LogBatch } from '#lib/game/log.ts';
 import { loadMap, loadWasm } from '#lib/wasm.ts';
 import type { GameSource } from './controller';
 import { ApiError, DEFAULT_SERVER_URL, roomInfo, wsUrl } from './rest-client';
-import { clearSession, saveSession, type OnlineSession } from './session';
+import { clearSession, forgetSeat, rememberSeat, saveSession, type OnlineSession } from './session';
 import { defaultSeatName } from './seating';
 import { connectivity } from './connectivity.svelte.ts';
 import { toasts } from './toasts.svelte.ts';
@@ -29,6 +29,8 @@ export class OnlineController implements GameSource {
 	lastEvents = $state.raw<GameEvent[]>([]);
 	/** Why the session ended for good (kicked, room gone). */
 	ended = $state<string | null>(null);
+	/** The same seat was opened in another tab or window, which now holds the connection. */
+	replaced = $state(false);
 	session: OnlineSession;
 
 	/** Revision of the newest game state received; `null` until one arrives. */
@@ -100,12 +102,19 @@ export class OnlineController implements GameSource {
 				});
 		}
 		this.#ws?.dispose();
-		this.#ws = new RoomWsClient({
+		// Late callbacks from a client that was already disposed (e.g. its socket closing after a
+		// `Replaced`) must not touch the state of the connection that took over.
+		const ws: RoomWsClient = new RoomWsClient({
 			url: wsUrl(this.#baseUrl, this.session.code, this.session.token),
-			onMessage: (msg) => this.#onMessage(msg),
-			onStatusChange: (s, attempt) => this.#onStatus(s, attempt)
+			onMessage: (msg) => {
+				if (this.#ws === ws) this.#onMessage(msg);
+			},
+			onStatusChange: (s, attempt) => {
+				if (this.#ws === ws) this.#onStatus(s, attempt);
+			}
 		});
-		this.#ws.connect();
+		this.#ws = ws;
+		ws.connect();
 		if (typeof document !== 'undefined') {
 			document.addEventListener('visibilitychange', this.#onVisible);
 		}
@@ -139,7 +148,7 @@ export class OnlineController implements GameSource {
 	}
 
 	#onStatus(status: WsStatus, attempt: number) {
-		if (this.ended) return;
+		if (this.ended || this.replaced) return;
 		if (status === 'open') {
 			this.status = 'open';
 		} else if (status === 'connecting') {
@@ -166,6 +175,7 @@ export class OnlineController implements GameSource {
 		this.ended = reason;
 		this.status = 'ended';
 		clearSession();
+		forgetSeat(this.session.code);
 		this.disconnect();
 	}
 
@@ -192,6 +202,8 @@ export class OnlineController implements GameSource {
 					this.session = { ...this.session, role: me.role, index: me.index };
 					saveSession(this.session);
 				}
+				// The token was accepted, so this device can offer the seat to a later tab.
+				rememberSeat(this.session);
 				if (msg.state.phase === 'lobby') {
 					this.view = null;
 					this.batches = [];
@@ -229,6 +241,12 @@ export class OnlineController implements GameSource {
 				if (this.lobby && this.lobby.phase !== 'lobby' && !this.#isMe(msg.player_index)) {
 					toasts.info(`${this.#slotName(msg.player_index)} is back.`);
 				}
+				break;
+			case 'Replaced':
+				// Stop for good: reconnecting here would take the seat back and the tabs would fight.
+				this.replaced = true;
+				clearSession();
+				this.disconnect();
 				break;
 			case 'Kicked':
 				this.#end(`You were removed from the room${msg.reason ? `: ${msg.reason}` : '.'}`);
@@ -291,9 +309,19 @@ export class OnlineController implements GameSource {
 		this.#send({ type: 'ReturnToLobby' });
 	}
 
-	/** Leave deliberately: forget the session so a refresh does not rejoin. */
-	leave() {
+	/** Take the seat back from the other tab or window (which is then told it was replaced). */
+	useHere() {
+		if (this.ended) return;
+		this.replaced = false;
+		this.status = 'connecting';
+		saveSession(this.session);
+		this.connect();
+	}
+
+	/** Stop this tab's connection; `forget` also drops the seat remembered on this device. */
+	leave(forget = true) {
 		clearSession();
+		if (forget) forgetSeat(this.session.code);
 		this.disconnect();
 	}
 }

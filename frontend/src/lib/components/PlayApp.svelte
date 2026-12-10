@@ -18,8 +18,11 @@
 		cleanName,
 		loadLocalSetup,
 		loadPlayerName,
+		clearSession,
+		forgetSeat,
 		loadSession,
 		MAX_NAME_LENGTH,
+		rememberedSeat,
 		saveLocalSetup,
 		savePlayerName,
 		saveSession,
@@ -61,6 +64,7 @@
 	let info = $state<RoomInfoResponse | null>(null);
 	let infoError = $state<string | null>(null);
 	let resumable = $state<OnlineSession | null>(null);
+	let resumeError = $state<string | null>(null);
 	let confirm = $state<Confirm | null>(null);
 	let infoSeq = 0;
 
@@ -96,7 +100,7 @@
 		if (stored && (!urlCode || stored.code === normalizeRoomCode(urlCode))) {
 			enter(stored, false);
 		} else {
-			resumable = loadSession();
+			resumable = pickResumable();
 		}
 	});
 
@@ -189,19 +193,59 @@
 		}
 	}
 
-	function back() {
-		online?.leave();
+	/**
+	 * The seat to offer on the entry screen: the one for the linked room if this device remembers
+	 * it, else this tab's own session, else the most recently used seat. Never connects by itself.
+	 */
+	function pickResumable(): OnlineSession | null {
+		const linked = urlCode ? rememberedSeat(normalizeRoomCode(urlCode)) : null;
+		return linked ?? loadSession() ?? rememberedSeat();
+	}
+
+	/** orget drops the seat remembered on this device (explicit Leave); other exits keep it. */
+	function back(forget = true) {
+		online?.leave(forget);
 		online = null;
-		resumable = null;
+		resumable = forget ? null : pickResumable();
+		resumeError = null;
 		screen = 'entry';
 		formError = null;
 		confirm = null;
 		setUrl('/play');
 	}
 
-	function resume() {
-		if (resumable) enter(resumable);
+	async function resume() {
+		const seat = resumable;
+		if (!seat || busy) return;
+		busy = true;
+		resumeError = null;
+		try {
+			await roomInfo(seat.code);
+		} catch (e) {
+			if (e instanceof ApiError && e.status === 404) {
+				forgetSeat(seat.code);
+				if (loadSession()?.code === seat.code) clearSession();
+				resumable = pickResumable();
+				resumeError = `Room ${seat.code} no longer exists, so that seat was forgotten. Rooms are kept in memory only and close when idle or when the server restarts.`;
+			} else {
+				resumeError = `Could not reach room ${seat.code}: ${e instanceof Error ? e.message : String(e)}`;
+			}
+			return;
+		} finally {
+			busy = false;
+		}
+		saveSession(seat);
 		resumable = null;
+		enter(seat);
+	}
+
+	function forgetResumable() {
+		const seat = resumable;
+		if (!seat) return;
+		forgetSeat(seat.code);
+		if (loadSession()?.code === seat.code) clearSession();
+		resumeError = null;
+		resumable = pickResumable();
 	}
 
 	async function startLocalMode() {
@@ -242,6 +286,13 @@
 		confirm = c;
 	}
 
+	/** Read the action before closing: `{@const}` in the markup tracks `confirm` and turns null. */
+	function acceptConfirm() {
+		const run = confirm?.run;
+		confirm = null;
+		run?.();
+	}
+
 	function phaseText(r: RoomInfoResponse): string {
 		const where =
 			r.phase === 'lobby' ? 'waiting in the lobby' : r.phase === 'playing' ? 'game in progress' : 'game finished';
@@ -270,8 +321,8 @@
 				</div>
 			</header>
 			<p class="muted lead">
-				Make a room and send the code to your team, or join one that already exists. You can reload the
-				page and rejoin the same seat.
+				Make a room and send the code to your team, or join one that already exists. A reload keeps your seat, and this device remembers it so you can rejoin
+				from a new tab or a later visit.
 			</p>
 
 			{#if !connectivity.online}
@@ -282,11 +333,20 @@
 			{/if}
 
 			{#if resumable}
-				<div class="resume" role="status">
-					<span>You are still seated in room <strong>{resumable.code}</strong> as {resumable.name}.</span>
-					<button type="button" class="btn" onclick={resume}>Return to it</button>
+				<div class="resume" role="status" data-testid="remembered-seat">
+					<span>
+						This device has your {resumable.role === 'spectator' ? 'spectator seat' : 'seat'} in room
+						<strong>{resumable.code}</strong> as {resumable.name}.
+					</span>
+					<span class="resume-actions">
+						<button type="button" class="btn primary" disabled={busy || !connectivity.online} onclick={resume}
+							>Rejoin as {resumable.name}</button
+						>
+						<button type="button" class="btn ghost" disabled={busy} onclick={forgetResumable}>Forget</button>
+					</span>
 				</div>
 			{/if}
+			{#if resumeError}<p class="bad" role="alert" data-testid="resume-error">{resumeError}</p>{/if}
 
 			<form onsubmit={create}>
 				<label class="field">
@@ -384,12 +444,27 @@
 			<span class="badge alt"><Icon name="warn" size={20} /></span>
 			<h1>Connection lost</h1>
 			<p>{ctrl.ended}</p>
-			<button type="button" class="btn primary" onclick={back}>Back to play</button>
+			<button type="button" class="btn primary" onclick={() => back(false)}>Back to play</button>
+		</section>
+	{:else if ctrl.replaced}
+		<section class="panel ended" role="alert" data-testid="seat-replaced">
+			<span class="badge alt"><Icon name="warn" size={20} /></span>
+			<h1>Open somewhere else</h1>
+			<p>
+				Your seat in room {ctrl.code} was opened in another tab or window, so this one stopped.
+				Only one place can hold the seat at a time.
+			</p>
+			<div class="row">
+				<button type="button" class="btn primary" disabled={!connectivity.online} onclick={() => ctrl.useHere()}
+					>Use it here</button
+				>
+				<button type="button" class="btn" onclick={() => back(false)}>Back to play</button>
+			</div>
 		</section>
 	{:else if !lobby}
 		{@render banner()}
 		<p class="muted center wait"><Icon name="hourglass" size={18} /> Joining room {ctrl.code}…</p>
-		<p class="center"><button type="button" class="btn small ghost" onclick={back}>Cancel</button></p>
+		<p class="center"><button type="button" class="btn small ghost" onclick={() => back(false)}>Cancel</button></p>
 	{:else if lobby.phase === 'lobby' || !ctrl.view || ctrl.cities.length === 0}
 		{@render banner()}
 		{#if lobby.phase === 'lobby'}
@@ -543,10 +618,7 @@
 			<button
 				type="button"
 				class="btn danger"
-				onclick={() => {
-					confirm = null;
-					c.run();
-				}}>{c.label}</button
+				onclick={acceptConfirm}>{c.label}</button
 			>
 		{/snippet}
 	</Modal>
@@ -691,6 +763,12 @@
 		border-radius: var(--radius);
 		background: color-mix(in srgb, var(--accent) 8%, transparent);
 		margin-top: 0.6rem;
+	}
+
+	.resume-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.4rem;
 	}
 
 	.side-panel {

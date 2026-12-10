@@ -59,6 +59,7 @@ The frontend's nginx hard-codes the upstream `backend:8080`, so the backend must
    - create a room in one browser, join from another via the share link, start a game, and confirm both browsers (and a spectator) show every player's hand: hands are always public, at every difficulty;
    - take an action, then Undo it: both browsers follow; End turn commits;
    - refresh a player tab mid-game: it should reconnect to the same seat over `wss://`;
+- close that tab, open the room link in a new tab on the same device: it should offer "Rejoin as <name>" and connect only when pressed; opening the seat in a second tab should stop the first with "Open somewhere else" (no back-and-forth reconnects);
    - on a phone, install the app (Add to Home Screen), launch it standalone, start a local game, go offline and reload: the local game continues and says it is offline;
    - in an online room, stopping the backend shows the disconnected banner and disables actions; after a restart the room is gone ("Connection lost"), as expected for memory-only rooms.
 6. **Optional.** List the game on the portfolio site.

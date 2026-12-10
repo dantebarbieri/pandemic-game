@@ -94,6 +94,62 @@ export function clearSession(store: StorageLike | null = sessionStore()) {
 	store?.removeItem(SESSION_KEY);
 }
 
+/**
+ * Seats remembered on this device (localStorage), so a fresh tab or a later visit can offer an
+ * explicit "Rejoin". Unlike the per-tab session above, they never reconnect on their own. Kept
+ * until the player leaves or forgets the seat, or the room turns out to be gone; there is no
+ * separate expiry.
+ */
+const REMEMBERED_KEY = 'pandemic:remembered-seats';
+const MAX_REMEMBERED = 8;
+
+interface RememberedSeat {
+	session: OnlineSession;
+	at: number;
+}
+
+function readRemembered(store: StorageLike | null): RememberedSeat[] {
+	const v = readJson(store?.getItem(REMEMBERED_KEY) ?? null);
+	if (!Array.isArray(v)) return [];
+	const out: RememberedSeat[] = [];
+	for (const e of v) {
+		if (!e || typeof e !== 'object') continue;
+		const session = parseSession(JSON.stringify((e as { session?: unknown }).session ?? null));
+		const at = (e as { at?: unknown }).at;
+		if (session && typeof at === 'number') out.push({ session, at });
+	}
+	return out;
+}
+
+function writeRemembered(entries: RememberedSeat[], store: StorageLike | null) {
+	if (!store) return;
+	try {
+		if (entries.length === 0) store.removeItem(REMEMBERED_KEY);
+		else store.setItem(REMEMBERED_KEY, JSON.stringify(entries));
+	} catch {
+		// Storage full or blocked: rejoining from another tab is just not offered.
+	}
+}
+
+/** Remember (or refresh) the seat for its room; one entry per room, newest first. */
+export function rememberSeat(session: OnlineSession, store: StorageLike | null = localStore(), now = Date.now()) {
+	const rest = readRemembered(store).filter((e) => e.session.code !== session.code);
+	writeRemembered([{ session, at: now }, ...rest].slice(0, MAX_REMEMBERED), store);
+}
+
+/** The remembered seat for `code`, or the most recent one when no code is given. */
+export function rememberedSeat(code?: string, store: StorageLike | null = localStore()): OnlineSession | null {
+	const entries = readRemembered(store).sort((a, b) => b.at - a.at);
+	const hit = code === undefined ? entries[0] : entries.find((e) => e.session.code === code);
+	return hit?.session ?? null;
+}
+
+export function forgetSeat(code: string, store: StorageLike | null = localStore()) {
+	const entries = readRemembered(store);
+	const rest = entries.filter((e) => e.session.code !== code);
+	if (rest.length !== entries.length) writeRemembered(rest, store);
+}
+
 export function loadPlayerName(store: StorageLike | null = localStore()): string {
 	return store?.getItem(NAME_KEY) ?? '';
 }

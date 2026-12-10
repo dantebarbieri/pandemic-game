@@ -78,6 +78,9 @@ pub enum ServerMessage {
     Kicked {
         reason: String,
     },
+    /// Sent to a socket just before a newer socket with the same token takes its place, so the
+    /// older tab stops instead of reconnecting and taking the seat back.
+    Replaced,
     Error {
         code: String,
         message: String,

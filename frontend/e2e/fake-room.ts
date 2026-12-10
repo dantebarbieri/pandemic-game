@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { Page, WebSocketRoute } from '@playwright/test';
+import type { BrowserContext, Page, WebSocketRoute } from '@playwright/test';
 import * as glue from '../src/lib/pkg/pandemic_wasm.js';
 
-// A fake room server for the online-disconnect specs: REST answers from `page.route`, the room
-// socket from `page.routeWebSocket`. Views are real ones, produced by the same WASM engine.
+// A fake room server for the online specs: REST answers from `route`, the room socket from
+// `routeWebSocket` (on a page, or on a whole context so several tabs share one room). Views are
+// real ones, produced by the same WASM engine. Like the real server, a new socket for the seat
+// replaces the live one, which is sent `Replaced` and closed.
 
 const CODE = 'ABCD';
 
@@ -29,6 +31,8 @@ function engine(seed: number): RawGame {
 export interface FakeRoom {
 	/** While false, every socket attempt is closed at once, like an unreachable server. */
 	up: boolean;
+	/** The room no longer exists (server restart or expiry): REST answers 404, sockets close. */
+	gone: boolean;
 	/** Frames the page sent, in order (Ping frames excluded). */
 	received: { type: string; rev?: number; action?: { type: string } }[];
 	/** Sockets opened so far. */
@@ -43,7 +47,7 @@ export interface FakeRoom {
 	bumpSilently(): void;
 }
 
-export async function installFakeRoom(page: Page, seed = 777): Promise<FakeRoom> {
+export async function installFakeRoom(page: Page | BrowserContext, seed = 777): Promise<FakeRoom> {
 	const game = engine(seed);
 	const probe = JSON.parse(game.view(0)) as { turn: number };
 	const seat = probe.turn;
@@ -52,6 +56,7 @@ export async function installFakeRoom(page: Page, seed = 777): Promise<FakeRoom>
 
 	const room: FakeRoom = {
 		up: true,
+		gone: false,
 		received: [],
 		connections: 0,
 		drop: () => live?.close(),
@@ -85,14 +90,20 @@ export async function installFakeRoom(page: Page, seed = 777): Promise<FakeRoom>
 			: route.fallback()
 	);
 	await page.route(`**/api/rooms/${CODE}`, (route) =>
-		route.fulfill({ json: { room_code: CODE, players_joined: 2, max_players: 5, difficulty: 'Introductory', phase: 'playing' } })
+		room.gone
+			? route.fulfill({ status: 404, json: { error: 'NotFound', message: 'Room not found' } })
+			: route.fulfill({ json: { room_code: CODE, players_joined: 2, max_players: 5, difficulty: 'Introductory', phase: 'playing' } })
 	);
 	await page.routeWebSocket(new RegExp(`/api/rooms/${CODE}/ws`), (ws) => {
-		if (!room.up) {
+		if (!room.up || room.gone) {
 			ws.close();
 			return;
 		}
 		room.connections++;
+		if (live) {
+			live.send(JSON.stringify({ type: 'Replaced' }));
+			void live.close();
+		}
 		live = ws;
 		ws.onMessage((raw) => {
 			const msg = JSON.parse(String(raw)) as { type: string; rev?: number; action?: { type: string } };

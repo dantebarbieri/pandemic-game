@@ -27,7 +27,7 @@ viewer field differ by recipient).
 - No bots. A disconnected player keeps their seat; the game waits for them (the host
   may `ReturnToLobby`). Reconnecting is done by opening the WebSocket again with the
   same session token; that replaces any older socket for the seat (the old one is
-  closed). In the lobby a seat disconnected for 60 s is released; spectators are
+  sent `Replaced` and closed, and should not reconnect by itself). In the lobby a seat disconnected for 60 s is released; spectators are
   dropped after 5 minutes away. If the host stays away for 30 s, host passes to the
   next connected player (in any phase).
 - Phases: `lobby` → `playing` → `finished`. `PlayAgain` / `ReturnToLobby` go back to
@@ -83,6 +83,7 @@ Tagged by `"type"`.
 { "type": "PlayerLeft", "player_index": slot }
 { "type": "PlayerReconnected", "player_index": slot }
 { "type": "Kicked", "reason": str }
+{ "type": "Replaced" }                                     this socket was replaced by a newer one with the same token; it is closed next
 { "type": "Error", "code": str, "message": str }          only to the sender; state is unchanged
 { "type": "Pong" }
 ```
@@ -104,6 +105,9 @@ Ordering and extras:
 - A finishing action: `ActionApplied` (its `state.outcome` is set), then `RoomState`
   (phase `finished`, `last_outcome` set).
 - `PlayerReconnected` is also sent when a member connects for the first time.
+- `Replaced` goes only to the older socket of a seat that just reconnected elsewhere (another
+  tab or device holding the token). Clients stop on it rather than reconnecting, so two tabs do
+  not take the seat from each other in a loop; the web client offers an explicit "Use it here".
 - The server sends WebSocket ping frames every 30 s and drops a socket that is
   silent for 90 s; `Ping` / `Pong` messages are optional.
 - Invalid JSON and unknown fields yield `Error{BadRequest}` and keep the socket open.

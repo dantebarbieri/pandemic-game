@@ -560,6 +560,8 @@ async fn reconnecting_with_the_same_token_replaces_the_old_socket_and_restores_t
     let expected_view = applied["state"].clone();
 
     let mut replacement = server.connect(&code, &seats[idle].token).await;
+    let notice = seats[idle].client.recv_until("Replaced").await;
+    assert_eq!(notice, json!({ "type": "Replaced" }));
     seats[idle].client.expect_closed().await;
 
     let first = replacement.recv().await;

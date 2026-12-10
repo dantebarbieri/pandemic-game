@@ -76,6 +76,7 @@ export type ServerMessage =
 	| { type: 'PlayerLeft'; player_index: number }
 	| { type: 'PlayerReconnected'; player_index: number }
 	| { type: 'Kicked'; reason: string }
+	| { type: 'Replaced' }
 	| { type: 'Error'; code: ServerErrorCode | (string & {}); message: string }
 	| { type: 'Pong' };
 

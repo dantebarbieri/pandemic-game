@@ -4,10 +4,13 @@ import {
 	DEFAULT_LOCAL_SETUP,
 	cleanName,
 	clearSession,
+	forgetSeat,
 	loadLocalSave,
 	loadLocalSetup,
 	loadSession,
 	parseSession,
+	rememberSeat,
+	rememberedSeat,
 	saveLocalSetup,
 	saveSession,
 	type OnlineSession
@@ -36,6 +39,30 @@ describe('session storage', () => {
 		expect(loadSession('WXYZ', store)).toBeNull();
 		clearSession(store);
 		expect(loadSession(undefined, store)).toBeNull();
+	});
+
+	it('remembers one seat per room on the device until it is forgotten', () => {
+		const store = memoryStore();
+		const other: OnlineSession = { ...session, code: 'WXYZ', token: 'other', name: 'Eve' };
+		rememberSeat(session, store, 1);
+		rememberSeat(other, store, 2);
+		expect(rememberedSeat(undefined, store)).toEqual(other);
+		expect(rememberedSeat('ABCD', store)).toEqual(session);
+		rememberSeat({ ...session, index: 3 }, store, 3);
+		expect(rememberedSeat(undefined, store)?.index).toBe(3);
+		forgetSeat('ABCD', store);
+		expect(rememberedSeat('ABCD', store)).toBeNull();
+		expect(rememberedSeat(undefined, store)).toEqual(other);
+		forgetSeat('WXYZ', store);
+		expect(rememberedSeat(undefined, store)).toBeNull();
+	});
+
+	it('ignores malformed remembered seats', () => {
+		const store = memoryStore({
+			'pandemic:remembered-seats': JSON.stringify([{ session: { code: 'ABCD' }, at: 1 }, 'junk', { session, at: 2 }])
+		});
+		expect(rememberedSeat(undefined, store)).toEqual(session);
+		expect(rememberedSeat(undefined, memoryStore({ 'pandemic:remembered-seats': '{oops' }))).toBeNull();
 	});
 
 	it('rejects malformed stored values', () => {
