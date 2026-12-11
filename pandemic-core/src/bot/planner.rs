@@ -141,12 +141,7 @@ pub(crate) fn decide(
             });
         }
     }
-    let best_plan = scored[0]
-        .1
-        .iter()
-        .map(|a| format!("{a:?}"))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let best_plan = crate::replay::plan_summary(state, seat, scored[0].1);
     Some(Decision {
         action,
         annotation: Some(Annotation {
