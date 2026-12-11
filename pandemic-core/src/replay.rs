@@ -269,9 +269,117 @@ pub fn label(state: &GameState, actor: PlayerId, action: &PlayerAction) -> Strin
     }
 }
 
+/// A short imperative phrase for one step of a bot's plan, or `None` for
+/// steps not worth showing (such as ending the action phase).
+fn plan_step(state: &GameState, actor: PlayerId, action: &PlayerAction) -> Option<String> {
+    let who = |p: PlayerId| {
+        state
+            .players
+            .get(p)
+            .map(|pl| role_name(pl.role))
+            .unwrap_or_else(|| format!("Seat {p}"))
+    };
+    Some(match action {
+        PlayerAction::Move { target, mv } => {
+            let pawn = if *target == actor {
+                String::new()
+            } else {
+                format!(" the {}", who(*target))
+            };
+            match mv {
+                MoveKind::Drive { to } => format!("Drive{pawn} to {}", name(*to)),
+                MoveKind::Direct { to } => format!("Direct flight{pawn} to {}", name(*to)),
+                MoveKind::Charter { to } => format!("Charter flight{pawn} to {}", name(*to)),
+                MoveKind::Shuttle { to } => format!("Shuttle flight{pawn} to {}", name(*to)),
+                MoveKind::OpsExpert { to, discard } => format!(
+                    "Fly from a station to {} (discarding {})",
+                    name(*to),
+                    name(*discard)
+                ),
+                MoveKind::Join { to } => format!("Move{pawn} to join a pawn in {}", name(*to)),
+            }
+        }
+        PlayerAction::BuildStation { .. } => "Build a station".into(),
+        PlayerAction::Treat { color } => format!("Treat {}", color.name()),
+        PlayerAction::ShareKnowledge {
+            giver,
+            receiver,
+            city,
+        } => format!(
+            "Share {} ({} to {})",
+            name(*city),
+            who(*giver),
+            who(*receiver)
+        ),
+        PlayerAction::DiscoverCure { color, .. } => format!("Discover the {} cure", color.name()),
+        PlayerAction::TakeEvent { event } => format!("Take {}", event.name()),
+        PlayerAction::PlayEvent { play, .. } => format!("Play {}", play.kind().name()),
+        PlayerAction::Discard { card: c } => format!("Discard {}", card(c)),
+        PlayerAction::EndActions
+        | PlayerAction::Approve
+        | PlayerAction::Decline
+        | PlayerAction::CancelRequest
+        | PlayerAction::ForecastOrder { .. }
+        | PlayerAction::PassWindow
+        | PlayerAction::Undo
+        | PlayerAction::Reset => return None,
+    })
+}
+
+/// A readable summary of a bot's plan, with repeated steps folded together,
+/// for example "Drive to Washington, Treat Blue x2, Drive to New York".
+pub fn plan_summary(state: &GameState, actor: PlayerId, plan: &[PlayerAction]) -> String {
+    let mut runs: Vec<(String, usize)> = Vec::new();
+    for step in plan.iter().filter_map(|a| plan_step(state, actor, a)) {
+        match runs.last_mut() {
+            Some((last, n)) if *last == step => *n += 1,
+            _ => runs.push((step, 1)),
+        }
+    }
+    if runs.is_empty() {
+        return "end the turn".into();
+    }
+    runs.into_iter()
+        .map(|(s, n)| if n > 1 { format!("{s} x{n}") } else { s })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plan_summary_folds_repeats_and_names_cities() {
+        let game = Game::new(GameConfig::new(2, Difficulty::Introductory, 7)).unwrap();
+        let s = game.state();
+        let (a, b) = (CityId(0), CityId(1));
+        let plan = vec![
+            PlayerAction::Move {
+                target: 0,
+                mv: MoveKind::Drive { to: a },
+            },
+            PlayerAction::Treat {
+                color: crate::types::Color::Blue,
+            },
+            PlayerAction::Treat {
+                color: crate::types::Color::Blue,
+            },
+            PlayerAction::Move {
+                target: 0,
+                mv: MoveKind::Charter { to: b },
+            },
+            PlayerAction::EndActions,
+        ];
+        assert_eq!(
+            plan_summary(s, 0, &plan),
+            format!(
+                "Drive to {}, Treat Blue x2, Charter flight to {}",
+                a.name(),
+                b.name()
+            )
+        );
+    }
     use crate::bot::{Strategy, play_game};
     use crate::config::Difficulty;
 
