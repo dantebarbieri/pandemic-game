@@ -59,6 +59,42 @@ test.describe('local game', () => {
 		await expect(actions.getByRole('button', { name: /^Treat .*\(2 cubes here\)/ })).toBeVisible();
 	});
 
+	test('a Planner bot seat plays its turn from a web worker', async ({ page }) => {
+		test.setTimeout(90_000);
+		const workers: string[] = [];
+		page.on('worker', (w) => workers.push(w.url()));
+		await page.goto('/');
+		await page.getByRole('link', { name: /local pass-and-play/i }).click();
+		await page.getByRole('radiogroup', { name: /number of players/i }).getByRole('radio', { name: '2', exact: true }).click();
+		await page.getByLabel('Who plays seat 2').selectOption('planner');
+		await page.getByRole('button', { name: /deal the cards/i }).click();
+		await expect(page.getByRole('group', { name: /World map/i })).toBeVisible();
+
+		const actions = page.getByRole('region', { name: 'Actions' });
+		const pass = page.getByRole('button', { name: 'Pass', exact: true });
+		const fresh = actions.getByText(/4 actions left/);
+		/** Pass on event windows until the human has a fresh turn. */
+		const untilHumanTurn = () =>
+			expect
+				.poll(
+					async () => {
+						if (await pass.isVisible()) await pass.click();
+						return (await fresh.isVisible()) && (await actions.getByRole('button', { name: 'End turn' }).isVisible());
+					},
+					{ timeout: 60_000, intervals: [250, 250, 500] }
+				)
+				.toBe(true);
+		// Whoever goes first, the human's turn comes round within one bot turn.
+		await untilHumanTurn();
+		const turn = await turnNumber(page);
+		await actions.getByRole('button', { name: 'End turn' }).click();
+		await finishTurn(page, turn);
+		// The bot plays the next turn, then it is the human's again.
+		await untilHumanTurn();
+		expect(await turnNumber(page)).toBe(turn + 2);
+		expect(workers.some((u) => u.includes('sim.worker'))).toBe(true);
+	});
+
 	test('a highlighted city on the map can be clicked to travel there', async ({ page }) => {
 		await startLocalGame(page, { players: 3, seed: SEED });
 		const actions = page.getByRole('region', { name: 'Actions' });

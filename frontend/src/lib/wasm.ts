@@ -22,6 +22,8 @@ interface RawWasmGame {
 	history(): string;
 	bot_to_act(botSeatsJson: string): number;
 	bot_move(seat: number, strategy: string, botSeatsJson: string): string;
+	apply_bot(seat: number, decisionJson: string): string;
+	revision(): number;
 	replay_bundle(seatsJson: string): string;
 }
 
@@ -30,6 +32,7 @@ export interface WasmApi {
 	initSync: (module: { module: BufferSource }) => unknown;
 	map_json: () => string;
 	bots_json: () => string;
+	bot_decide: (historyJson: string, seat: number, strategy: string, botSeatsJson: string) => string;
 	simulate: (specJson: string) => string;
 	simulate_replay: (specJson: string) => string;
 	WasmGame: {
@@ -91,12 +94,12 @@ export interface SimResult {
 	epidemics: number;
 }
 
-/** Bots a player can seat (Heuristic, Rollout). */
+/** Bots a player can seat (Heuristic, Rollout, Planner). */
 export function listBots(wasm: WasmApi): BotInfo[] {
 	return JSON.parse(wasm.bots_json()) as BotInfo[];
 }
 
-/** Bots play one whole game. Synchronous; a Rollout game can take a few seconds. */
+/** Bots play one whole game. Synchronous; a Rollout or Planner game can take a few seconds. */
 export function simulate(wasm: WasmApi, spec: SimSpec): SimResult {
 	return JSON.parse(wasm.simulate(JSON.stringify(spec))) as SimResult;
 }
@@ -156,6 +159,16 @@ export class LocalEngine {
 	/** Let the bot at `seat` choose and play one action. */
 	botMove(seat: number, strategy: string, bots: readonly boolean[]): BotReply {
 		return JSON.parse(this.#game.bot_move(seat, strategy, JSON.stringify(bots))) as BotReply;
+	}
+
+	/** Play a move chosen by `decideBotMove`. */
+	applyBot(seat: number, decisionJson: string): BotReply {
+		return JSON.parse(this.#game.apply_bot(seat, decisionJson)) as BotReply;
+	}
+
+	/** Number of accepted actions, Undo and Reset included. */
+	revision(): number {
+		return this.#game.revision();
 	}
 
 	/** Replay bundle of the game so far. */

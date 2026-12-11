@@ -6,17 +6,22 @@
 //!   passed through [`determinize`] first, which resamples both deck orders,
 //!   so a strategy can never read the real draw piles.
 //! * Its randomness comes from its own generator, seeded per decision by
-//!   [`strategy_seed`] from the game seed, the action index and the seat. It
+//!   [`strategy_seed`] from the game seed, the action index and the seat (the
+//!   Planner uses the turn number instead of the action index during its own
+//!   action phase, to keep to one plan per turn). It
 //!   never touches the engine RNG, so adding or swapping a bot never changes
 //!   the cards a game deals, and a decision is reproducible.
 //! * A replay never calls a bot: the chosen actions are in the action log.
 
 mod determinize;
 mod heuristic;
+mod planner;
+pub mod planner_eval;
 
 use serde::{Deserialize, Serialize};
 
 pub use determinize::determinize;
+pub use planner::PlannerBudget;
 
 use crate::action::{EventPlay, MoveKind, PlayerAction, Waiting};
 use crate::config::GameConfig;
@@ -36,12 +41,20 @@ pub enum Strategy {
     Heuristic,
     /// Monte Carlo rollouts of the Heuristic over sampled hidden decks.
     Rollout,
+    /// Whole-turn plans tested on sampled decks, with a greedy look at the
+    /// next turn.
+    Planner,
 }
 
 impl Strategy {
-    pub const ALL: [Strategy; 3] = [Strategy::Random, Strategy::Heuristic, Strategy::Rollout];
+    pub const ALL: [Strategy; 4] = [
+        Strategy::Random,
+        Strategy::Heuristic,
+        Strategy::Rollout,
+        Strategy::Planner,
+    ];
     /// Strategies offered to players (Random is a test baseline).
-    pub const OFFERED: [Strategy; 2] = [Strategy::Heuristic, Strategy::Rollout];
+    pub const OFFERED: [Strategy; 3] = [Strategy::Heuristic, Strategy::Rollout, Strategy::Planner];
     pub const DEFAULT: Strategy = Strategy::Heuristic;
 
     pub fn id(self) -> &'static str {
@@ -49,6 +62,7 @@ impl Strategy {
             Strategy::Random => "random",
             Strategy::Heuristic => "heuristic",
             Strategy::Rollout => "rollout",
+            Strategy::Planner => "planner",
         }
     }
 
@@ -59,7 +73,7 @@ impl Strategy {
     /// Bumped whenever the strategy's behavior changes.
     pub fn version(self) -> u32 {
         match self {
-            Strategy::Random | Strategy::Heuristic => 1,
+            Strategy::Random | Strategy::Heuristic | Strategy::Planner => 1,
             // 2: cheaper rollouts (8 samples, greedy simulated turns).
             Strategy::Rollout => 2,
         }
@@ -71,6 +85,7 @@ impl Strategy {
             Strategy::Random => None,
             Strategy::Heuristic => Some("Heuristic-PA"),
             Strategy::Rollout => Some("Rollout-PA"),
+            Strategy::Planner => Some("Planner-PA"),
         }
     }
 
@@ -79,6 +94,7 @@ impl Strategy {
             Strategy::Random => "Random",
             Strategy::Heuristic => "Heuristic",
             Strategy::Rollout => "Rollout",
+            Strategy::Planner => "Planner",
         }
     }
 
@@ -92,6 +108,10 @@ impl Strategy {
             Strategy::Rollout => {
                 "Plays the Heuristic's best few moves forward on many sampled decks and \
                  keeps the one that turns out best. Slower; about as strong as the Heuristic."
+            }
+            Strategy::Planner => {
+                "Plans its whole turn, then tests its best plans against many sampled decks \
+                 and the next turn before choosing. The strongest; takes a moment per move."
             }
         }
     }
@@ -140,6 +160,25 @@ pub fn strategy_seed(game_seed: u64, action_idx: u64, seat: PlayerId) -> u64 {
     GameRng::new(b ^ (seat as u64 + 1)).next_u64()
 }
 
+/// The Planner's seed. In its own action phase it is fixed for the whole turn
+/// (game seed, turn number and seat), so every action of the turn is planned
+/// on the same sampled decks and the bot rarely changes its mind on fresh
+/// samples halfway through. (Routes are kept shortest by the search itself.)
+/// Otherwise it is the usual per-decision seed.
+fn planner_seed(state: &GameState, ctx: &BotContext) -> u64 {
+    const TURN: u64 = 1 << 63;
+    let own_turn = matches!(state.waiting_for(), Waiting::Actions { player } if player == ctx.seat);
+    if own_turn {
+        strategy_seed(
+            state.config.seed,
+            TURN | u64::from(state.turn_number),
+            ctx.seat,
+        )
+    } else {
+        strategy_seed(state.config.seed, ctx.action_idx, ctx.seat)
+    }
+}
+
 /// The bot seat the game is waiting on, if any. When several bots may act
 /// (an event window) the lowest seat goes first.
 pub fn seat_to_act(state: &GameState, is_bot: &[bool]) -> Option<PlayerId> {
@@ -172,6 +211,14 @@ pub fn decide(state: &GameState, ctx: &BotContext) -> Option<Decision> {
             Some(Decision { action, annotation })
         }
         Strategy::Rollout => rollout(state, ctx.seat, &consent_ok, &mut rng),
+        Strategy::Planner => planner::decide(
+            state,
+            ctx.seat,
+            &consent_ok,
+            &mut GameRng::new(planner_seed(state, ctx)),
+            PlannerBudget::DEFAULT,
+            &planner_eval::Weights::DEFAULT,
+        ),
     }
 }
 
@@ -331,6 +378,19 @@ fn simulate(sim: &mut GameState, horizon: u32, beam: usize, rng: &mut GameRng) {
             return;
         }
     }
+}
+
+/// The Planner with a custom budget and weights, for tuning tools.
+#[doc(hidden)]
+pub fn decide_planner(
+    state: &GameState,
+    ctx: &BotContext,
+    budget: PlannerBudget,
+    weights: &planner_eval::Weights,
+) -> Option<Decision> {
+    let mut rng = GameRng::new(planner_seed(state, ctx));
+    let consent_ok = |p: PlayerId| ctx.bot_seats.get(p).copied().unwrap_or(false);
+    planner::decide(state, ctx.seat, &consent_ok, &mut rng, budget, weights)
 }
 
 /// Play a whole game with one strategy per seat. Used by tests, the WASM

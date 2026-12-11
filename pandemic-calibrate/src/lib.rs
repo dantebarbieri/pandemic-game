@@ -93,7 +93,7 @@ pub struct EngineSimulator {
 impl Default for EngineSimulator {
     fn default() -> Self {
         Self {
-            bots: vec![Strategy::Heuristic, Strategy::Rollout],
+            bots: vec![Strategy::Heuristic, Strategy::Rollout, Strategy::Planner],
             excluded: vec![Strategy::Random],
         }
     }
@@ -161,23 +161,32 @@ fn below(rng: &mut SeededLineups, n: usize) -> usize {
 pub fn plan_game(seed: u64, index: u64, bots: usize) -> (usize, Vec<usize>, u64) {
     let base = SeededLineups::new(seed).next_u64();
     let all = setups();
-    if bots == 2 {
+    if bots >= 2 {
         // Games come in pairs on the same setup and deck (common random
-        // numbers): the even game is all bot 0, the odd one seats bot 1 on
-        // every seat (two times in three) or on a random proper subset. Deck
-        // luck mostly cancels in the bot-vs-bot comparison.
+        // numbers): the even game is all bot 0, the odd one seats a
+        // challenger (bot 1, or one of bots 1.. drawn per pair) on every seat
+        // (two times in three) or on a random proper subset. Deck luck mostly
+        // cancels in the bot-vs-bot comparison.
         let pair = index / 2;
         let mut rng = SeededLineups::new(base ^ pair.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let setup = below(&mut rng, all.len());
         let game_seed = rng.next_u64();
         let players = all[setup].players;
+        // Drawn only with more than two bots, so two-bot runs are unchanged.
+        let challenger = if bots > 2 {
+            1 + below(&mut rng, bots - 1)
+        } else {
+            1
+        };
         let lineup = if index.is_multiple_of(2) {
             vec![0; players]
         } else if below(&mut rng, 3) < 2 {
-            vec![1; players]
+            vec![challenger; players]
         } else {
             let k = 1 + below(&mut rng, players - 1);
-            let mut l: Vec<usize> = (0..players).map(|seat| usize::from(seat < k)).collect();
+            let mut l: Vec<usize> = (0..players)
+                .map(|seat| if seat < k { challenger } else { 0 })
+                .collect();
             for i in (1..players).rev() {
                 let j = below(&mut rng, i + 1);
                 l.swap(i, j);
@@ -352,7 +361,7 @@ pub struct Summary {
     pub passes: u32,
     pub games_per_seed: u64,
     /// Per setup (in [`setups`] order): games and wins in the pooled fitting
-    /// games, split by team kind: all anchor, mixed, all second bot.
+    /// games, split by how many seats a non-anchor bot held.
     pub setup_stats: Vec<SetupStats>,
     pub probe_setup: String,
     /// The fit of each seed, in `seeds` order.
@@ -365,7 +374,7 @@ pub struct SetupStats {
     pub id: String,
     pub games: u64,
     pub wins: u64,
-    /// `[games, wins]` per number of seats held by the second bot (0..=players).
+    /// `[games, wins]` per number of seats held by a non-anchor bot (0..=players).
     pub by_mix: Vec<[u64; 2]>,
 }
 
@@ -521,7 +530,7 @@ pub fn calibrate(sim: &dyn Simulator, opts: &Options) -> (CalibrationFile, Summa
             for r in pooled.iter().filter(|r| r.setup == i) {
                 st.games += 1;
                 st.wins += u64::from(r.won);
-                let k = r.lineup.iter().filter(|b| **b == 1).count();
+                let k = r.lineup.iter().filter(|b| **b != 0).count();
                 st.by_mix[k][0] += 1;
                 st.by_mix[k][1] += u64::from(r.won);
             }
@@ -851,8 +860,16 @@ pub fn report(file: &CalibrationFile, summary: &Summary) -> String {
     let _ = writeln!(s, "\n## Observed win rates in the fitting games\n");
     let _ = writeln!(
         s,
-        "Per configuration, by how many seats the second bot (`{}`) held; the rest were `{}`.\n",
-        bots.get(1).map_or("-", |b| b.id.as_str()),
+        "Per configuration, by how many seats a challenger bot ({}) held; the rest were `{}`.\n",
+        if bots.len() > 1 {
+            bots[1..]
+                .iter()
+                .map(|b| format!("`{}`", b.id))
+                .collect::<Vec<_>>()
+                .join(" or ")
+        } else {
+            "-".to_string()
+        },
         bots[0].id
     );
     let _ = writeln!(

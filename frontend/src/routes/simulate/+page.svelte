@@ -8,6 +8,7 @@
 	const STRATEGIES = [
 		{ id: 'heuristic', label: 'Heuristic' },
 		{ id: 'rollout', label: 'Rollout (slow)' },
+		{ id: 'planner', label: 'Planner (strongest, slowest)' },
 		{ id: 'random', label: 'Random' }
 	];
 

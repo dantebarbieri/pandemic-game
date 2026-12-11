@@ -170,14 +170,36 @@ pub mod api {
             let Some(decision) = bot::decide(self.game.state(), &ctx) else {
                 return fail("the bot has no move".into());
             };
-            match self.game.apply(seat, decision.action.clone()) {
+            self.apply_bot(seat, decision.action, decision.annotation)
+        }
+
+        /// Play a move a bot chose elsewhere (see [`bot_decide_json`]),
+        /// keeping its reasoning for the replay. Same reply as
+        /// [`Self::bot_move_json`].
+        pub fn apply_bot_json(&mut self, seat: usize, decision_json: &str) -> String {
+            match serde_json::from_str::<BotDecision>(decision_json) {
+                Ok(d) => self.apply_bot(seat, d.action, d.annotation),
+                Err(e) => reply(Err(RuleError::new(
+                    pandemic_core::ErrorKind::IllegalAction,
+                    format!("invalid bot decision: {e}"),
+                ))),
+            }
+        }
+
+        fn apply_bot(
+            &mut self,
+            seat: usize,
+            action: PlayerAction,
+            annotation: Option<Annotation>,
+        ) -> String {
+            match self.game.apply(seat, action.clone()) {
                 Ok(events) => {
-                    self.annotations.push(decision.annotation.clone());
+                    self.annotations.push(annotation.clone());
                     serde_json::to_string(&BotReply {
                         ok: true,
                         events,
-                        action: decision.action,
-                        annotation: decision.annotation,
+                        action,
+                        annotation,
                     })
                     .expect("reply serializes")
                 }
@@ -354,6 +376,46 @@ pub mod api {
         local.bundle(seats)
     }
 
+    #[derive(Serialize, Deserialize)]
+    pub struct BotDecision {
+        /// Revision the decision was made at; a stale one is discarded.
+        revision: u64,
+        action: PlayerAction,
+        annotation: Option<Annotation>,
+    }
+
+    /// Choose a bot move without touching any live game, so it can run in a
+    /// web worker: the game is rebuilt from `history_json`. Returns
+    /// `{"revision":..,"action":..,"annotation":..}`, the same move
+    /// [`LocalGame::bot_move_json`] would play.
+    pub fn bot_decide_json(
+        history_json: &str,
+        seat: usize,
+        strategy: &str,
+        bot_seats_json: &str,
+    ) -> Result<String, String> {
+        let history: GameHistory =
+            serde_json::from_str(history_json).map_err(|e| format!("invalid history: {e}"))?;
+        let game = Game::replay(&history).map_err(|e| e.to_string())?;
+        let strategy = Strategy::from_id(strategy)
+            .ok_or_else(|| format!("unknown bot strategy {strategy:?}"))?;
+        let bot_seats: Vec<bool> =
+            serde_json::from_str(bot_seats_json).map_err(|_| "invalid bot seats".to_string())?;
+        let ctx = BotContext {
+            seat,
+            strategy,
+            action_idx: game.revision(),
+            bot_seats,
+        };
+        let decision = bot::decide(game.state(), &ctx).ok_or("the bot has no move")?;
+        serde_json::to_string(&BotDecision {
+            revision: game.revision(),
+            action: decision.action,
+            annotation: decision.annotation,
+        })
+        .map_err(|e| e.to_string())
+    }
+
     /// Turn-rules revision stamped on saved histories; older saves are refused
     /// by [`LocalGame::from_history`] with a "made with older turn rules" error.
     pub fn rules_rev() -> u32 {
@@ -465,6 +527,34 @@ pub mod api {
             let old = history.replace(&format!("\"rules\":{},", rules_rev()), "");
             let err = LocalGame::from_history(&old).err().unwrap();
             assert!(err.contains("older turn rules"), "{err}");
+        }
+
+        /// The worker path (decide from history, then apply) plays exactly the
+        /// moves `bot_move_json` would, annotations included.
+        #[test]
+        fn decisions_from_history_match_bot_move() {
+            let config = r#"{"players":3,"difficulty":"Standard","seed":"31"}"#;
+            let mut direct = LocalGame::new(config).unwrap();
+            let mut worker = LocalGame::new(config).unwrap();
+            let seats = "[true,true,true]";
+            for step in 0..40 {
+                let strategy = ["heuristic", "rollout", "planner"][step % 3];
+                let seat = direct.bot_to_act(seats);
+                assert!(seat >= 0);
+                let seat = seat as usize;
+                let decision =
+                    bot_decide_json(&worker.history_json(), seat, strategy, seats).unwrap();
+                assert_eq!(
+                    parse(&decision)["revision"].as_u64().unwrap(),
+                    u64::from(worker.revision())
+                );
+                let a = parse(&direct.bot_move_json(seat, strategy, seats));
+                let b = parse(&worker.apply_bot_json(seat, &decision));
+                assert_eq!(a, b, "step {step}");
+            }
+            assert_eq!(direct.history_json(), worker.history_json());
+            assert!(bot_decide_json(&worker.history_json(), 0, "nope", seats).is_err());
+            assert_eq!(parse(&worker.apply_bot_json(0, "{}"))["ok"], false);
         }
 
         #[test]
@@ -655,12 +745,29 @@ mod bindings {
             self.inner.bot_move_json(seat, strategy, bot_seats_json)
         }
 
+        /// Play a move chosen by `bot_decide` (in a worker) for `seat`.
+        pub fn apply_bot(&mut self, seat: usize, decision_json: &str) -> String {
+            self.inner.apply_bot_json(seat, decision_json)
+        }
+
         /// Replay bundle of the game so far; `seats_json`: `[{"name":..,"bot":..}]`.
         pub fn replay_bundle(&self, seats_json: &str) -> Result<String, JsError> {
             self.inner
                 .replay_bundle_json(seats_json)
                 .map_err(|e| JsError::new(&e))
         }
+    }
+
+    /// Choose a bot move from a game history, without a live game (for web workers).
+    #[wasm_bindgen]
+    pub fn bot_decide(
+        history_json: &str,
+        seat: usize,
+        strategy: &str,
+        bot_seats_json: &str,
+    ) -> Result<String, JsError> {
+        api::bot_decide_json(history_json, seat, strategy, bot_seats_json)
+            .map_err(|e| JsError::new(&e))
     }
 
     /// The bots a player can seat.

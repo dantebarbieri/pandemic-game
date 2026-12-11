@@ -14,6 +14,7 @@ import {
 import { batchesUpTo, epidemicSteps, parseBundle, turnStarts } from '../bundle';
 import { specFromParams, summarize, watchHref, wilson } from '../sim';
 import { parseBots } from '#lib/play/session.ts';
+import { decideBotMove } from '#lib/play/bot-thinker.ts';
 
 let wasm: WasmApi;
 
@@ -36,8 +37,24 @@ function botGame(seed: string): LocalEngine {
 }
 
 describe('bots', () => {
-	it('lists Heuristic and Rollout', () => {
-		expect(listBots(wasm).map((b) => b.strategy)).toEqual(['heuristic', 'rollout']);
+	it('lists Heuristic, Rollout and Planner', () => {
+		expect(listBots(wasm).map((b) => b.strategy)).toEqual(['heuristic', 'rollout', 'planner']);
+	});
+
+	it('a move chosen from the history is the move the bot plays in place', async () => {
+		const config = { players: 2, difficulty: 'Standard' as const, seed: '12' };
+		const direct = LocalEngine.create(wasm, config);
+		const split = LocalEngine.create(wasm, config);
+		const bots = [true, true];
+		for (let i = 0; i < 12; i++) {
+			const seat = direct.botToAct(bots);
+			if (seat === null) break;
+			const strategy = i % 2 ? 'planner' : 'heuristic';
+			const decision = await decideBotMove(wasm, { history: split.history(), seat, strategy, bots });
+			expect(JSON.parse(decision).revision).toBe(split.revision());
+			expect(split.applyBot(seat, decision)).toEqual(direct.botMove(seat, strategy, bots));
+		}
+		expect(split.history()).toBe(direct.history());
 	});
 
 	it('a heuristic game finishes and its bundle round-trips', () => {

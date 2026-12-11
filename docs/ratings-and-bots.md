@@ -80,10 +80,10 @@ Then commit `calibration/`. On deploy, set `ACCOUNTS_ENGINE_BUILD_PANDEMIC` to t
 All bots follow the same contract (design doc §8.6):
 
 - **They can't cheat.** A bot never sees the real draw piles. Before each decision it is handed a copy of the game where every hidden deck has been reshuffled into an order consistent with what is public (which cards have been seen, and where the epidemics can be). This is called *determinizing*.
-- **Their randomness is their own.** Each decision is seeded from the game seed, the move number and the seat. A bot never touches the game's own random number generator, so seating a bot never changes which cards are dealt, and the same decision is always reproducible.
+- **Their randomness is their own.** Each decision is seeded from the game seed, the move number and the seat (the Planner seeds its own action phase from the turn number instead, so a whole turn is planned on the same samples). A bot never touches the game's own random number generator, so seating a bot never changes which cards are dealt, and the same decision is always reproducible.
 - **Replays never call a bot.** The moves are in the action log.
 
-There are three strategies. Only the two that can win have accounts.
+There are four strategies. Only the three that can win have accounts. From easiest to hardest to play with: Random, Rollout, Heuristic, Planner (Rollout and Heuristic are close; see the fitted ratings).
 
 ### Random (no account)
 
@@ -120,7 +120,58 @@ The Rollout bot is a Monte Carlo search on top of the Heuristic. On its own turn
 
 Outside its action phase it decides like the Heuristic.
 
-**Time budget.** The budget (4 candidates x 8 futures, one extra turn, greedy simulated turns) was chosen so a decision takes about 9 ms median and under 150 ms worst case on one core, comfortably under the 1 s target. Version 1 used 16 futures with the full 8-wide planner in every simulated turn. It was about 2.5 to 5 times slower, and in matched tests it was no stronger. Version 2, the current one, is the cheaper setting. In the current calibration Rollout fits at 1458 (95 % interval 1443–1472), slightly below Heuristic: sampling only 8 futures of a game this random sometimes prefers a move that just got lucky in the samples. It stays offered because it plays differently and its rating is measured, not assumed. A larger budget is a one-line change (`RolloutBudget::DEFAULT`), but it requires a `strategy_version` bump and a recalibration.
+**Time budget.** The budget (4 candidates x 8 futures, one extra turn, greedy simulated turns) was chosen so a decision takes about 9 ms median and under 150 ms worst case on one core, comfortably under the 1 s target. Version 1 used 16 futures with the full 8-wide planner in every simulated turn. It was about 2.5 to 5 times slower, and in matched tests it was no stronger. Version 2, the current one, is the cheaper setting. In the current calibration Rollout fits at 1456 (95 % interval 1447–1465), slightly below Heuristic: sampling only 8 futures of a game this random sometimes prefers a move that just got lucky in the samples. It stays offered because it plays differently and its rating is measured, not assumed. A larger budget is a one-line change (`RolloutBudget::DEFAULT`), but it requires a `strategy_version` bump and a recalibration.
+
+### Planner: `Planner-PA` (the strongest)
+
+The Planner thinks in **whole turns** instead of single actions, and judges a turn by what tends to happen *after* it: the cards drawn, the infections and the next player's turn.
+
+On its own turn it:
+
+1. **Builds whole-turn plans.** A beam search over its remaining actions keeps the 8 best partial turns at each step, ranked by its own board score, until the turn's actions run out. This finds plans that set up a combination, such as walking to a station and then curing, or meeting a teammate and then sharing a card, that a one-action-at-a-time search would miss. Each step of the search is a single action, **ending the turn early**, or a whole **shortest route** (drives and shuttle flights) to a city that matters: one with cubes, a research station, a teammate, or a city whose card it holds.
+2. **Never wastes moves.** A partial plan that reaches the same position as another plan but with fewer actions to spare is dropped, so the spare actions go to treating, sharing or building along the way (for example *move, treat, move, move*), or the turn simply ends. A plan that spends every action is judged after the card draw and infections, exactly like one that ends early, so walking around for nothing never looks better than stopping. Because it replans after every action, it also reads the moves it already made this turn, and a drive or shuttle that continues that route must keep the whole route a shortest one: it never doubles back or takes a detour across decisions.
+3. **Tests the 6 best distinct plans on 12 sampled decks.** Each sample is a determinized copy of the game, as above, and every plan faces the same 12 samples so they are compared fairly. In each sample the plan is played out, followed by the card draw and the infection step, and then **one more full turn** by the next player, played by a fast greedy policy. A plan that leaves a city one cube from an outbreak is punished in every sample where that city is drawn.
+4. **Plays the first action** of the plan with the best average score, then plans again for its next action, so it adapts as soon as anything changes. All the decisions of one turn use the same sampled decks (the seed is fixed per turn), so it rarely changes its mind halfway.
+
+Its board score builds on the Heuristic's, with additions that matter for longer plans:
+
+- **Infection risk.** It weighs each infected city by how likely its card is to be drawn soon. Cards in the infection discard come back to the top after an epidemic, so it also folds in the chance of an epidemic in the next draw, which it computes from the deck size and how many epidemics have already been drawn (the deck is built from equal piles with one epidemic in each).
+- **Cure progress.** It rewards one player collecting a full set of a color and getting it to a research station, and it rewards passing cards toward that player, so the team coordinates around one cure at a time.
+- **Role abilities.** Roles are used through the normal rules, so the plan search finds role moves (the Dispatcher moving a teammate, the Operations Expert building, the Medic's free cleanup) whenever they score best.
+
+The score's weights were tuned by coordinate descent on win rate over thousands of seeded games, then checked on a separate set of seeds.
+
+Outside its action phase it decides like the Heuristic.
+
+**Strength.** Win rates over 100 games per cell, with every seat played by the same bot on the same seeds:
+
+| Players | Difficulty | Heuristic | Rollout | Planner |
+|---:|---|---:|---:|---:|
+| 2 | Introductory | 31 % | 29 % | 45 % |
+| 2 | Standard | 13 % | 9 % | 21 % |
+| 2 | Heroic | 9 % | 3 % | 11 % |
+| 3 | Introductory | 17 % | 12 % | 17 % |
+| 3 | Standard | 3 % | 5 % | 9 % |
+| 3 | Heroic | 2 % | 2 % | 6 % |
+| 4 | Introductory | 10 % | 7 % | 12 % |
+| 4 | Standard | 4 % | 3 % | 5 % |
+| 4 | Heroic | 0 % | 1 % | 0 % |
+| 5 | Introductory | 4 % | 3 % | 4 % |
+| 5 | Standard | 0 % | 0 % | 1 % |
+| 5 | Heroic | 0 % | 1 % | 1 % |
+| 6 | Introductory | 2 % | 0 % | 0 % |
+| 6 | Standard | 1 % | 1 % | 1 % |
+| 6 | Heroic | 0 % | 0 % | 0 % |
+
+**Where the sweet spot is.** Two players is by far the best setup for every bot, and two extra players cost about as much as going from Introductory to Heroic: two players on Heroic win about as often as four players on Introductory. The easiest combination is two players on Introductory (the Planner wins almost half its games); the hardest are four or more players on Heroic, and five or six players at any difficulty, where every bot wins at most a few games in 100. More players means smaller starting hands (this game deals 6 minus the player count) and fewer turns per player before the deck runs out, so cure sets take longer to collect: the Planner's losses shift from outbreaks to an empty player deck as the table grows. With 100 games per cell, differences of a few points are noise.
+
+With two players the Planner wins about 1.5 to 3.7 times as often as Rollout, and it is the strongest bot in most cells with any real chance of winning. With four or more players every bot mostly loses, and the extra search helps little. In the current calibration the Planner fits at **1566** (95 % interval 1559–1574), against 1500 for the Heuristic and 1456 for Rollout; [`calibration/report.md`](../calibration/report.md) is the authoritative comparison. To rerun the table (it takes a few minutes on all cores; the times it prints are under full load, so they are higher than single-core times):
+
+```sh
+cargo run -q --release -p pandemic-core --example bot_bench -- heuristic,rollout,planner 2,3,4,5,6 100 introductory,standard,heroic 1000000
+```
+
+**Time budget.** A decision takes about 8 ms median and under 100 ms worst case on one core in a native release build (`cargo test --release -p pandemic-core --test bots -- --ignored planner_time`), and about 10 ms median and under 60 ms worst case in WebAssembly under Node. In the browser, bot moves in a local game are chosen in a web worker from the game's history and applied on the page, so a slow decision never freezes the board. The budget lives in `PlannerBudget::DEFAULT`; changing it needs a `strategy_version` bump and a recalibration.
 
 ### Bot versions and accounts
 

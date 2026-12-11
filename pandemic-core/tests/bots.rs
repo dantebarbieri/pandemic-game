@@ -4,7 +4,9 @@ use std::time::Instant;
 
 use common::check_invariants;
 use pandemic_core::bot::{BotContext, Strategy, decide, play_game, seat_to_act};
-use pandemic_core::{Difficulty, Game, GameConfig, Outcome, Waiting};
+use pandemic_core::{
+    CityId, Difficulty, Game, GameConfig, MoveKind, Outcome, PlayerAction, Waiting,
+};
 
 fn config(players: usize, difficulty: Difficulty, seed: u64) -> GameConfig {
     GameConfig::new(players, difficulty, seed)
@@ -115,8 +117,8 @@ fn decisions_ignore_hidden_deck_order() {
             let Some(seat) = seat_to_act(game.state(), &bots) else {
                 break;
             };
-            for strategy in [Strategy::Heuristic, Strategy::Rollout] {
-                if strategy == Strategy::Rollout && step % 20 != 0 {
+            for strategy in [Strategy::Heuristic, Strategy::Rollout, Strategy::Planner] {
+                if strategy != Strategy::Heuristic && step % 20 != 0 {
                     continue;
                 }
                 let ctx = BotContext {
@@ -238,6 +240,18 @@ fn strength_report() {
 #[test]
 #[ignore = "benchmark"]
 fn rollout_time() {
+    thinking_time(Strategy::Rollout);
+}
+
+/// Worst-case Planner thinking time. Run in release:
+/// `cargo test --release -p pandemic-core --test bots -- --ignored --nocapture planner_time`
+#[test]
+#[ignore = "benchmark"]
+fn planner_time() {
+    thinking_time(Strategy::Planner);
+}
+
+fn thinking_time(strategy: Strategy) {
     let mut times = Vec::new();
     for (seed, players) in [(1, 2), (2, 4), (3, 6)] {
         let mut game = Game::new(config(players, Difficulty::Standard, seed)).unwrap();
@@ -245,7 +259,7 @@ fn rollout_time() {
         while let Some(seat) = seat_to_act(game.state(), &bots) {
             let ctx = BotContext {
                 seat,
-                strategy: Strategy::Rollout,
+                strategy,
                 action_idx: game.revision(),
                 bot_seats: bots.clone(),
             };
@@ -265,4 +279,93 @@ fn rollout_time() {
         p(1.0)
     );
     assert!(p(1.0) < 1000.0);
+}
+
+/// Fewest drives and shuttle flights from `from` to `to` on `s`'s board.
+fn ground_distance(s: &pandemic_core::GameState, from: CityId, to: CityId) -> usize {
+    let stations: Vec<CityId> = CityId::all().filter(|c| s.has_station(*c)).collect();
+    let mut dist = vec![usize::MAX; CityId::all().count()];
+    dist[from.index()] = 0;
+    let mut queue = std::collections::VecDeque::from([from]);
+    while let Some(c) = queue.pop_front() {
+        let shuttles: &[CityId] = if s.has_station(c) { &stations } else { &[] };
+        for &n in c.neighbors().iter().chain(shuttles) {
+            if dist[n.index()] == usize::MAX {
+                dist[n.index()] = dist[c.index()] + 1;
+                queue.push_back(n);
+            }
+        }
+    }
+    dist[to.index()]
+}
+
+/// Every run of the Planner's own drives and shuttle flights, with nothing in
+/// between, is a shortest route between where it started and where it ended.
+fn wasted_routes(players: usize, seed: u64) -> (usize, usize) {
+    let mut game = Game::new(config(players, Difficulty::Standard, seed)).unwrap();
+    let bots = vec![true; players];
+    let (mut runs, mut wasted) = (0, 0);
+    let mut run: Option<(pandemic_core::GameState, CityId, usize)> = None;
+    for _ in 0..3000 {
+        let Some(seat) = seat_to_act(game.state(), &bots) else {
+            break;
+        };
+        let ctx = BotContext {
+            seat,
+            strategy: Strategy::Planner,
+            action_idx: game.revision(),
+            bot_seats: bots.clone(),
+        };
+        let action = decide(game.state(), &ctx).unwrap().action;
+        let ground = matches!(
+            &action,
+            PlayerAction::Move { target, mv: MoveKind::Drive { .. } | MoveKind::Shuttle { .. } }
+                if *target == seat
+        );
+        if ground {
+            let at = game.state().players[seat].location;
+            run = match run.take() {
+                Some((start, from, n)) => Some((start, from, n + 1)),
+                None => Some((game.state().clone(), at, 1)),
+            };
+        }
+        let before_turn = game.state().turn_number;
+        let before = game.state().clone();
+        game.apply(seat, action).unwrap();
+        if (!ground || game.state().turn_number != before_turn)
+            && let Some((start, from, n)) = run.take()
+        {
+            let mover = start.turn;
+            // A non-ground action closes the run; it may move the pawn too.
+            let end = if ground { game.state() } else { &before };
+            let to = end.players[mover].location;
+            runs += 1;
+            let shortest = ground_distance(&start, from, to);
+            if n > shortest {
+                wasted += 1;
+                eprintln!(
+                    "seed {seed}: {n} moves from {} to {} where {shortest} would do",
+                    from.name(),
+                    to.name()
+                );
+            }
+        }
+    }
+    (runs, wasted)
+}
+
+#[test]
+fn planner_routes_are_shortest() {
+    let (mut runs, mut wasted) = (0, 0);
+    // Every drive and shuttle run, across decisions, is a shortest route.
+    for seed in 0..3 {
+        let (r, w) = wasted_routes(2 + seed as usize, 40 + seed);
+        runs += r;
+        wasted += w;
+    }
+    assert!(runs > 10, "only {runs} routes");
+    assert_eq!(
+        wasted, 0,
+        "{wasted} of {runs} routes were longer than needed"
+    );
 }
