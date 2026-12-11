@@ -531,6 +531,12 @@ async fn a_bot_teammate_makes_a_rated_room_casual() {
     client
         .send(json!({ "type": "KickPlayer", "slot": 1 }))
         .await;
+    loop {
+        let state = client.recv_until("RoomState").await;
+        if state["state"]["players"].as_array().unwrap().len() == 1 {
+            break;
+        }
+    }
     env.join_bo(&code).await;
     client.send(json!({ "type": "StartGame" })).await;
     client.recv_until("GameStarted").await;
