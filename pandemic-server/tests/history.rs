@@ -439,3 +439,29 @@ async fn an_unrecoverable_game_is_reported_abandoned_without_a_result() {
         assert_eq!(seat.end, SeatEnd::Abandoned);
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreadable_bundle_still_checks_the_seated_accounts() {
+    use base64::Engine;
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_on(dir.path()).await;
+    let ada = Uuid::new_v4();
+    let bearer = token(&env.fake, ada, false);
+    let (code, host) = env.create(Some(&bearer)).await;
+    let anon = env.join(&code, "Anon", None).await;
+    let id = env.start(&code, &host).await;
+    env.play_out(&code, &[Some(&host), Some(&anon)]).await;
+    env.store.barrier().await;
+    // The bundle no longer parses, so its seat list cannot be read.
+    let garbage = base64::engine::general_purpose::STANDARD
+        .encode(zstd::encode_all(&b"not json"[..], 3).unwrap());
+    sqlx::query("UPDATE game_replays SET body = json_set(body, '$.bundle', ?)")
+        .bind(garbage)
+        .execute(env.store.accounts_store().pool())
+        .await
+        .unwrap();
+    assert_eq!(env.replay(id, Some(&bearer)).await, 200);
+    assert_eq!(env.replay(id, None).await, 404);
+    let other = token(&env.fake, Uuid::new_v4(), false);
+    assert_eq!(env.replay(id, Some(&other)).await, 404);
+}

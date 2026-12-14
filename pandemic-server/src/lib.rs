@@ -104,17 +104,25 @@ async fn get_replay(
         )
             .into_response()
     };
-    let mut body = None;
+    // The seated people's accounts come from the room, never from the
+    // bundle: `None` (unknown seats) is never served.
+    let mut found: Option<(Vec<u8>, Option<Vec<String>>)> = None;
     if let Some(store) = &state.lobby.store {
-        match store.replay(&local_ref) {
-            Ok(found) => body = found,
+        match store.replay_with_room(&local_ref) {
+            Ok(Some((body, room))) => {
+                let seated = room
+                    .and_then(|r| serde_json::from_str::<room::RoomSnapshot>(&r).ok())
+                    .map(|s| seated_accounts(&s));
+                found = Some((body, seated));
+            }
+            Ok(None) => {}
             Err(e) => {
                 tracing::error!("reading replay {local_ref} failed: {e}");
                 return StatusCode::INTERNAL_SERVER_ERROR.into_response();
             }
         }
     }
-    if body.is_none() {
+    if found.is_none() {
         let rooms: Vec<_> = state
             .lobby
             .rooms
@@ -127,17 +135,20 @@ async fn get_replay(
                 && let Some(bundle) = room.replay_bundle()
             {
                 match serde_json::to_vec(&bundle) {
-                    Ok(json) => body = Some(json),
+                    Ok(json) => found = Some((json, Some(seated_accounts(&room.snapshot())))),
                     Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
                 }
                 break;
             }
         }
     }
-    let Some(body) = body else {
+    let Some((body, seated)) = found else {
         return not_found();
     };
-    let seated = replay_accounts(&body);
+    let Some(seated) = seated else {
+        tracing::warn!("replay {local_ref}: seats unknown, not serving it");
+        return not_found();
+    };
     if !seated.is_empty() {
         let allowed = matches!(
             caller(&state, &headers),
@@ -150,20 +161,14 @@ async fn get_replay(
     ([(header::CONTENT_TYPE, "application/json")], body).into_response()
 }
 
-/// The accounts of the people (not bots) seated in a replay bundle.
-fn replay_accounts(body: &[u8]) -> Vec<String> {
-    let Ok(bundle) = serde_json::from_slice::<serde_json::Value>(body) else {
-        return Vec::new();
-    };
-    bundle["header"]["seats"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|seat| {
-            seat.get("bot_strategy")
-                .is_none_or(serde_json::Value::is_null)
-        })
-        .filter_map(|seat| seat["account_id"].as_str().map(str::to_string))
+/// The accounts of the people (not bots) seated in a game.
+fn seated_accounts(snapshot: &room::RoomSnapshot) -> Vec<String> {
+    snapshot
+        .game_slots
+        .iter()
+        .filter_map(|slot| snapshot.slots.get(*slot).cloned().flatten())
+        .filter(|m| m.bot.is_none() || m.takeover)
+        .filter_map(|m| m.account_id.map(|a| a.to_string()))
         .collect()
 }
 

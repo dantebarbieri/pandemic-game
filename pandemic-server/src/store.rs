@@ -570,6 +570,29 @@ impl Store {
         })
     }
 
+    /// The replay bundle JSON for `local_ref`, decompressed, with the stored
+    /// room snapshot (`None` when the game has no room row).
+    pub fn replay_with_room(&self, local_ref: &str) -> Result<Option<StoredReplay>, StoreError> {
+        let Ok(id) = parse_ref(local_ref) else {
+            return Ok(None);
+        };
+        let Some(body) = self.replay(local_ref)? else {
+            return Ok(None);
+        };
+        let room = self.run(move |store| async move {
+            let mut tx = store.begin().await?;
+            let room = load_room(&mut tx, id).await?;
+            tx.commit().await?;
+            Ok(room)
+        })?;
+        let snapshot = room.and_then(|r| {
+            serde_json::from_value::<RoomBody>(r.config)
+                .ok()
+                .map(|b| b.room)
+        });
+        Ok(Some((body, snapshot)))
+    }
+
     /// The replay bundle JSON for `local_ref`, decompressed.
     pub fn replay(&self, local_ref: &str) -> Result<Option<Vec<u8>>, StoreError> {
         let Ok(local_ref) = parse_ref(local_ref) else {
@@ -614,6 +637,9 @@ pub async fn snapshot(dir: &Path, into: &Path) -> Result<(), StoreError> {
     conn.close().await?;
     Ok(())
 }
+
+/// A replay bundle's JSON and its game's room snapshot JSON, if stored.
+pub type StoredReplay = (Vec<u8>, Option<String>);
 
 /// A terminal ledger item staged when a live game ends without a final move.
 pub enum Terminal {
