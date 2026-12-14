@@ -328,5 +328,24 @@ list of steps: setup, then one step per accepted action with the acting seat, th
 its events, and the spectator view after it. Bot steps carry an `annotation` (the scored
 candidates). `header` holds the seats (name, bot strategy and version), the config and the
 outcome. Deck orders and the seed are only filled in once the game is over (`revealed`);
-the server serves a bundle only for a finished game. The web app's `/replay` page plays a
-bundle from the server, from a local game, or from an exported file.
+the server serves a bundle only for a finished game. A game ended early (the host returned
+to the lobby or the room closed) after at least one action also keeps a partial bundle,
+with the decks hidden. The web app's `/replay` page plays a bundle from the server, from a
+local game, or from an exported file; `/replay/{ref}` (and `/replay?ref=`) opens a server
+replay directly.
+
+`GET /api/replays/{ref}` answers 404 for a game in progress. When any person's seat (not a
+bot) had an account, it also needs `Authorization: Bearer <game token>` whose account held
+one of those seats; anyone else gets the same 404. Games with only anonymous people are
+open to anyone with the reference. The page gets the token from the accounts client
+(`getToken('game')`) and asks to sign in when it has none.
+
+## Game history
+
+With accounts configured, the server stages a history report (`game-accounts`
+`HistoryReport`, see that repo's `docs/history.md`) in the same transaction that ends a
+game: finished, forfeited (host returned to the lobby or the room closed mid-game: a team
+loss, every seat `forfeit`) or unrecoverable at startup (`abandoned`, no result). Only
+games with a person's move and at least one full account are reported, rated or casual.
+Every seat gets the team result; the seat score is cures discovered, with outbreaks,
+epidemics, cards left and more under `scores`.

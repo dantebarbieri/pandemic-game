@@ -9,8 +9,10 @@ use pandemic_core::{Game, GameHistory, LoggedAction};
 use rand::Rng;
 use tokio::sync::{Mutex, watch};
 
+use crate::history;
 use crate::room::{
-    Identity, Room, RoomPhase, RoomSnapshot, Services, SharedRoom, Timings, Who, validate_name,
+    self, Identity, Room, RoomPhase, RoomSnapshot, Services, SharedRoom, Timings, Who,
+    validate_name,
 };
 use crate::session::SessionToken;
 use crate::store::{Store, StoredGame};
@@ -206,6 +208,7 @@ impl Lobby {
         let mut resumed = Vec::new();
         for stored in games {
             let game_id = stored.game_id.clone();
+            let abandoned = self.abandoned_history(&stored);
             match self.resume_one(store, stored) {
                 Ok(room) => {
                     if let Err(e) = store.mark_resumed(&game_id) {
@@ -215,13 +218,50 @@ impl Lobby {
                 }
                 Err(reason) => {
                     tracing::error!("game {game_id} cannot be resumed: {reason}");
-                    if let Err(e) = store.mark_broken(&game_id) {
+                    if let Err(e) = store.mark_broken(&game_id, abandoned) {
                         tracing::error!("marking game {game_id} broken failed: {e}");
                     }
                 }
             }
         }
         resumed
+    }
+
+    /// The history report of a stored game that cannot be resumed: no result.
+    fn abandoned_history(&self, stored: &StoredGame) -> Option<game_accounts::HistoryReport> {
+        let accounts = self.services.accounts.as_deref()?;
+        let snapshot: RoomSnapshot = serde_json::from_str(&stored.room).ok()?;
+        let history = GameHistory {
+            rules: stored.rules_rev,
+            config: stored.config.clone(),
+            actions: stored
+                .actions
+                .iter()
+                .map(|row| LoggedAction {
+                    actor: row.actor,
+                    action: row.action.clone(),
+                })
+                .collect(),
+        };
+        let human_moved = room::human_moved_in(&snapshot, &history);
+        let seats = room::seat_infos(
+            snapshot
+                .game_slots
+                .iter()
+                .map(|slot| snapshot.slots.get(*slot).cloned().flatten()),
+            None,
+            Some(accounts),
+        );
+        history::build(history::Input {
+            seats,
+            rated: stored.rated,
+            difficulty: stored.config.difficulty,
+            started_at: snapshot.started_at,
+            moves: stored.actions.len() as u64,
+            human_moved,
+            ending: history::Ending::Abandoned,
+            state: None,
+        })
     }
 
     fn resume_one(&self, store: &Arc<Store>, stored: StoredGame) -> Result<SharedRoom, String> {

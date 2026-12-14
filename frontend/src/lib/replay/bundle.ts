@@ -61,6 +61,24 @@ export interface ReplayBundle {
 	steps: ReplayStep[];
 }
 
+/** Replay formats this build can show. */
+export const SUPPORTED_REPLAY_FORMATS = [1];
+/** Rules revisions whose recorded views this build can show (`GameHistory::RULES_REV`). */
+export const SUPPORTED_RULES_REVS = [1, 2];
+
+export const UNSUPPORTED_REPLAY_MESSAGE = "This replay was recorded by an older version and can't be played here";
+
+/** A Pandemic replay this build cannot show; `raw` is the original JSON, for download. */
+export class UnsupportedReplayError extends Error {
+	constructor(
+		readonly raw: string,
+		message = UNSUPPORTED_REPLAY_MESSAGE
+	) {
+		super(message);
+		this.name = 'UnsupportedReplayError';
+	}
+}
+
 /** Light structural check of untrusted JSON (an imported file or an HTTP body). */
 export function parseBundle(raw: string): ReplayBundle {
 	let v: unknown;
@@ -73,8 +91,16 @@ export function parseBundle(raw: string): ReplayBundle {
 	if (!b || typeof b !== 'object' || b.game !== 'pandemic') {
 		throw new Error('This is not a Pandemic replay.');
 	}
-	if (typeof b.replay_format !== 'number' || b.replay_format > 1) {
-		throw new Error('This replay was made by a newer version of the game.');
+	const newer = (v: unknown, supported: number[]) => typeof v === 'number' && v > Math.max(...supported);
+	if (newer(b.replay_format, SUPPORTED_REPLAY_FORMATS) || newer(b.rules_rev, SUPPORTED_RULES_REVS)) {
+		throw new UnsupportedReplayError(raw, 'This replay was made by a newer version of the game.');
+	}
+	if (
+		typeof b.replay_format !== 'number' ||
+		!SUPPORTED_REPLAY_FORMATS.includes(b.replay_format) ||
+		(typeof b.rules_rev === 'number' && !SUPPORTED_RULES_REVS.includes(b.rules_rev))
+	) {
+		throw new UnsupportedReplayError(raw);
 	}
 	if (
 		!Array.isArray(b.steps) ||
@@ -132,14 +158,61 @@ export function seatBot(bundle: ReplayBundle, seat: number | undefined | null): 
 	return bundle.header.seats.find((x) => x.seat === seat)?.bot_strategy ?? null;
 }
 
-export function downloadBundle(bundle: ReplayBundle, name = 'pandemic-replay.json') {
-	const blob = new Blob([JSON.stringify(bundle)], { type: 'application/json' });
+export function downloadBundle(bundle: ReplayBundle | string, name = 'pandemic-replay.json') {
+	const json = typeof bundle === 'string' ? bundle : JSON.stringify(bundle);
+	const blob = new Blob([json], { type: 'application/json' });
 	const url = URL.createObjectURL(blob);
 	const a = document.createElement('a');
 	a.href = url;
 	a.download = name;
 	a.click();
 	setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** What fetching a server replay came to. */
+export type ReplayLoad =
+	| { kind: 'ok'; bundle: ReplayBundle }
+	| { kind: 'unsupported'; raw: string; message: string }
+	| { kind: 'signin' }
+	| { kind: 'unavailable' }
+	| { kind: 'error'; message: string };
+
+/**
+ * Fetch `GET {server}/api/replays/{ref}`. A game with signed-in players answers 404 unless
+ * `bearer` is a game token of one of them, so a 404 without a token asks to sign in when
+ * `canSignIn`; otherwise the replay is unavailable (missing, live, or not this account's).
+ */
+export async function loadReplay(
+	server: string,
+	ref: string,
+	opts: { bearer?: string; canSignIn: boolean; fetch?: typeof fetch }
+): Promise<ReplayLoad> {
+	const doFetch = opts.fetch ?? fetch;
+	let res: Response;
+	try {
+		res = await doFetch(`${server}/api/replays/${encodeURIComponent(ref)}`, {
+			headers: opts.bearer ? { Authorization: `Bearer ${opts.bearer}` } : {}
+		});
+	} catch (e) {
+		return {
+			kind: 'error',
+			message: e instanceof Error ? e.message : String(e)
+		};
+	}
+	if (res.status === 404) {
+		return !opts.bearer && opts.canSignIn ? { kind: 'signin' } : { kind: 'unavailable' };
+	}
+	if (!res.ok) return { kind: 'error', message: `The server answered ${res.status}.` };
+	const raw = await res.text();
+	try {
+		return { kind: 'ok', bundle: parseBundle(raw) };
+	} catch (e) {
+		if (e instanceof UnsupportedReplayError) return { kind: 'unsupported', raw: e.raw, message: e.message };
+		return {
+			kind: 'error',
+			message: e instanceof Error ? e.message : String(e)
+		};
+	}
 }
 
 // Hand-off from the game screen to the replay viewer. Kept in memory (client-side navigation keeps
@@ -186,7 +259,9 @@ export function actionSummary(a: PlayerAction, city: (id: CityId) => string): st
 		case 'PlayEvent':
 			return `Play ${a.play.type}`;
 		case 'Discard':
-			return a.card.type === 'City' ? `Discard ${city(a.card.value)}` : `Discard ${a.card.type === 'Event' ? a.card.value : 'Epidemic'}`;
+			return a.card.type === 'City'
+				? `Discard ${city(a.card.value)}`
+				: `Discard ${a.card.type === 'Event' ? a.card.value : 'Epidemic'}`;
 		case 'ForecastOrder':
 			return `Forecast: ${a.order.map(city).join(', ')}`;
 		case 'PassWindow':

@@ -22,8 +22,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use game_accounts::{
-    AbandonReason, GameRoom, LoggedAction, MatchRef, MatchResult, OpenMatch, RecordError,
-    ReplayBundle, Seat,
+    AbandonReason, GameRoom, HistoryReport, LoggedAction, MatchRef, MatchResult, OpenMatch,
+    RecordError, ReplayBundle, ReplayRef, Seat,
 };
 use pandemic_core::bot::Annotation;
 use pandemic_core::replay::REPLAY_FORMAT;
@@ -121,6 +121,8 @@ pub struct Finish {
     pub local_ref: String,
     pub bundle_json: Vec<u8>,
     pub result: Option<MatchResult>,
+    /// The history report, staged with the bundle's replay reference.
+    pub history: Option<HistoryReport>,
 }
 
 /// What a new game writes besides its room row.
@@ -355,15 +357,7 @@ impl Store {
         };
         let finish = finish
             .map(|f| -> Result<_, StoreError> {
-                let compressed = zstd::encode_all(f.bundle_json.as_slice(), 9)?;
-                let bundle = ReplayBundle {
-                    replay_format: REPLAY_FORMAT,
-                    rules_rev: pandemic_core::GameHistory::RULES_REV,
-                    engine_build: ENGINE_BUILD.to_string(),
-                    bundle: BASE64.encode(compressed),
-                    finished_at: t,
-                };
-                Ok((bundle, f.result))
+                Ok((pack_bundle(&f.bundle_json, t)?, f.result, f.history))
             })
             .transpose()?;
         let gate = self.gate();
@@ -371,7 +365,7 @@ impl Store {
             check_gate(&gate)?;
             let mut tx = store.begin().await?;
             tx.append_action(local_ref, &logged).await?;
-            if let Some((bundle, result)) = finish {
+            if let Some((bundle, result, history)) = finish {
                 if let Some(mut room) = load_room(&mut tx, local_ref).await? {
                     room.status = status::FINISHED.to_string();
                     room.updated_at = t;
@@ -381,6 +375,7 @@ impl Store {
                 if let Some(result) = result {
                     let _ = tx.report_result(local_ref, result).await?;
                 }
+                stage_history(&mut tx, local_ref, history, Some(&bundle)).await;
             }
             tx.commit().await?;
             Ok(())
@@ -405,15 +400,20 @@ impl Store {
     }
 
     /// Set the status of a game that is still live; finished games keep
-    /// theirs. `abandon` is staged with it when the game had a ledger entry.
+    /// theirs. `abandon` is staged with it when the game had a ledger entry,
+    /// and the (partial) replay bundle and history report with them.
     pub fn end_game(
         &self,
         game_id: &str,
         new_status: &str,
         terminal: Option<Terminal>,
+        bundle_json: Option<Vec<u8>>,
+        history: Option<HistoryReport>,
     ) -> Result<(), StoreError> {
         let local_ref = parse_ref(game_id)?;
         let new_status = new_status.to_string();
+        let t = now();
+        let bundle = bundle_json.map(|b| pack_bundle(&b, t)).transpose()?;
         self.run(move |store| async move {
             let mut tx = store.begin().await?;
             if let Some(mut room) = load_room(&mut tx, local_ref).await?
@@ -431,6 +431,10 @@ impl Store {
                     }
                     None => {}
                 }
+                if let Some(bundle) = &bundle {
+                    tx.write_replay(local_ref, bundle).await?;
+                }
+                stage_history(&mut tx, local_ref, history, bundle.as_ref()).await;
             }
             tx.commit().await?;
             Ok(())
@@ -438,7 +442,12 @@ impl Store {
     }
 
     /// Never resume this game; a rated one is reported as unrecoverable.
-    pub fn mark_broken(&self, game_id: &str) -> Result<(), StoreError> {
+    /// `history` (an abandoned game) is staged with the status change.
+    pub fn mark_broken(
+        &self,
+        game_id: &str,
+        history: Option<HistoryReport>,
+    ) -> Result<(), StoreError> {
         let local_ref = parse_ref(game_id)?;
         self.run(move |store| async move {
             let mut tx = store.begin().await?;
@@ -446,6 +455,7 @@ impl Store {
                 room.status = status::BROKEN.to_string();
                 room.updated_at = now();
                 tx.put_room(&room).await?;
+                stage_history(&mut tx, local_ref, history, None).await;
             }
             tx.commit().await?;
             if store.ledger(local_ref).await?.is_some() {
@@ -560,6 +570,29 @@ impl Store {
         })
     }
 
+    /// The replay bundle JSON for `local_ref`, decompressed, with the stored
+    /// room snapshot (`None` when the game has no room row).
+    pub fn replay_with_room(&self, local_ref: &str) -> Result<Option<StoredReplay>, StoreError> {
+        let Ok(id) = parse_ref(local_ref) else {
+            return Ok(None);
+        };
+        let Some(body) = self.replay(local_ref)? else {
+            return Ok(None);
+        };
+        let room = self.run(move |store| async move {
+            let mut tx = store.begin().await?;
+            let room = load_room(&mut tx, id).await?;
+            tx.commit().await?;
+            Ok(room)
+        })?;
+        let snapshot = room.and_then(|r| {
+            serde_json::from_value::<RoomBody>(r.config)
+                .ok()
+                .map(|b| b.room)
+        });
+        Ok(Some((body, snapshot)))
+    }
+
     /// The replay bundle JSON for `local_ref`, decompressed.
     pub fn replay(&self, local_ref: &str) -> Result<Option<Vec<u8>>, StoreError> {
         let Ok(local_ref) = parse_ref(local_ref) else {
@@ -605,10 +638,41 @@ pub async fn snapshot(dir: &Path, into: &Path) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// A replay bundle's JSON and its game's room snapshot JSON, if stored.
+pub type StoredReplay = (Vec<u8>, Option<String>);
+
 /// A terminal ledger item staged when a live game ends without a final move.
 pub enum Terminal {
     Abandon(AbandonReason),
     Result(MatchResult),
+}
+
+fn pack_bundle(json: &[u8], t: i64) -> Result<ReplayBundle, StoreError> {
+    let compressed = zstd::encode_all(json, 9)?;
+    Ok(ReplayBundle {
+        replay_format: REPLAY_FORMAT,
+        rules_rev: pandemic_core::GameHistory::RULES_REV,
+        engine_build: ENGINE_BUILD.to_string(),
+        bundle: BASE64.encode(compressed),
+        finished_at: t,
+    })
+}
+
+/// Stage a history report in the game's own transaction. A report that
+/// cannot be staged is logged and dropped; it never blocks the game.
+async fn stage_history(
+    tx: &mut game_accounts::StoreTx<'_>,
+    local_ref: MatchRef,
+    report: Option<HistoryReport>,
+    bundle: Option<&ReplayBundle>,
+) {
+    let Some(mut report) = report else {
+        return;
+    };
+    report.replay = bundle.map_or_else(ReplayRef::unavailable, ReplayRef::for_bundle);
+    if let Err(e) = tx.report_history(local_ref, &report).await {
+        tracing::error!("game {local_ref}: staging the history report failed: {e}");
+    }
 }
 
 async fn load_room(

@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, mpsc};
 
 use crate::accounts::{self, Accounts};
+use crate::history;
 pub use crate::messages::RoomPhase;
 use crate::messages::{LobbyPlayer, LobbySpectator, RoomLobbyState, ServerMessage};
 use crate::quiesce::Quiesce;
@@ -74,6 +75,8 @@ pub struct Member {
     pub takeover: bool,
     /// The signed-in account (or bot account) holding this place.
     pub account_id: Option<AccountId>,
+    /// The account is a guest, not a saved (full) account.
+    pub guest: bool,
     /// Roles this person would accept under the role-preference house rule,
     /// in Role::ALL order; empty means any.
     pub role_preferences: Vec<Role>,
@@ -90,6 +93,7 @@ impl Member {
             bot: None,
             takeover: false,
             account_id: None,
+            guest: false,
             role_preferences: Vec::new(),
         }
     }
@@ -104,6 +108,7 @@ impl Member {
             bot: Some(strategy),
             takeover: false,
             account_id: None,
+            guest: false,
             role_preferences: Vec::new(),
         }
     }
@@ -261,6 +266,9 @@ pub struct Room {
     pub role_choice: bool,
     /// Unix seconds when the current game started.
     started_at: i64,
+    /// A person has made a move in the current game (history is only
+    /// reported for such games).
+    human_moved: bool,
     pub services: Services,
 }
 
@@ -315,6 +323,8 @@ pub struct SeatSnapshot {
     pub takeover: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_id: Option<AccountId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guest: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub role_preferences: Vec<Role>,
 }
@@ -335,6 +345,10 @@ pub struct RoomSnapshot {
     pub role_choice: bool,
     #[serde(default)]
     pub started_at: i64,
+    /// A person (not a bot) has made a move in the current game. `None` in
+    /// snapshots written before this was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub human_moved: Option<bool>,
 }
 
 fn seat_snapshot(m: &Member) -> SeatSnapshot {
@@ -344,6 +358,7 @@ fn seat_snapshot(m: &Member) -> SeatSnapshot {
         bot: m.bot,
         takeover: m.takeover,
         account_id: m.account_id,
+        guest: m.guest,
         role_preferences: m.role_preferences.clone(),
     }
 }
@@ -353,6 +368,7 @@ fn member_from(s: SeatSnapshot) -> Member {
     m.bot = s.bot;
     m.takeover = s.takeover;
     m.account_id = s.account_id;
+    m.guest = s.guest;
     m.role_preferences = s.role_preferences;
     if m.is_bot_seat() {
         m.disconnected_at = None;
@@ -388,6 +404,7 @@ impl Room {
             rated: false,
             role_choice: false,
             started_at: 0,
+            human_moved: false,
             services: Services::default(),
         }
     }
@@ -420,6 +437,7 @@ impl Room {
         self.rated = rated;
         if let Some(Some(m)) = self.slots.first_mut() {
             m.account_id = identity.map(|i| i.account_id);
+            m.guest = identity.is_some_and(|i| i.guest);
         }
         Ok(self)
     }
@@ -474,6 +492,7 @@ impl Room {
             rated: self.rated,
             role_choice: self.role_choice,
             started_at: self.started_at,
+            human_moved: Some(self.human_moved),
         }
     }
 
@@ -490,6 +509,7 @@ impl Room {
         timings: Timings,
         store: Option<Arc<Store>>,
     ) -> Self {
+        let human_moved_fallback = human_moved_in(&snapshot, &game.history());
         let mut slots: Vec<Option<Member>> = snapshot
             .slots
             .into_iter()
@@ -518,6 +538,7 @@ impl Room {
         room.rated = snapshot.rated;
         room.role_choice = snapshot.role_choice && !snapshot.rated;
         room.started_at = snapshot.started_at;
+        room.human_moved = human_moved_fallback;
         *room.persisted_room.borrow_mut() =
             serde_json::to_string(&room.snapshot()).unwrap_or_default();
         room
@@ -646,6 +667,7 @@ impl Room {
             .ok_or_else(|| "Room is full".to_string())?;
         let mut member = Member::new(name.clone(), token);
         member.account_id = identity.map(|i| i.account_id);
+        member.guest = identity.is_some_and(|i| i.guest);
         self.slots[slot] = Some(member);
         if self.creator.is_none() {
             self.creator = Some(slot);
@@ -1390,6 +1412,7 @@ impl Room {
         self.game = Some(game);
         self.game_id = Some(game_id.to_string());
         self.started_at = store::now();
+        self.human_moved = false;
         self.annotations.clear();
         self.phase = RoomPhase::Playing;
         self.last_outcome = None;
@@ -1433,7 +1456,15 @@ impl Room {
                 "The game changed since you last saw it",
             ));
         }
-        self.commit(actor, action, None)
+        let first = !self.human_moved;
+        self.human_moved = true;
+        let committed = self.commit(actor, action, None);
+        if committed.is_err() && first {
+            self.human_moved = false;
+        } else if first && self.phase == RoomPhase::Playing {
+            self.persist_room();
+        }
+        committed
     }
 
     /// Apply, log durably, then broadcast. If the log write fails the game is
@@ -1470,6 +1501,7 @@ impl Room {
                     local_ref: game_id.clone(),
                     bundle_json: serde_json::to_vec(&bundle).ok()?,
                     result: self.rated_result(matches!(outcome, Outcome::Won)),
+                    history: self.history_report(history::Ending::Finished(outcome)),
                 })
             });
             let written = store.append_action(
@@ -1518,8 +1550,43 @@ impl Room {
 
     /// The replay of the current game, once it has finished.
     pub fn replay_bundle(&self) -> Option<ReplayBundle> {
+        self.game.as_ref()?.state().outcome?;
+        self.partial_bundle()
+    }
+
+    /// Each engine seat as it is being played, for the history report.
+    fn seat_infos(&self) -> Vec<history::SeatInfo> {
+        let game = self.game.as_ref();
+        seat_infos(
+            self.game_slots
+                .iter()
+                .map(|slot| self.slots[*slot].as_ref().map(seat_snapshot)),
+            game.map(|g| g.state()),
+            self.services.accounts.as_deref(),
+        )
+    }
+
+    /// The history report of the current game, when accounts is configured
+    /// and the game qualifies.
+    fn history_report(&self, ending: history::Ending) -> Option<game_accounts::HistoryReport> {
+        self.services.accounts.as_ref()?;
         let game = self.game.as_ref()?;
-        game.state().outcome?;
+        history::build(history::Input {
+            seats: self.seat_infos(),
+            rated: self.rated,
+            difficulty: self.difficulty,
+            started_at: self.started_at,
+            moves: game.revision(),
+            human_moved: self.human_moved,
+            ending,
+            state: Some(game.state()),
+        })
+    }
+
+    /// The replay of the current game so far; deck orders stay hidden
+    /// unless it has finished.
+    fn partial_bundle(&self) -> Option<ReplayBundle> {
+        let game = self.game.as_ref()?;
         let seats = self
             .game_slots
             .iter()
@@ -1562,9 +1629,22 @@ impl Room {
     }
 
     fn end_stored_game(&self, status: &str, terminal: Option<Terminal>) {
-        if let (Some(store), Some(game_id)) = (&self.store, &self.game_id)
-            && let Err(e) = store.end_game(game_id, status, terminal)
-        {
+        let (Some(store), Some(game_id)) = (&self.store, &self.game_id) else {
+            return;
+        };
+        // A game ended early keeps a partial replay and counts as a team
+        // forfeit in its history.
+        let playing = self.phase == RoomPhase::Playing;
+        let bundle_json = self
+            .game
+            .as_ref()
+            .filter(|g| playing && g.revision() > 0)
+            .and_then(|_| self.partial_bundle())
+            .and_then(|b| serde_json::to_vec(&b).ok());
+        let history = playing
+            .then(|| self.history_report(history::Ending::Forfeit))
+            .flatten();
+        if let Err(e) = store.end_game(game_id, status, terminal, bundle_json, history) {
             tracing::error!("room {}: closing the stored game failed: {e}", self.code);
         }
     }
@@ -1719,6 +1799,55 @@ impl Room {
             let _ = conn.tx.send(msg);
         }
     }
+}
+
+/// Whether a person made a move, by the snapshot's flag or, for snapshots
+/// written before it existed, by whether any move came from a seat that is
+/// not a bot seat.
+pub fn human_moved_in(snapshot: &RoomSnapshot, history: &GameHistory) -> bool {
+    snapshot.human_moved.unwrap_or_else(|| {
+        history.actions.iter().any(|a| {
+            snapshot
+                .game_slots
+                .get(a.actor)
+                .and_then(|slot| snapshot.slots.get(*slot))
+                .and_then(Option::as_ref)
+                .is_some_and(|m| m.bot.is_none() || m.takeover)
+        })
+    })
+}
+
+/// [`history::SeatInfo`] for each engine seat, from the room's seats.
+pub fn seat_infos(
+    seats: impl Iterator<Item = Option<SeatSnapshot>>,
+    state: Option<&GameState>,
+    accounts: Option<&Accounts>,
+) -> Vec<history::SeatInfo> {
+    seats
+        .enumerate()
+        .map(|(seat, m)| {
+            let role = state.and_then(|s| s.players.get(seat)).map(|p| p.role);
+            let Some(m) = m else {
+                return history::SeatInfo {
+                    name: String::new(),
+                    account_id: None,
+                    guest: false,
+                    bot: None,
+                    bot_account: None,
+                    role,
+                };
+            };
+            let bot = m.bot.filter(|_| !m.takeover);
+            history::SeatInfo {
+                name: m.name,
+                account_id: if bot.is_some() { None } else { m.account_id },
+                guest: m.guest,
+                bot,
+                bot_account: bot.and_then(|s| accounts.and_then(|a| a.bot_account(s))),
+                role,
+            }
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

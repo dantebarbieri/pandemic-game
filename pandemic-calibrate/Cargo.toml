@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 pandemic-core = { path = "../pandemic-core" }
-game-ratings = { git = "https://github.com/dantebarbieri/game-accounts", rev = "db6072ac750beac9e73cba0be7e43c0a81fa6f69" }
+game-ratings = { git = "https://github.com/dantebarbieri/game-accounts", rev = "b476350b289518011e54afa4ba3f8cf28a8cd1a7" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

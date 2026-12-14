@@ -5,6 +5,7 @@ pub mod accounts;
 pub mod admin;
 pub mod bots;
 pub mod compat;
+pub mod history;
 pub mod lobby;
 pub mod messages;
 pub mod quiesce;
@@ -88,13 +89,32 @@ pub async fn resume_games(state: &AppState) -> usize {
 }
 
 /// A finished game's replay bundle (design doc §8.6). Games still in play are
-/// not found, so a bundle can never leak the decks of a live game.
-async fn get_replay(State(state): State<AppState>, Path(local_ref): Path<String>) -> Response {
-    let json_response =
-        |body: Vec<u8>| ([(header::CONTENT_TYPE, "application/json")], body).into_response();
+/// not found, so a bundle can never leak the decks of a live game. A game
+/// with a signed-in person in a seat is only shown to those people (a game
+/// token for one of them); anyone else gets the same 404 as a missing game.
+async fn get_replay(
+    State(state): State<AppState>,
+    Path(local_ref): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let not_found = || {
+        (
+            StatusCode::NOT_FOUND,
+            "No finished game with that reference",
+        )
+            .into_response()
+    };
+    // The seated people's accounts come from the room, never from the
+    // bundle: `None` (unknown seats) is never served.
+    let mut found: Option<(Vec<u8>, Option<Vec<String>>)> = None;
     if let Some(store) = &state.lobby.store {
-        match store.replay(&local_ref) {
-            Ok(Some(body)) => return json_response(body),
+        match store.replay_with_room(&local_ref) {
+            Ok(Some((body, room))) => {
+                let seated = room
+                    .and_then(|r| serde_json::from_str::<room::RoomSnapshot>(&r).ok())
+                    .map(|s| seated_accounts(&s));
+                found = Some((body, seated));
+            }
             Ok(None) => {}
             Err(e) => {
                 tracing::error!("reading replay {local_ref} failed: {e}");
@@ -102,28 +122,54 @@ async fn get_replay(State(state): State<AppState>, Path(local_ref): Path<String>
             }
         }
     }
-    let rooms: Vec<_> = state
-        .lobby
-        .rooms
-        .iter()
-        .map(|e| e.value().clone())
-        .collect();
-    for room in rooms {
-        let room = room.lock().await;
-        if room.game_id.as_deref() == Some(local_ref.as_str())
-            && let Some(bundle) = room.replay_bundle()
-        {
-            return match serde_json::to_vec(&bundle) {
-                Ok(body) => json_response(body),
-                Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-            };
+    if found.is_none() {
+        let rooms: Vec<_> = state
+            .lobby
+            .rooms
+            .iter()
+            .map(|e| e.value().clone())
+            .collect();
+        for room in rooms {
+            let room = room.lock().await;
+            if room.game_id.as_deref() == Some(local_ref.as_str())
+                && let Some(bundle) = room.replay_bundle()
+            {
+                match serde_json::to_vec(&bundle) {
+                    Ok(json) => found = Some((json, Some(seated_accounts(&room.snapshot())))),
+                    Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+                }
+                break;
+            }
         }
     }
-    (
-        StatusCode::NOT_FOUND,
-        "No finished game with that reference",
-    )
-        .into_response()
+    let Some((body, seated)) = found else {
+        return not_found();
+    };
+    let Some(seated) = seated else {
+        tracing::warn!("replay {local_ref}: seats unknown, not serving it");
+        return not_found();
+    };
+    if !seated.is_empty() {
+        let allowed = matches!(
+            caller(&state, &headers),
+            Ok(Some(player)) if seated.contains(&player.id.to_string())
+        );
+        if !allowed {
+            return not_found();
+        }
+    }
+    ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+}
+
+/// The accounts of the people (not bots) seated in a game.
+fn seated_accounts(snapshot: &room::RoomSnapshot) -> Vec<String> {
+    snapshot
+        .game_slots
+        .iter()
+        .filter_map(|slot| snapshot.slots.get(*slot).cloned().flatten())
+        .filter(|m| m.bot.is_none() || m.takeover)
+        .filter_map(|m| m.account_id.map(|a| a.to_string()))
+        .collect()
 }
 
 /// The signed-in caller, from an optional `Authorization: Bearer` header.
