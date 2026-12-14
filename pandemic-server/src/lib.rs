@@ -5,6 +5,7 @@ pub mod accounts;
 pub mod admin;
 pub mod bots;
 pub mod compat;
+pub mod history;
 pub mod lobby;
 pub mod messages;
 pub mod quiesce;
@@ -88,42 +89,82 @@ pub async fn resume_games(state: &AppState) -> usize {
 }
 
 /// A finished game's replay bundle (design doc §8.6). Games still in play are
-/// not found, so a bundle can never leak the decks of a live game.
-async fn get_replay(State(state): State<AppState>, Path(local_ref): Path<String>) -> Response {
-    let json_response =
-        |body: Vec<u8>| ([(header::CONTENT_TYPE, "application/json")], body).into_response();
+/// not found, so a bundle can never leak the decks of a live game. A game
+/// with a signed-in person in a seat is only shown to those people (a game
+/// token for one of them); anyone else gets the same 404 as a missing game.
+async fn get_replay(
+    State(state): State<AppState>,
+    Path(local_ref): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let not_found = || {
+        (
+            StatusCode::NOT_FOUND,
+            "No finished game with that reference",
+        )
+            .into_response()
+    };
+    let mut body = None;
     if let Some(store) = &state.lobby.store {
         match store.replay(&local_ref) {
-            Ok(Some(body)) => return json_response(body),
-            Ok(None) => {}
+            Ok(found) => body = found,
             Err(e) => {
                 tracing::error!("reading replay {local_ref} failed: {e}");
                 return StatusCode::INTERNAL_SERVER_ERROR.into_response();
             }
         }
     }
-    let rooms: Vec<_> = state
-        .lobby
-        .rooms
-        .iter()
-        .map(|e| e.value().clone())
-        .collect();
-    for room in rooms {
-        let room = room.lock().await;
-        if room.game_id.as_deref() == Some(local_ref.as_str())
-            && let Some(bundle) = room.replay_bundle()
-        {
-            return match serde_json::to_vec(&bundle) {
-                Ok(body) => json_response(body),
-                Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-            };
+    if body.is_none() {
+        let rooms: Vec<_> = state
+            .lobby
+            .rooms
+            .iter()
+            .map(|e| e.value().clone())
+            .collect();
+        for room in rooms {
+            let room = room.lock().await;
+            if room.game_id.as_deref() == Some(local_ref.as_str())
+                && let Some(bundle) = room.replay_bundle()
+            {
+                match serde_json::to_vec(&bundle) {
+                    Ok(json) => body = Some(json),
+                    Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+                }
+                break;
+            }
         }
     }
-    (
-        StatusCode::NOT_FOUND,
-        "No finished game with that reference",
-    )
-        .into_response()
+    let Some(body) = body else {
+        return not_found();
+    };
+    let seated = replay_accounts(&body);
+    if !seated.is_empty() {
+        let allowed = matches!(
+            caller(&state, &headers),
+            Ok(Some(player)) if seated.contains(&player.id.to_string())
+        );
+        if !allowed {
+            return not_found();
+        }
+    }
+    ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+}
+
+/// The accounts of the people (not bots) seated in a replay bundle.
+fn replay_accounts(body: &[u8]) -> Vec<String> {
+    let Ok(bundle) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return Vec::new();
+    };
+    bundle["header"]["seats"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|seat| {
+            seat.get("bot_strategy")
+                .is_none_or(serde_json::Value::is_null)
+        })
+        .filter_map(|seat| seat["account_id"].as_str().map(str::to_string))
+        .collect()
 }
 
 /// The signed-in caller, from an optional `Authorization: Bearer` header.
