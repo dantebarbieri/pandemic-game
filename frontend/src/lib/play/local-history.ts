@@ -45,6 +45,19 @@ export interface LocalHistoryDeps {
 
 type Outcome = 'sent' | 'drop' | 'retry';
 
+/**
+ * The seat credited to the signed-in account (`human_seat`) in a game with at least one
+ * person-controlled seat: the person-controlled seat that moved last in this tab, else the first
+ * person-controlled seat. Every seat shares the team result, so the choice only decides which role
+ * the account is listed with; the other person-controlled seats are reported as anonymous.
+ * `null` when every seat is a computer teammate.
+ */
+export function pickHumanSeat(bots: readonly (string | null)[], lastActed: number | null): number | null {
+	if (lastActed !== null && bots[lastActed] === null) return lastActed;
+	const first = bots.findIndex((b) => b === null);
+	return first < 0 ? null : first;
+}
+
 export class LocalHistoryQueue {
 	/** Replay links of games saved this session, by `client_game_id`. */
 	saved = new Map<string, string>();

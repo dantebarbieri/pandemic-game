@@ -4,10 +4,11 @@
 //! `game-accounts`, "Browser-played games").
 //!
 //! The local mode is pass-and-play: every seat is a person at this device or
-//! a computer teammate. Only a game with exactly one person's seat (the
-//! submitter's) and computer teammates in every other seat is recorded;
-//! with several people's seats nobody knows which one the signed-in person
-//! played, so it is refused as `invalid_record`.
+//! a computer teammate. Pandemic is cooperative and every seat shares the
+//! team result, so a game with several person-controlled seats is recorded
+//! too: the signed-in account is credited on `human_seat` (`full`), the other
+//! person-controlled seats are `anonymous` with their role as the name, and
+//! computer teammates are `bot`. `human_seat` must be person-controlled.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
@@ -183,8 +184,8 @@ pub async fn submit(State(state): State<AppState>, headers: HeaderMap, body: Byt
                 Some(strategy) => bots.push(Some(strategy)),
                 None => return invalid(format!("unknown strategy {id:?}")),
             },
-            // Several people at one device: the signed-in seat is unknown.
-            (None, false) => return invalid("more than one person's seat"),
+            // Another person-controlled seat: reported as anonymous.
+            (None, false) => bots.push(None),
             (Some(_), true) => return invalid("the submitter's seat is a bot"),
         }
     }
@@ -203,7 +204,7 @@ pub async fn submit(State(state): State<AppState>, headers: HeaderMap, body: Byt
         if let Err(e) = game.apply(logged.actor, logged.action.clone()) {
             return invalid(format!("action {i}: {e}"));
         }
-        human_moved |= logged.actor == sub.human_seat;
+        human_moved |= bots.get(logged.actor).is_some_and(Option::is_none);
         actions.push((
             logged.actor as PlayerId,
             logged.action.clone(),
@@ -214,7 +215,7 @@ pub async fn submit(State(state): State<AppState>, headers: HeaderMap, body: Byt
         return invalid("the game did not end");
     };
     if !human_moved {
-        return invalid("the submitter never moved");
+        return invalid("no person-controlled seat moved");
     }
 
     let ended_at = parse_time(&sub.ended_at).unwrap_or(received).min(received);
@@ -231,10 +232,18 @@ pub async fn submit(State(state): State<AppState>, headers: HeaderMap, body: Byt
         }
     };
     let roles: Vec<_> = game.state().players.iter().map(|p| p.role).collect();
+    let submitter = |seat: usize| seat == sub.human_seat;
+    let humans_on_device = bots.iter().filter(|b| b.is_none()).count();
     let infos: Vec<SeatInfo> = (0..players)
         .map(|seat| SeatInfo {
-            name: display(seat),
-            account_id: bots[seat].is_none().then_some(player.id),
+            name: if bots[seat].is_none() && !submitter(seat) {
+                roles
+                    .get(seat)
+                    .map_or_else(|| display(seat), |r| r.name().to_string())
+            } else {
+                display(seat)
+            },
+            account_id: submitter(seat).then_some(player.id),
             guest: false,
             bot: bots[seat],
             bot_account: bots[seat].and_then(|s| accounts.bot_account(s)),
@@ -257,6 +266,9 @@ pub async fn submit(State(state): State<AppState>, headers: HeaderMap, body: Byt
     report.started_at = Some(started_at);
     report.duration_secs = (ended_at - started_at).max(0) as u64;
     report.facets.insert("mode".into(), json!("local"));
+    report
+        .facets
+        .insert("humans_on_device".into(), json!(humans_on_device));
     if let Some(meta) = report.metadata.as_object_mut() {
         meta.insert("mode".into(), json!("local"));
     }
