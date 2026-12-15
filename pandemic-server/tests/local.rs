@@ -1,0 +1,281 @@
+//! Browser-played games submitted to `POST /api/history/local`, against the
+//! in-process fake accounts service.
+
+mod common;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use common::TestServer;
+use game_accounts::client::unix_now;
+use game_accounts::fake::FakeAccounts;
+use game_accounts::protocol::{AccessClaims, AccountKind};
+use game_accounts::{AccountId, AccountsClient, BotProfile, HistoryReport, HistorySeatKind};
+use pandemic_core::bot::{self, BotContext, Strategy};
+use pandemic_core::{Difficulty, Game, GameConfig, GameHistory};
+use pandemic_server::AppStateInner;
+use pandemic_server::accounts::Accounts;
+use pandemic_server::lobby::Lobby;
+use pandemic_server::local::{RATE_LIMIT, local_ref};
+use pandemic_server::room::Services;
+use pandemic_server::store::Store;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+const ISSUER: &str = "https://accounts.danteb.com";
+const BOT_ACCOUNT: u128 = 7;
+
+struct Env {
+    server: TestServer,
+    fake: Arc<FakeAccounts>,
+    _dir: tempfile::TempDir,
+}
+
+async fn env() -> Env {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Arc::new(FakeAccounts::default());
+    let store = Arc::new(Store::open(dir.path()).unwrap());
+    fake.set_bots(vec![BotProfile {
+        strategy: "heuristic".into(),
+        strategy_version: "1".into(),
+        account_id: Uuid::from_u128(BOT_ACCOUNT),
+        name: "Heuristic-PA".into(),
+    }]);
+    let client = AccountsClient::with_transport(
+        ISSUER,
+        "pandemic",
+        store.accounts_store(),
+        fake.clone(),
+        unix_now(),
+    )
+    .await
+    .unwrap();
+    let accounts = Accounts::new(client, ISSUER.into(), false);
+    accounts.start().await;
+    let probe = token(&fake, Uuid::new_v4(), false);
+    for _ in 0..100 {
+        if accounts.rated_available() && accounts.verify(&probe).is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(accounts.bot_account(Strategy::Heuristic).is_some());
+    let state = Arc::new(AppStateInner {
+        lobby: Lobby::new(100)
+            .with_store(Some(store))
+            .with_services(Services {
+                accounts: Some(accounts),
+                ..Services::default()
+            }),
+    });
+    Env {
+        server: TestServer::serve(state, None).await,
+        fake,
+        _dir: dir,
+    }
+}
+
+fn token(fake: &FakeAccounts, sub: AccountId, guest: bool) -> String {
+    let now = unix_now();
+    fake.issuer.issue(&AccessClaims {
+        iss: ISSUER.into(),
+        sub,
+        sid: Uuid::new_v4(),
+        aud: "pandemic".into(),
+        kind: if guest {
+            AccountKind::Guest
+        } else {
+            AccountKind::Full
+        },
+        name: if guest { "Guest-1" } else { "Ada" }.into(),
+        flag: None,
+        iat: now,
+        exp: now + 600,
+        kv: 1,
+    })
+}
+
+/// A finished two-seat game, every move chosen at random.
+fn finished_history(seed: u64) -> GameHistory {
+    let mut game = Game::new(GameConfig::new(2, Difficulty::Introductory, seed)).unwrap();
+    while game.state().outcome.is_none() {
+        let seat = bot::seat_to_act(game.state(), &[true, true]).unwrap();
+        let ctx = BotContext {
+            seat,
+            strategy: Strategy::Random,
+            action_idx: game.revision(),
+            bot_seats: vec![true, true],
+        };
+        let decision = bot::decide(game.state(), &ctx).unwrap();
+        game.apply(seat, decision.action).unwrap();
+    }
+    game.history()
+}
+
+fn submission(history: &GameHistory, client_game_id: Uuid) -> Value {
+    json!({
+        "schema": 1,
+        "client_game_id": client_game_id,
+        "rules_rev": GameHistory::RULES_REV,
+        "engine_build": "test",
+        "started_at": "2026-01-01T00:00:00Z",
+        "ended_at": "2999-01-01T00:00:00Z",
+        "human_seat": 0,
+        "record": {
+            "history": history,
+            "seats": [{ "name": "Ada", "bot": null }, { "name": "Heuristic", "bot": "heuristic" }],
+        },
+    })
+}
+
+impl Env {
+    async fn submit(&self, bearer: Option<&str>, body: &Value) -> (u16, Value) {
+        let mut req = self
+            .server
+            .http()
+            .post(self.server.url("/history/local"))
+            .json(body);
+        if let Some(bearer) = bearer {
+            req = req.bearer_auth(bearer);
+        }
+        let resp = req.send().await.unwrap();
+        let status = resp.status().as_u16();
+        (status, resp.json().await.unwrap_or(Value::Null))
+    }
+
+    async fn history(&self, id: Uuid) -> HistoryReport {
+        for _ in 0..200 {
+            if let Some(report) = self.fake.history(id) {
+                return report;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("no history report for {id}");
+    }
+
+    async fn replay(&self, id: &str, bearer: Option<&str>) -> u16 {
+        let mut req = self
+            .server
+            .http()
+            .get(self.server.url(&format!("/replays/{id}")));
+        if let Some(bearer) = bearer {
+            req = req.bearer_auth(bearer);
+        }
+        req.send().await.unwrap().status().as_u16()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_finished_game_is_stored_once_and_reported_with_its_bot() {
+    let env = env().await;
+    let ada = Uuid::new_v4();
+    let bearer = token(&env.fake, ada, false);
+    let history = finished_history(11);
+    let game_id = Uuid::new_v4();
+    let body = submission(&history, game_id);
+
+    let (status, reply) = env.submit(Some(&bearer), &body).await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["status"], "stored");
+    let id = local_ref(ada, &game_id.to_string());
+    assert_eq!(reply["local_ref"], id.to_string());
+    assert_eq!(reply["replay_url"], format!("/replay/{id}"));
+
+    let report = env.history(id).await;
+    assert!(!report.rated);
+    assert_eq!(report.pool, "pandemic:casual");
+    assert_eq!(report.facets["mode"], "local");
+    assert!(report.replay.available);
+    assert!(report.ended_at <= unix_now(), "ended_at is clamped");
+    assert_eq!(report.seats[0].kind, HistorySeatKind::Full);
+    assert_eq!(report.seats[0].account_id, Some(ada));
+    assert_eq!(report.seats[1].kind, HistorySeatKind::Bot);
+    assert_eq!(
+        report.seats[1].account_id,
+        Some(Uuid::from_u128(BOT_ACCOUNT))
+    );
+    assert_eq!(report.seats[1].bot.as_ref().unwrap().strategy, "heuristic");
+
+    // Only the submitter sees the replay.
+    assert_eq!(env.replay(&id.to_string(), Some(&bearer)).await, 200);
+    assert_eq!(env.replay(&id.to_string(), None).await, 404);
+    let other = token(&env.fake, Uuid::new_v4(), false);
+    assert_eq!(env.replay(&id.to_string(), Some(&other)).await, 404);
+
+    let (status, reply) = env.submit(Some(&bearer), &body).await;
+    assert_eq!(status, 200);
+    assert_eq!(reply["status"], "duplicate");
+    assert_eq!(reply["local_ref"], id.to_string());
+
+    let mut changed = body.clone();
+    changed["record"]["seats"][0]["name"] = json!("Someone else");
+    let (status, _) = env.submit(Some(&bearer), &changed).await;
+    assert_eq!(status, 409);
+
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(env.fake.history_count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn guests_are_ignored_and_missing_tokens_rejected() {
+    let env = env().await;
+    let body = submission(&finished_history(12), Uuid::new_v4());
+    let guest = token(&env.fake, Uuid::new_v4(), true);
+    let (status, reply) = env.submit(Some(&guest), &body).await;
+    assert_eq!((status, reply), (200, json!({ "status": "ignored" })));
+    assert_eq!(env.submit(None, &body).await.0, 401);
+    assert_eq!(env.submit(Some("nonsense"), &body).await.0, 401);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(env.fake.history_count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn illegal_unfinished_and_pass_and_play_games_are_refused() {
+    let env = env().await;
+    let bearer = token(&env.fake, Uuid::new_v4(), false);
+    let history = finished_history(13);
+    let invalid = json!({ "error": "invalid_record" });
+
+    let mut unfinished = history.clone();
+    unfinished.actions.truncate(unfinished.actions.len() / 2);
+    let (status, reply) = env
+        .submit(Some(&bearer), &submission(&unfinished, Uuid::new_v4()))
+        .await;
+    assert_eq!((status, reply), (422, invalid.clone()));
+
+    let mut illegal = history.clone();
+    illegal.actions.swap(0, 3);
+    let (status, reply) = env
+        .submit(Some(&bearer), &submission(&illegal, Uuid::new_v4()))
+        .await;
+    assert_eq!((status, reply), (422, invalid.clone()));
+
+    let mut two_people = submission(&history, Uuid::new_v4());
+    two_people["record"]["seats"][1]["bot"] = Value::Null;
+    let (status, reply) = env.submit(Some(&bearer), &two_people).await;
+    assert_eq!((status, reply), (422, invalid.clone()));
+
+    let mut future = submission(&history, Uuid::new_v4());
+    future["rules_rev"] = json!(GameHistory::RULES_REV + 1);
+    let (status, reply) = env.submit(Some(&bearer), &future).await;
+    assert_eq!(
+        (status, reply),
+        (422, json!({ "error": "unsupported_rules" }))
+    );
+
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(env.fake.history_count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn submissions_are_rate_limited_per_account() {
+    let env = env().await;
+    let bearer = token(&env.fake, Uuid::new_v4(), false);
+    let junk = json!({ "schema": 1 });
+    for _ in 0..RATE_LIMIT {
+        assert_eq!(env.submit(Some(&bearer), &junk).await.0, 422);
+    }
+    assert_eq!(env.submit(Some(&bearer), &junk).await.0, 429);
+    let other = token(&env.fake, Uuid::new_v4(), false);
+    assert_eq!(env.submit(Some(&other), &junk).await.0, 422);
+}

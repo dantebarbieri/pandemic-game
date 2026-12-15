@@ -7,6 +7,7 @@ pub mod bots;
 pub mod compat;
 pub mod history;
 pub mod lobby;
+pub mod local;
 pub mod messages;
 pub mod quiesce;
 pub mod room;
@@ -53,6 +54,10 @@ pub fn build_app(state: AppState, cors_origin: Option<HeaderValue>) -> Router {
         .route("/rooms/{code}/spectate", post(spectate_room))
         .route("/rooms/{code}/ws", get(ws_upgrade))
         .route("/replays/{local_ref}", get(get_replay))
+        .route(
+            "/history/local",
+            post(local::submit).layer(DefaultBodyLimit::max(local::MAX_BODY_BYTES)),
+        )
         .route("/me/rooms", get(my_rooms))
         .route("/meta", get(meta))
         .route("/health", get(health));
@@ -174,7 +179,7 @@ fn seated_accounts(snapshot: &room::RoomSnapshot) -> Vec<String> {
 
 /// The signed-in caller, from an optional `Authorization: Bearer` header.
 /// Without accounts configured the header is ignored, as before.
-fn caller(
+pub(crate) fn caller(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<Option<game_accounts::Player>, LobbyError> {

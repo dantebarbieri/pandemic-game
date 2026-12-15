@@ -14,6 +14,7 @@ import { decideBotMove } from './bot-thinker.ts';
 import { toasts } from './toasts.svelte.ts';
 import type { GameEvent, MapCity, PlayerAction, PlayerView } from './types';
 import type { ReplayBundle } from '#lib/replay/bundle.ts';
+import type { LocalSubmission } from './local-history.ts';
 
 /** Pause before each bot action so people can follow along. */
 export const LOCAL_BOT_DELAY_MS = 700;
@@ -48,6 +49,15 @@ export class LocalController implements GameSource {
 	#botBusy = false;
 	/** Bumped on every new game so a stale timer cannot act on it. */
 	#generation = 0;
+	#clientGameId = '';
+	#startedAt: string | undefined;
+	#reported = false;
+	/** Called once when a game with exactly one person's seat ends (for its history). */
+	onfinish: ((submission: LocalSubmission) => void) | null = null;
+
+	get clientGameId(): string {
+		return this.#clientGameId;
+	}
 
 	get setup(): LocalSetup | null {
 		return this.#setup;
@@ -85,10 +95,14 @@ export class LocalController implements GameSource {
 					names: [...save.names],
 					bots: [...this.bots]
 				};
+				this.#clientGameId = save.clientGameId ?? crypto.randomUUID();
+				this.#startedAt = save.startedAt;
+				this.#reported = save.reported ?? false;
 				this.restored = true;
 				this.#generation++;
 				this.#showNext(first);
 				this.phase = 'playing';
+				this.#checkFinished();
 				this.#scheduleBot();
 				return;
 			} catch (e) {
@@ -120,6 +134,9 @@ export class LocalController implements GameSource {
 			this.bots = this.#fillBots(setup.bots, setup.players);
 			this.batches = [];
 			this.#batchId = 0;
+			this.#clientGameId = crypto.randomUUID();
+			this.#startedAt = new Date().toISOString();
+			this.#reported = false;
 			const events = engine.startEvents();
 			this.#pushBatch(null, events);
 			this.restored = false;
@@ -144,6 +161,7 @@ export class LocalController implements GameSource {
 			return;
 		}
 		this.#pushBatch(seat, reply.events);
+		this.#checkFinished();
 		this.#persist();
 		this.#showNext(engine.view(null));
 		this.#scheduleBot();
@@ -259,6 +277,7 @@ export class LocalController implements GameSource {
 						return;
 					}
 					this.#pushBatch(seat, reply.events);
+					this.#checkFinished();
 					this.#persist();
 					this.#showNext(engine.view(null));
 					this.#scheduleBot();
@@ -282,6 +301,35 @@ export class LocalController implements GameSource {
 		this.batches = appendBatch(this.batches, { id: ++this.#batchId, actor, events });
 	}
 
+	/** Hand a just-finished game to `onfinish`, once. Pass-and-play games (several people's seats)
+	 * are never submitted: nobody knows which seat the signed-in person played. */
+	#checkFinished() {
+		const engine = this.#engine;
+		if (!engine || this.#reported || engine.view(null).outcome === null) return;
+		this.#reported = true;
+		this.#persist();
+		const humans = this.humanSeats;
+		if (humans.length !== 1 || !this.onfinish) return;
+		try {
+			const bundle = this.replayBundle();
+			this.onfinish({
+				schema: 1,
+				client_game_id: this.#clientGameId,
+				rules_rev: bundle?.rules_rev ?? 0,
+				engine_build: bundle?.engine_build ?? '',
+				started_at: this.#startedAt ?? new Date().toISOString(),
+				ended_at: new Date().toISOString(),
+				human_seat: humans[0],
+				record: {
+					history: JSON.parse(engine.history()) as unknown,
+					seats: this.names.map((name, i) => ({ name, bot: this.bots[i] ?? null }))
+				}
+			});
+		} catch (e) {
+			console.warn('Could not queue the finished game for your history', e);
+		}
+	}
+
 	#persist() {
 		const engine = this.#engine;
 		const setup = this.#setup;
@@ -290,7 +338,10 @@ export class LocalController implements GameSource {
 			history: engine.history(),
 			names: this.names as string[],
 			difficulty: setup.difficulty,
-			bots: [...this.bots]
+			bots: [...this.bots],
+			clientGameId: this.#clientGameId,
+			...(this.#startedAt ? { startedAt: this.#startedAt } : {}),
+			...(this.#reported ? { reported: true } : {})
 		});
 	}
 }

@@ -24,7 +24,7 @@ tower-http = { version = "0.6", features = ["cors", "compression-gzip"] }
 tower = "0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4", "v5"] }
 dashmap = "6"
 rand = "0.9"
 tracing = "0.1"
@@ -35,6 +35,8 @@ zstd = "0.14.5"
 game-accounts = { git = "https://github.com/dantebarbieri/game-accounts", rev = "b476350b289518011e54afa4ba3f8cf28a8cd1a7" }
 sqlx = { version = "0.8", default-features = false, features = ["any", "sqlite", "runtime-tokio-rustls"] }
 base64 = "0.22"
+sha2 = "0.10"
+time = { version = "0.3", features = ["parsing"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 
 [dev-dependencies]
