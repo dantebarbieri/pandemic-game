@@ -14,7 +14,7 @@ import { decideBotMove } from './bot-thinker.ts';
 import { toasts } from './toasts.svelte.ts';
 import type { GameEvent, MapCity, PlayerAction, PlayerView } from './types';
 import type { ReplayBundle } from '#lib/replay/bundle.ts';
-import type { LocalSubmission } from './local-history.ts';
+import { pickHumanSeat, type LocalSubmission } from './local-history.ts';
 
 /** Pause before each bot action so people can follow along. */
 export const LOCAL_BOT_DELAY_MS = 700;
@@ -52,6 +52,8 @@ export class LocalController implements GameSource {
 	#clientGameId = '';
 	#startedAt: string | undefined;
 	#reported = false;
+	/** The person-controlled seat whose move was made last in this tab. */
+	#lastHumanSeat: number | null = null;
 	/** Called once when a game with exactly one person's seat ends (for its history). */
 	onfinish: ((submission: LocalSubmission) => void) | null = null;
 
@@ -137,6 +139,7 @@ export class LocalController implements GameSource {
 			this.#clientGameId = crypto.randomUUID();
 			this.#startedAt = new Date().toISOString();
 			this.#reported = false;
+			this.#lastHumanSeat = null;
 			const events = engine.startEvents();
 			this.#pushBatch(null, events);
 			this.restored = false;
@@ -160,6 +163,7 @@ export class LocalController implements GameSource {
 			toasts.error(reply.error.message);
 			return;
 		}
+		this.#lastHumanSeat = seat;
 		this.#pushBatch(seat, reply.events);
 		this.#checkFinished();
 		this.#persist();
@@ -301,15 +305,15 @@ export class LocalController implements GameSource {
 		this.batches = appendBatch(this.batches, { id: ++this.#batchId, actor, events });
 	}
 
-	/** Hand a just-finished game to `onfinish`, once. Pass-and-play games (several people's seats)
-	 * are never submitted: nobody knows which seat the signed-in person played. */
+	/** Hand a just-finished game with at least one person-controlled seat to `onfinish`, once.
+	 * Pandemic is co-op, so one person playing several roles is recorded too. */
 	#checkFinished() {
 		const engine = this.#engine;
 		if (!engine || this.#reported || engine.view(null).outcome === null) return;
 		this.#reported = true;
 		this.#persist();
-		const humans = this.humanSeats;
-		if (humans.length !== 1 || !this.onfinish) return;
+		const humanSeat = pickHumanSeat(this.bots, this.#lastHumanSeat);
+		if (humanSeat === null || !this.onfinish) return;
 		try {
 			const bundle = this.replayBundle();
 			this.onfinish({
@@ -319,7 +323,7 @@ export class LocalController implements GameSource {
 				engine_build: bundle?.engine_build ?? '',
 				started_at: this.#startedAt ?? new Date().toISOString(),
 				ended_at: new Date().toISOString(),
-				human_seat: humans[0],
+				human_seat: humanSeat,
 				record: {
 					history: JSON.parse(engine.history()) as unknown,
 					seats: this.names.map((name, i) => ({ name, bot: this.bots[i] ?? null }))

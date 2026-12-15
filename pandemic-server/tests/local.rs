@@ -97,14 +97,20 @@ fn token(fake: &FakeAccounts, sub: AccountId, guest: bool) -> String {
 
 /// A finished two-seat game, every move chosen at random.
 fn finished_history(seed: u64) -> GameHistory {
-    let mut game = Game::new(GameConfig::new(2, Difficulty::Introductory, seed)).unwrap();
+    finished_game(2, seed)
+}
+
+/// A finished game with `players` seats, every move chosen at random.
+fn finished_game(players: usize, seed: u64) -> GameHistory {
+    let mut game = Game::new(GameConfig::new(players, Difficulty::Introductory, seed)).unwrap();
+    let all = vec![true; players];
     while game.state().outcome.is_none() {
-        let seat = bot::seat_to_act(game.state(), &[true, true]).unwrap();
+        let seat = bot::seat_to_act(game.state(), &all).unwrap();
         let ctx = BotContext {
             seat,
             strategy: Strategy::Random,
             action_idx: game.revision(),
-            bot_seats: vec![true, true],
+            bot_seats: all.clone(),
         };
         let decision = bot::decide(game.state(), &ctx).unwrap();
         game.apply(seat, decision.action).unwrap();
@@ -185,6 +191,7 @@ async fn a_finished_game_is_stored_once_and_reported_with_its_bot() {
     assert!(!report.rated);
     assert_eq!(report.pool, "pandemic:casual");
     assert_eq!(report.facets["mode"], "local");
+    assert_eq!(report.facets["humans_on_device"], 1);
     assert!(report.replay.available);
     assert!(report.ended_at <= unix_now(), "ended_at is clamped");
     assert_eq!(report.seats[0].kind, HistorySeatKind::Full);
@@ -230,7 +237,7 @@ async fn guests_are_ignored_and_missing_tokens_rejected() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn illegal_unfinished_and_pass_and_play_games_are_refused() {
+async fn illegal_unfinished_and_bot_submitter_games_are_refused() {
     let env = env().await;
     let bearer = token(&env.fake, Uuid::new_v4(), false);
     let history = finished_history(13);
@@ -250,9 +257,9 @@ async fn illegal_unfinished_and_pass_and_play_games_are_refused() {
         .await;
     assert_eq!((status, reply), (422, invalid.clone()));
 
-    let mut two_people = submission(&history, Uuid::new_v4());
-    two_people["record"]["seats"][1]["bot"] = Value::Null;
-    let (status, reply) = env.submit(Some(&bearer), &two_people).await;
+    let mut bot_submitter = submission(&history, Uuid::new_v4());
+    bot_submitter["human_seat"] = json!(1);
+    let (status, reply) = env.submit(Some(&bearer), &bot_submitter).await;
     assert_eq!((status, reply), (422, invalid.clone()));
 
     let mut future = submission(&history, Uuid::new_v4());
@@ -278,4 +285,51 @@ async fn submissions_are_rate_limited_per_account() {
     assert_eq!(env.submit(Some(&bearer), &junk).await.0, 429);
     let other = token(&env.fake, Uuid::new_v4(), false);
     assert_eq!(env.submit(Some(&other), &junk).await.0, 422);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_person_playing_several_roles_is_recorded() {
+    let env = env().await;
+    let ada = Uuid::new_v4();
+    let bearer = token(&env.fake, ada, false);
+    let history = finished_game(3, 21);
+    let game_id = Uuid::new_v4();
+    let mut body = submission(&history, game_id);
+    body["human_seat"] = json!(1);
+    body["record"]["seats"] = json!([
+        { "name": "Ada", "bot": null },
+        { "name": "Ada", "bot": null },
+        { "name": "Heuristic", "bot": "heuristic" },
+    ]);
+    let (status, reply) = env.submit(Some(&bearer), &body).await;
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["status"], "stored");
+    let id = local_ref(ada, &game_id.to_string());
+    let report = env.history(id).await;
+    assert_eq!(report.facets["humans_on_device"], 2);
+    let kinds: Vec<_> = report.seats.iter().map(|s| s.kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            HistorySeatKind::Anonymous,
+            HistorySeatKind::Full,
+            HistorySeatKind::Bot
+        ]
+    );
+    assert_eq!(report.seats[0].account_id, None);
+    assert_eq!(report.seats[0].display_name, report.seats[0].side);
+    assert_eq!(report.seats[1].account_id, Some(ada));
+    assert_eq!(
+        report.seats[2].account_id,
+        Some(Uuid::from_u128(BOT_ACCOUNT))
+    );
+    assert!(
+        report
+            .seats
+            .iter()
+            .all(|s| s.result == report.seats[0].result)
+    );
+    assert_eq!(env.replay(&id.to_string(), Some(&bearer)).await, 200);
+    let other = token(&env.fake, Uuid::new_v4(), false);
+    assert_eq!(env.replay(&id.to_string(), Some(&other)).await, 404);
 }

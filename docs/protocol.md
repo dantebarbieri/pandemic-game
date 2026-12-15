@@ -358,15 +358,19 @@ Games played entirely in the browser (`/play?mode=local`) are submitted when the
 history carries the config (seed as a decimal string) and every accepted action.
 
 The local mode is pass-and-play: each seat is a person at the device or a computer
-teammate. Only a game with exactly one person's seat (`human_seat`, the submitter, `kind:
-full`) and a bot in every other seat (`kind: bot` with the bot account and strategy) is
-recorded. Several people's seats (including one person controlling several roles) are
-refused as `invalid_record`, and the browser does not submit them. The server replays the
+teammate. Pandemic is cooperative and every seat shares the team result, so any finished game
+with at least one person-controlled seat is recorded, including one person playing several
+roles. The signed-in account is credited on `human_seat` (`kind: full`), which must be
+person-controlled (a bot `human_seat` is `invalid_record`). The other person-controlled seats
+are `kind: anonymous` with their role as `display_name`, and computer teammates are `kind: bot`
+with the bot account and strategy. The browser sends as `human_seat` the person-controlled
+seat that moved last in that tab, else the first person-controlled seat. The server replays the
 history (rules revision `GameHistory::RULES_REV`, the house-rule player-count policy only),
-requires a Won/Lost outcome with no action after it and at least one move by the submitter,
-then stores the game as a finished room (code `LOCAL`) with its actions and replay bundle
-and stages the history report (`rated: false`, `pandemic:casual`, facet `"mode": "local"`)
-in one transaction. The replay is served only to the submitter.
+requires a Won/Lost outcome with no action after it and at least one move by a
+person-controlled seat, then stores the game as a finished room (code `LOCAL`) with its actions
+and replay bundle and stages the history report (`rated: false`, `pandemic:casual`, facets
+`"mode": "local"` and `"humans_on_device"`, the number of person-controlled seats) in one
+transaction. The replay is served only to the submitter.
 
 The browser queues the submission in `localStorage` (`pandemic:local-history`, at most 50)
 before sending, tied to the account that played it, and retries on load, `online` and

@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { LOCAL_HISTORY_KEY, LocalHistoryQueue, MAX_QUEUED, type LocalSubmission } from '../local-history';
+import {
+	LOCAL_HISTORY_KEY,
+	LocalHistoryQueue,
+	MAX_QUEUED,
+	pickHumanSeat,
+	type LocalSubmission
+} from '../local-history';
 
 function memoryStorage() {
 	const data = new Map<string, string>();
@@ -145,5 +151,14 @@ describe('LocalHistoryQueue', () => {
 		expect(fetch.mock.calls.length).toBeGreaterThanOrEqual(calls);
 		stop();
 		expect(handlers.size).toBe(0);
+	});
+});
+
+describe('pickHumanSeat', () => {
+	it('submits multi-role games, crediting the seat last played or else the first person seat', () => {
+		expect(pickHumanSeat([null, null, 'heuristic'], null)).toBe(0);
+		expect(pickHumanSeat([null, null, 'heuristic'], 1)).toBe(1);
+		expect(pickHumanSeat(['heuristic', null], 0)).toBe(1);
+		expect(pickHumanSeat(['heuristic', 'planner'], null)).toBeNull();
 	});
 });
