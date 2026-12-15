@@ -18,6 +18,11 @@ export interface LocalSave {
 	difficulty: Difficulty;
 	/** Bot strategy per seat, `null` for a human. Missing in older saves (all human). */
 	bots?: (string | null)[];
+	/** Random id of this game, for its history submission. */
+	clientGameId?: string;
+	startedAt?: string;
+	/** The finished game was already handed to the history queue. */
+	reported?: boolean;
 }
 
 /** Hands are always public, so there is no hand setting; a stored legacy `openHands` is ignored. */
@@ -55,7 +60,7 @@ const NAME_KEY = 'pandemic:player-name';
 
 export const MAX_NAME_LENGTH = 24;
 
-type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+export type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 function sessionStore(): StorageLike | null {
 	return typeof sessionStorage === 'undefined' ? null : sessionStorage;
@@ -190,7 +195,10 @@ export function loadLocalSave(store: StorageLike | null = sessionStore()): Local
 		history: s.history,
 		names: s.names.map(String),
 		difficulty: s.difficulty ?? 'Standard',
-		bots: parseBots(s.bots)
+		bots: parseBots(s.bots),
+		...(typeof s.clientGameId === 'string' ? { clientGameId: s.clientGameId } : {}),
+		...(typeof s.startedAt === 'string' ? { startedAt: s.startedAt } : {}),
+		...(s.reported === true ? { reported: true } : {})
 	};
 }
 

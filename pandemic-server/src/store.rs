@@ -45,6 +45,9 @@ pub mod status {
     pub const BROKEN: &str = "unrecoverable";
 }
 
+/// Room code of every stored browser-played game.
+pub const LOCAL_ROOM_CODE: &str = "LOCAL";
+
 /// Identifies this server build in stored rooms and replays.
 pub const ENGINE_BUILD: &str = concat!("pandemic-server/", env!("CARGO_PKG_VERSION"));
 
@@ -148,6 +151,35 @@ struct RoomBody {
     created_at: i64,
     #[serde(default)]
     rated: bool,
+    /// SHA-256 of a browser-played game's submission, for idempotency.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    submission: Option<String>,
+}
+
+/// A verified browser-played game, ready to store (`POST /api/history/local`).
+pub struct LocalGame {
+    pub local_ref: MatchRef,
+    pub submission: String,
+    pub config: GameConfig,
+    /// The [`crate::room::RoomSnapshot`] JSON naming the submitter's seat.
+    pub room: String,
+    pub seats: Vec<Seat>,
+    pub created_at: i64,
+    pub ended_at: i64,
+    /// `(actor, action, state hash after it)`, in order.
+    pub actions: Vec<(PlayerId, PlayerAction, String)>,
+    pub bundle_json: Vec<u8>,
+    pub history: HistoryReport,
+}
+
+/// What storing a browser-played game did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalStored {
+    Stored,
+    /// The same submission was stored before.
+    Duplicate,
+    /// A different submission already holds this reference.
+    Conflict,
 }
 
 /// The game-specific part of a logged action (`LoggedAction::action`).
@@ -308,6 +340,7 @@ impl Store {
                 room: game.room.to_string(),
                 created_at: t,
                 rated: game.rated,
+                submission: None,
             })?,
             rules_rev: game.rules_rev,
             engine_build: ENGINE_BUILD.to_string(),
@@ -379,6 +412,77 @@ impl Store {
             }
             tx.commit().await?;
             Ok(())
+        })
+    }
+
+    /// Store a verified browser-played game as a finished room with its
+    /// actions, replay bundle and history report, all in one transaction.
+    /// A reference already stored is never overwritten.
+    pub fn store_local(&self, game: LocalGame) -> Result<LocalStored, StoreError> {
+        let local_ref = game.local_ref;
+        let bundle = pack_bundle(&game.bundle_json, game.ended_at)?;
+        let room = GameRoom {
+            local_ref,
+            room_code: LOCAL_ROOM_CODE.to_string(),
+            seats: game.seats,
+            config: serde_json::to_value(RoomBody {
+                config: game.config,
+                rev_base: 0,
+                room: game.room,
+                created_at: game.created_at,
+                rated: false,
+                submission: Some(game.submission.clone()),
+            })?,
+            rules_rev: pandemic_core::GameHistory::RULES_REV,
+            engine_build: ENGINE_BUILD.to_string(),
+            status: status::FINISHED.to_string(),
+            updated_at: game.ended_at,
+        };
+        let actions = game
+            .actions
+            .into_iter()
+            .enumerate()
+            .map(|(i, (actor, action, state_hash))| {
+                Ok(LoggedAction {
+                    idx: i as u64 + 1,
+                    actor_seat: Some(actor as u16),
+                    action: serde_json::to_value(ActionBody {
+                        actor,
+                        action,
+                        annotation: None,
+                    })?,
+                    state_hash,
+                    at: game.ended_at,
+                })
+            })
+            .collect::<Result<Vec<_>, StoreError>>()?;
+        let mut report = game.history;
+        report.replay = ReplayRef::for_bundle(&bundle);
+        let submission = game.submission;
+        let gate = self.gate();
+        self.run(move |store| async move {
+            check_gate(&gate)?;
+            let mut tx = store.begin().await?;
+            if let Some(existing) = load_room(&mut tx, local_ref).await? {
+                let same = serde_json::from_value::<RoomBody>(existing.config)
+                    .ok()
+                    .and_then(|b| b.submission)
+                    .is_some_and(|s| s == submission);
+                tx.commit().await?;
+                return Ok(if same {
+                    LocalStored::Duplicate
+                } else {
+                    LocalStored::Conflict
+                });
+            }
+            tx.put_room(&room).await?;
+            for action in &actions {
+                tx.append_action(local_ref, action).await?;
+            }
+            tx.write_replay(local_ref, &bundle).await?;
+            let _ = tx.report_history(local_ref, &report).await?;
+            tx.commit().await?;
+            Ok(LocalStored::Stored)
         })
     }
 
@@ -757,6 +861,7 @@ async fn copy_legacy_rows(store: &game_accounts::Store) -> Result<(), StoreError
             room: row.try_get("room")?,
             created_at: row.try_get("created_at")?,
             rated: false,
+            submission: None,
         };
         tx.put_room(&GameRoom {
             local_ref,

@@ -112,6 +112,8 @@ pub struct Lobby {
     pub shutdown: watch::Sender<bool>,
     /// Accounts and the deploy barrier, shared with every room.
     pub services: Services,
+    /// Browser-played game submissions per account (`POST /api/history/local`).
+    pub local_limits: crate::local::RateLimiter,
 }
 
 /// A room a signed-in account holds a place in.
@@ -138,6 +140,7 @@ impl Lobby {
             store: None,
             shutdown: watch::channel(false).0,
             services: Services::default(),
+            local_limits: Default::default(),
         }
     }
 

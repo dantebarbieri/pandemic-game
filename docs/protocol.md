@@ -349,3 +349,25 @@ loss, every seat `forfeit`) or unrecoverable at startup (`abandoned`, no result)
 games with a person's move and at least one full account are reported, rated or casual.
 Every seat gets the team result; the seat score is cures discovered, with outbreaks,
 epidemics, cards left and more under `scores`.
+
+### Browser-played games (`POST /api/history/local`)
+
+Games played entirely in the browser (`/play?mode=local`) are submitted when they end, per
+"Browser-played games" in `game-accounts` `docs/history.md`. Pandemic's `record` is
+`{ "history": GameHistory, "seats": [{ "name": string, "bot": strategy | null }] }`; the
+history carries the config (seed as a decimal string) and every accepted action.
+
+The local mode is pass-and-play: each seat is a person at the device or a computer
+teammate. Only a game with exactly one person's seat (`human_seat`, the submitter, `kind:
+full`) and a bot in every other seat (`kind: bot` with the bot account and strategy) is
+recorded. Several people's seats (including one person controlling several roles) are
+refused as `invalid_record`, and the browser does not submit them. The server replays the
+history (rules revision `GameHistory::RULES_REV`, the house-rule player-count policy only),
+requires a Won/Lost outcome with no action after it and at least one move by the submitter,
+then stores the game as a finished room (code `LOCAL`) with its actions and replay bundle
+and stages the history report (`rated: false`, `pandemic:casual`, facet `"mode": "local"`)
+in one transaction. The replay is served only to the submitter.
+
+The browser queues the submission in `localStorage` (`pandemic:local-history`, at most 50)
+before sending, tied to the account that played it, and retries on load, `online` and
+`visibilitychange` with backoff.

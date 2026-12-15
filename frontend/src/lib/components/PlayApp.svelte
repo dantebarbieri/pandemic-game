@@ -16,6 +16,7 @@
 		type RoomInfoResponse
 	} from '#lib/play/rest-client.ts';
 	import { accounts } from '#lib/play/accounts.svelte.ts';
+	import { localHistory } from '#lib/play/local-history-service.ts';
 	import { seatName } from '#lib/play/seating.ts';
 	import {
 		cleanName,
@@ -86,6 +87,15 @@
 		});
 	});
 
+	/** Replay links of local games saved to the account's history, by game id. */
+	let savedReplays = $state<Record<string, string>>({});
+	localHistory.onsaved = (id, url) => (savedReplays = { ...savedReplays, [id]: url });
+
+	// Send queued local games once a full account is signed in.
+	$effect(() => {
+		if (accounts.account?.kind === 'full') void localHistory.flush();
+	});
+
 	const normalizedCode = $derived(normalizeRoomCode(codeInput));
 
 	$effect(() => {
@@ -109,8 +119,11 @@
 			});
 	});
 
+	let stopLocalHistory: (() => void) | null = null;
+
 	onMount(() => {
 		void accounts.init();
+		stopLocalHistory = localHistory.start(window);
 		if (mode === 'local') {
 			void startLocalMode();
 			return;
@@ -124,6 +137,8 @@
 	});
 
 	onDestroy(() => {
+		stopLocalHistory?.();
+		localHistory.onsaved = null;
 		online?.disconnect();
 		local?.dispose();
 	});
@@ -288,6 +303,7 @@
 		online?.disconnect();
 		online = null;
 		const ctrl = new LocalController();
+		ctrl.onfinish = (submission) => localHistory.enqueue(submission);
 		local = ctrl;
 		screen = 'local';
 		setUrl('/play?mode=local');
@@ -693,6 +709,11 @@
 			<button type="button" class="btn primary" onclick={() => ctrl.newGame()}>New game, same settings</button>
 			<button type="button" class="btn" onclick={() => openLocalReplay(ctrl)}>Watch the replay</button>
 			<button type="button" class="btn" onclick={() => ctrl.quit()}>Change settings</button>
+			{#if savedReplays[ctrl.clientGameId]}
+				<a class="muted saved" href={savedReplays[ctrl.clientGameId]} data-testid="saved-to-history"
+					>Saved to your history</a
+				>
+			{/if}
 		{/snippet}
 		<GameScreen
 			{view}
