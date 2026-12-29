@@ -19,12 +19,12 @@ export async function heldPartySeat(party: string): Promise<OnlineSession | null
 
 export async function joinParty(party: string, name: string, auth?: string): Promise<OnlineSession> {
 	const res = await openParty(party, { player_name: name }, undefined, auth);
-	return { code: res.room_code, token: res.session_token, role: 'player', index: res.player_index, name, party };
+	return { code: res.room_code, token: res.session_token, role: 'player', index: res.player_index, name, party, unconfirmed: true };
 }
 
 export async function watchParty(party: string, code: string, name: string, auth?: string): Promise<OnlineSession> {
 	const res = await spectateRoom(code, { player_name: name }, undefined, auth);
-	return { code, token: res.session_token, role: 'spectator', index: res.spectator_index, name, party };
+	return { code, token: res.session_token, role: 'spectator', index: res.spectator_index, name, party, unconfirmed: true };
 }
 
 /** The room to offer for watching after a refused join: only when no seat can be had there. */

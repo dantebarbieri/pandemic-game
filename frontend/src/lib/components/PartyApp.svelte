@@ -14,6 +14,7 @@
 		cleanName,
 		loadPlayerName,
 		MAX_NAME_LENGTH,
+		partySeats,
 		savePlayerName,
 		saveSession,
 		type OnlineSession
@@ -40,11 +41,15 @@
 		error = null;
 		watchCode = null;
 		try {
+			const last = partySeats(party)[0];
 			const held = await heldPartySeat(party);
 			if (held) {
 				enter(held);
 				return;
 			}
+			if (last && !name) name = last.name;
+			// Lost before it ever connected: joining again by itself could go round in circles.
+			if (last?.unconfirmed) throw new Error('The room did not keep your seat. Try again.');
 			const { account, token } = await accounts.identify(ACCOUNT_WAIT_MS);
 			if (left) return;
 			// A guest account's name is a placeholder, so it does not beat a name someone chose.
@@ -70,7 +75,7 @@
 	/** Hand the seat to the room page, which connects to this tab's stored session. */
 	function enter(session: OnlineSession) {
 		saveSession(session);
-		if (!left) void goto(`/play/${session.code}`, { replaceState: true });
+		if (!left) void goto(`/play/${session.code}`, { replace: true });
 	}
 </script>
 

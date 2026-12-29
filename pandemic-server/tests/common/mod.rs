@@ -11,6 +11,7 @@ use pandemic_server::{AppState, AppStateInner, build_app};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 const RECV_TIMEOUT: Duration = Duration::from_secs(5);
@@ -211,6 +212,14 @@ impl Client {
 
     pub async fn close(mut self) {
         let _ = self.ws.close(None).await;
+    }
+
+    pub async fn close_with(mut self, code: u16) {
+        let frame = CloseFrame {
+            code: code.into(),
+            reason: "".into(),
+        };
+        let _ = self.ws.close(Some(frame)).await;
     }
 
     /// Wait for the server to close the socket and return its close code.

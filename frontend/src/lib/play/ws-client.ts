@@ -144,6 +144,9 @@ export function parseServerMessage(raw: string): ServerMessage | null {
 }
 
 /** WebSocket with exponential-backoff reconnect and a heartbeat. */
+/** Close code for a deliberate Leave: frees a party-lobby seat at once (docs/protocol.md). */
+export const CLOSE_LEFT = 4000;
+
 export class RoomWsClient {
 	#url: string;
 	#sock: WebSocket | null = null;
@@ -214,14 +217,14 @@ export class RoomWsClient {
 		this.connect();
 	}
 
-	dispose() {
+	dispose(closeCode?: number) {
 		this.#disposed = true;
 		this.#stopHeartbeat();
 		if (this.#retry) clearTimeout(this.#retry);
 		this.#retry = null;
 		const sock = this.#sock;
 		this.#sock = null;
-		sock?.close();
+		sock?.close(closeCode);
 	}
 
 	#scheduleReconnect() {

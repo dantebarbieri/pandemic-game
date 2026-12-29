@@ -69,6 +69,13 @@ Names, accounts, pausing and draining work as in `POST /rooms` (no live room for
 the page can offer to watch. The party belongs to the room: it is stored with a game in progress,
 and once the room is gone the same link opens a new one.
 
+In the lobby of such a room a disconnected seat is kept for 10 minutes instead of 60 s, since
+people wait with their phone locked; the host can still remove it or start. A client whose player
+presses Leave closes the socket with code **4000**, which frees that seat at once (other rooms
+ignore the code). When the web client finds its party seat gone (`GET /rooms/{code}/ws?token=…`
+without an upgrade answers 401, 403 or 404), it goes through the party link again with the same
+name.
+
 ### Accounts (only when the server has `ACCOUNTS_INTERNAL_URL`)
 
 Without accounts configured, none of this exists: `meta` has no `accounts`, `/me/rooms` is

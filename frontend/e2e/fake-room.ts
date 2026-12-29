@@ -33,6 +33,8 @@ export interface FakeRoom {
 	up: boolean;
 	/** The room no longer exists (server restart or expiry): REST answers 404, sockets close. */
 	gone: boolean;
+	/** What a new socket is told; a lobby gets no game. */
+	phase: 'lobby' | 'playing';
 	/** Frames the page sent, in order (Ping frames excluded). */
 	received: { type: string; rev?: number; action?: { type: string } }[];
 	/** Sockets opened so far. */
@@ -57,6 +59,7 @@ export async function installFakeRoom(page: Page | BrowserContext, seed = 777): 
 	const room: FakeRoom = {
 		up: true,
 		gone: false,
+		phase: 'playing',
 		received: [],
 		connections: 0,
 		drop: () => live?.close(),
@@ -144,7 +147,7 @@ export async function installFakeRoom(page: Page | BrowserContext, seed = 777): 
 				type: 'RoomState',
 				state: {
 					room_code: CODE,
-					phase: 'playing',
+					phase: room.phase,
 					players,
 					spectators: [],
 					min_players: 2,
@@ -157,7 +160,7 @@ export async function installFakeRoom(page: Page | BrowserContext, seed = 777): 
 				}
 			})
 		);
-		ws.send(JSON.stringify({ type: 'GameStarted', rev, events, state: JSON.parse(game.view(seat)) }));
+		if (room.phase === 'playing') ws.send(JSON.stringify({ type: 'GameStarted', rev, events, state: JSON.parse(game.view(seat)) }));
 	});
 	return room;
 }

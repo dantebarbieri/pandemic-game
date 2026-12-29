@@ -9,10 +9,11 @@ const PARTY = '6f9619ff-8b86-4d01-b42d-00cf4fc964ff';
 const board = (page: Page) => page.getByRole('group', { name: /World map/i });
 
 /** Answers the party endpoint and the check for a held seat; returns the names that joined. */
-async function installParty(page: Page, seat: { held: boolean } = { held: true }): Promise<string[]> {
+async function installParty(page: Page, seat: { held: boolean; onjoin?: () => void } = { held: true }): Promise<string[]> {
 	const names: string[] = [];
 	await page.route('**/api/party/*', (route) => {
 		names.push(route.request().postDataJSON().player_name);
+		seat.onjoin?.();
 		return route.fulfill({ json: { room_code: 'ABCD', session_token: 'tok', player_index: 0, created: true } });
 	});
 	await page.route('**/api/rooms/ABCD/ws?*', (route) => route.fulfill({ status: seat.held ? 400 : 401, body: '' }));
@@ -23,6 +24,13 @@ async function installParty(page: Page, seat: { held: boolean } = { held: true }
 function allowRefusals(errors: string[]) {
 	errors.splice(0, errors.length, ...errors.filter((e) => !/status of 40[01]/.test(e)));
 }
+
+/** Playwright pages are always visible, so pretend. */
+const setVisibility = (page: Page, state: 'hidden' | 'visible') =>
+	page.evaluate((s) => {
+		Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => s });
+		document.dispatchEvent(new Event('visibilitychange'));
+	}, state);
 
 test.describe('party links', () => {
 	test('the name in the link joins at once, and opening the link again keeps the seat', async ({ page, browserErrors }) => {
@@ -87,6 +95,75 @@ test.describe('party links', () => {
 		await page.getByRole('button', { name: 'Watch' }).click();
 		await board(page).waitFor();
 		expect(new URL(page.url()).pathname).toBe('/play/ABCD');
+		allowRefusals(browserErrors);
+	});
+
+	for (const away of ['hidden', 'offline'] as const) {
+		test(`a player ${away} past the release is seated again on return`, async ({ page, context, browserErrors }) => {
+			const room = await installFakeRoom(page);
+			room.phase = 'lobby';
+			// A released seat's socket is refused until the player has joined again.
+			const seat = { held: true, onjoin: () => (seat.held = room.up = true) };
+			const names = await installParty(page, seat);
+			await page.goto(`/party/${PARTY}#name=Tester`);
+			await expect(page.getByRole('region', { name: 'Players' })).toBeVisible();
+			// Something else changed the last used name since; the seat's own name still wins.
+			await page.evaluate(() => localStorage.setItem('pandemic:player-name', 'Other'));
+
+			if (away === 'offline') {
+				await context.setOffline(true);
+				room.up = false;
+				room.drop();
+				await expect(page.getByTestId('disconnected-banner')).toBeVisible();
+				seat.held = false;
+				await context.setOffline(false);
+			} else {
+				await setVisibility(page, 'hidden');
+				seat.held = room.up = false;
+				await page.waitForTimeout(500);
+				expect(names).toEqual(['Tester']);
+				await setVisibility(page, 'visible');
+			}
+			await expect.poll(() => names).toEqual(['Tester', 'Tester']);
+			await expect(page.getByRole('region', { name: 'Players' })).toBeVisible();
+			await expect(page).toHaveURL(/\/play\/ABCD$/);
+			await expect(page.getByTestId('disconnected-banner')).toHaveCount(0);
+			allowRefusals(browserErrors);
+		});
+	}
+
+	test('a return that is refused shows the party error', async ({ page, browserErrors }) => {
+		const room = await installFakeRoom(page);
+		room.phase = 'lobby';
+		const seat = { held: true };
+		await installParty(page, seat);
+		await page.goto(`/party/${PARTY}#name=Tester`);
+		await expect(page.getByRole('region', { name: 'Players' })).toBeVisible();
+		await page.route('**/api/party/*', (route) =>
+			route.fulfill({ status: 400, headers: { 'x-room-code': 'ABCD' }, body: 'Game already started' })
+		);
+		seat.held = false;
+		room.drop();
+		await expect(page.getByRole('alert')).toHaveText('Game already started.');
+		await expect(page.getByRole('button', { name: 'Watch' })).toBeVisible();
+		await expect(page.getByLabel('Your name')).toHaveValue('Tester');
+		allowRefusals(browserErrors);
+	});
+
+	test('a seat that never holds is retried only once', async ({ page, browserErrors }) => {
+		const room = await installFakeRoom(page);
+		room.phase = 'lobby';
+		const seat = { held: true };
+		const names = await installParty(page, seat);
+		await page.goto(`/party/${PARTY}#name=Tester`);
+		await expect(page.getByRole('region', { name: 'Players' })).toBeVisible();
+		seat.held = false;
+		room.up = false;
+		room.drop();
+		await expect(page.getByRole('alert')).toContainText('did not keep your seat');
+		await page.waitForTimeout(3000);
+		expect(names).toEqual(['Tester', 'Tester']);
+		await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
 		allowRefusals(browserErrors);
 	});
 

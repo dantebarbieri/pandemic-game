@@ -76,11 +76,11 @@ describe('party links', () => {
 			Response.json({ room_code: 'BCDF', session_token: 't0k', player_index: 1, created: false }),
 			Response.json({ session_token: 'w', spectator_index: 0 })
 		);
-		expect(await joinParty(PARTY, 'Mom', 'jwt')).toEqual(seat);
+		expect(await joinParty(PARTY, 'Mom', 'jwt')).toEqual({ ...seat, unconfirmed: true });
 		expect(calls[0].url).toMatch(new RegExp(`/api/party/${PARTY}$`));
 		expect(calls[0].init?.body).toBe('{"player_name":"Mom"}');
 		expect((calls[0].init?.headers as Record<string, string>).authorization).toBe('Bearer jwt');
-		expect(await watchParty(PARTY, 'BCDF', 'Mom')).toEqual({ ...seat, token: 'w', role: 'spectator', index: 0 });
+		expect(await watchParty(PARTY, 'BCDF', 'Mom')).toEqual({ ...seat, token: 'w', role: 'spectator', index: 0, unconfirmed: true });
 	});
 
 	it('offers watching only when the room has no seat to give', async () => {

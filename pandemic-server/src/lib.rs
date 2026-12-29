@@ -16,6 +16,7 @@ pub mod store;
 pub mod ws;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::{DefaultBodyLimit, Path, Query, State, WebSocketUpgrade};
@@ -296,7 +297,7 @@ async fn create_room(
     let (name, identity) = who_is_calling(&state, &headers, &req.player_name)?;
     let (room_code, token, player_index) =
         state.lobby.create_room_as(&name, identity, req.rated)?;
-    schedule_initial_reap(&state, &room_code, false);
+    schedule_initial_reap(&state, &room_code, state.lobby.timings.disconnect_grace);
     Ok(Json(CreateRoomResponse {
         room_code,
         session_token: token.to_string(),
@@ -328,7 +329,7 @@ async fn join_room(
 ) -> Result<Json<JoinRoomResponse>, LobbyError> {
     let (name, identity) = who_is_calling(&state, &headers, &req.player_name)?;
     let (token, player_index) = state.lobby.join_room_as(&code, &name, identity).await?;
-    schedule_initial_reap(&state, &code, false);
+    schedule_initial_reap(&state, &code, state.lobby.timings.disconnect_grace);
     Ok(Json(JoinRoomResponse {
         session_token: token.to_string(),
         player_index,
@@ -351,7 +352,7 @@ async fn open_party(
         who_is_calling(&state, &headers, &req.player_name).map_err(IntoResponse::into_response)?;
     match state.lobby.open_party_as(party, &name, identity).await {
         Ok((room_code, token, player_index, created)) => {
-            schedule_initial_reap(&state, &room_code, false);
+            schedule_initial_reap(&state, &room_code, state.lobby.timings.party_grace);
             Ok(Json(PartyResponse {
                 room_code,
                 session_token: token.to_string(),
@@ -379,7 +380,7 @@ async fn spectate_room(
 ) -> Result<Json<SpectateRoomResponse>, LobbyError> {
     let (name, identity) = who_is_calling(&state, &headers, &req.player_name)?;
     let (token, spectator_index) = state.lobby.spectate_room_as(&code, &name, identity).await?;
-    schedule_initial_reap(&state, &code, true);
+    schedule_initial_reap(&state, &code, state.lobby.timings.spectator_grace);
     Ok(Json(SpectateRoomResponse {
         session_token: token.to_string(),
         spectator_index,
@@ -387,15 +388,9 @@ async fn spectate_room(
 }
 
 /// A seat created over REST that never opens its socket must still time out.
-fn schedule_initial_reap(state: &AppState, code: &str, spectator: bool) {
+fn schedule_initial_reap(state: &AppState, code: &str, delay: Duration) {
     let Some(room) = state.lobby.get_room(code) else {
         return;
-    };
-    let timings = state.lobby.timings;
-    let delay = if spectator {
-        timings.spectator_grace
-    } else {
-        timings.disconnect_grace
     };
     ws::schedule_reap(state, &room, delay);
 }

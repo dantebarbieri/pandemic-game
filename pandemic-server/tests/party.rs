@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use common::TestServer;
 use pandemic_server::lobby::Lobby;
+use pandemic_server::room::Timings;
 use pandemic_server::store::Store;
 use pandemic_server::{AppStateInner, resume_games};
 use serde_json::{Value, json};
@@ -154,4 +155,94 @@ async fn a_started_room_refuses_also_after_a_restart() {
     let refused = open(&server, &id, "Late").await;
     assert_eq!(refused.status(), 400);
     assert_eq!(refused.headers()["x-room-code"], code);
+}
+
+fn short_timings() -> Timings {
+    Timings {
+        disconnect_grace: Duration::from_millis(50),
+        party_grace: Duration::from_millis(600),
+        host_handoff: Duration::from_millis(50),
+        ..Timings::default()
+    }
+}
+
+async fn seated(server: &TestServer, code: &str) -> usize {
+    let room = server.state.lobby.get_room(code).unwrap();
+    let mut room = room.lock().await;
+    room.reap();
+    room.seated_count()
+}
+
+#[tokio::test]
+async fn an_away_party_seat_is_kept_longer_and_then_released() {
+    let server = TestServer::start_with(short_timings(), None).await;
+    let id = party();
+    let host = opened(&server, &id, "Mom").await;
+    let code = text(&host, "room_code");
+    let _host = server.connect(code, text(&host, "session_token")).await;
+    let dad = opened(&server, &id, "Dad").await;
+    let token = text(&dad, "session_token");
+    server.connect(code, token).await.close().await;
+    let (normal, token_a) = server.create_room("Ann").await;
+    let _ann = server.connect(&normal, &token_a).await;
+    server.join(&normal, "Bob").await;
+
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(seated(&server, code).await, 2);
+    assert_eq!(seated(&server, &normal).await, 1);
+
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(server.state.lobby.get_session(token).is_none());
+    let back = opened(&server, &id, "Dad").await;
+    assert_eq!(back["room_code"], code);
+    assert_eq!(back["player_index"], 1);
+}
+
+#[tokio::test]
+async fn an_absent_player_or_host_does_not_hold_up_the_start() {
+    let server = TestServer::start_with(short_timings(), None).await;
+    let id = party();
+    let host = opened(&server, &id, "Mom").await;
+    let code = text(&host, "room_code");
+    let first = server.connect(code, text(&host, "session_token")).await;
+    let dad = opened(&server, &id, "Dad").await;
+    let mut dad = server.connect(code, text(&dad, "session_token")).await;
+    opened(&server, &id, "Kid").await;
+
+    first.close().await;
+    while dad.recv_until("RoomState").await["state"]["creator"] != 1 {}
+    dad.send(json!({ "type": "KickPlayer", "slot": 2 })).await;
+    while dad.recv_until("RoomState").await["state"]["players"]
+        .as_array()
+        .unwrap()
+        .len()
+        != 2
+    {}
+    dad.send(json!({ "type": "StartGame" })).await;
+    dad.recv_until("GameStarted").await;
+}
+
+#[tokio::test]
+async fn leaving_frees_a_party_seat_at_once_but_not_a_normal_one() {
+    let server = TestServer::start().await;
+    let id = party();
+    let host = opened(&server, &id, "Mom").await;
+    let code = text(&host, "room_code");
+    let mut mom = server.connect(code, text(&host, "session_token")).await;
+    let dad = opened(&server, &id, "Dad").await;
+    let dad = server.connect(code, text(&dad, "session_token")).await;
+    while mom.recv_until("RoomState").await["state"]["players"][1]["connected"] != true {}
+    dad.close_with(4000).await;
+    while mom.recv_until("RoomState").await["state"]["players"]
+        .as_array()
+        .unwrap()
+        .len()
+        != 1
+    {}
+    opened(&server, &id, "Dad").await;
+
+    let (normal, token) = server.create_room("Ann").await;
+    server.connect(&normal, &token).await.close_with(4000).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(seated(&server, &normal).await, 1);
 }

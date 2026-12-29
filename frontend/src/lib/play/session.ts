@@ -12,6 +12,8 @@ export interface OnlineSession {
 	name: string;
 	/** Party link this seat came from (`/party/<id>`). */
 	party?: string;
+	/** Taken over a party link and not yet confirmed by a room connection. */
+	unconfirmed?: boolean;
 }
 
 export interface LocalSave {
@@ -99,7 +101,8 @@ export function parseSession(raw: string | null): OnlineSession | null {
 		role: s.role,
 		index: s.index,
 		name: typeof s.name === 'string' ? s.name : '',
-		...(typeof s.party === 'string' ? { party: s.party } : {})
+		...(typeof s.party === 'string' ? { party: s.party } : {}),
+		...(s.unconfirmed === true ? { unconfirmed: true } : {})
 	};
 }
 
