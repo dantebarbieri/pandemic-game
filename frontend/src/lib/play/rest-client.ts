@@ -17,6 +17,11 @@ export interface JoinRoomResponse {
 	player_index: number;
 }
 
+/** `POST /api/party/{id}`: the party's room, new when `created`. */
+export interface PartyResponse extends CreateRoomResponse {
+	created: boolean;
+}
+
 export interface SpectateRoomRequest {
 	player_name: string;
 }
@@ -85,10 +90,13 @@ export const DEFAULT_SERVER_URL: string =
 /** Thrown for any non-2xx answer; `message` is the server's plain-text body when it sent one. */
 export class ApiError extends Error {
 	readonly status: number;
-	constructor(status: number, message: string) {
+	/** The room that refused a party join, which can still be watched. */
+	readonly roomCode: string | null;
+	constructor(status: number, message: string, roomCode: string | null = null) {
 		super(message);
 		this.name = 'ApiError';
 		this.status = status;
+		this.roomCode = roomCode;
 	}
 }
 
@@ -114,7 +122,7 @@ async function rpc<T>(
 	}
 	if (!res.ok) {
 		const text = (await res.text().catch(() => '')).trim();
-		throw new ApiError(res.status, text || `Request failed (${res.status})`);
+		throw new ApiError(res.status, text || `Request failed (${res.status})`, res.headers.get('x-room-code'));
 	}
 	return (await res.json()) as T;
 }
@@ -130,6 +138,26 @@ export function createRoom(req: CreateRoomRequest, base?: string, auth?: string)
 
 export function joinRoom(code: string, req: JoinRoomRequest, base?: string, auth?: string) {
 	return rpc<JoinRoomResponse>('POST', `/api/rooms/${encodeURIComponent(code)}/join`, req, base, auth);
+}
+
+/** Join the party's room, or open one if it has none. */
+export function openParty(party: string, req: JoinRoomRequest, base?: string, auth?: string) {
+	return rpc<PartyResponse>('POST', `/api/party/${encodeURIComponent(party)}`, req, base, auth);
+}
+
+/**
+ * Whether the server still knows this seat's token. The socket URL answers a plain GET with 401,
+ * 403 or 404 when it does not, and otherwise only complains about the missing upgrade.
+ */
+export async function seatExists(code: string, token: string, base: string = DEFAULT_SERVER_URL): Promise<boolean> {
+	let res: Response;
+	try {
+		res = await fetch(wsUrl(base, code, token).replace(/^ws/, 'http'));
+	} catch {
+		throw new ApiError(0, 'Could not reach the game server. Check your connection and try again.');
+	}
+	if (res.status >= 500) throw new ApiError(res.status, `Request failed (${res.status})`);
+	return ![401, 403, 404].includes(res.status);
 }
 
 export function spectateRoom(code: string, req: SpectateRoomRequest, base?: string, auth?: string) {

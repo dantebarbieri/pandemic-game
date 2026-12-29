@@ -20,7 +20,7 @@ const req = (url: string, extra: Partial<Parameters<typeof routeFor>[0]> = {}) =
 
 describe('routeFor', () => {
 	it('serves page loads through the shell route', () => {
-		for (const p of ['/', '/play', '/play/ABCD', '/rules']) {
+		for (const p of ['/', '/play', '/play/ABCD', '/party/6f9619ff-8b86-4d01-b42d-00cf4fc964ff', '/rooms/ABCD', '/rules']) {
 			expect(routeFor(req(ORIGIN + p, { mode: 'navigate' }), ORIGIN, PRE)).toBe('navigate');
 		}
 	});
@@ -33,6 +33,7 @@ describe('routeFor', () => {
 	it('never touches the API, even for a navigation', () => {
 		expect(routeFor(req(`${ORIGIN}/api/rooms`), ORIGIN, PRE)).toBe('network');
 		expect(routeFor(req(`${ORIGIN}/api/rooms/X/ws`, { mode: 'navigate' }), ORIGIN, PRE)).toBe('network');
+		expect(routeFor(req(`${ORIGIN}/api/party/x`, { method: 'POST' }), ORIGIN, PRE)).toBe('network');
 		expect(routeFor(req(`${ORIGIN}/api`), ORIGIN, PRE)).toBe('network');
 	});
 

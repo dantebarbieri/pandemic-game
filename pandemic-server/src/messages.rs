@@ -224,6 +224,15 @@ pub struct JoinRoomResponse {
 }
 
 #[derive(Debug, Serialize)]
+pub struct PartyResponse {
+    pub room_code: String,
+    pub session_token: String,
+    pub player_index: usize,
+    /// The caller opened a new room instead of joining the party's room.
+    pub created: bool,
+}
+
+#[derive(Debug, Serialize)]
 pub struct RoomInfoResponse {
     pub room_code: String,
     pub players_joined: usize,

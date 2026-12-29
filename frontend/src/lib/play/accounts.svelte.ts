@@ -47,6 +47,30 @@ class Accounts {
 		}
 	}
 
+	/** Resolves once the accounts service has answered, or cannot be reached. */
+	async #settled(): Promise<void> {
+		await this.init();
+		const client = this.client;
+		if (!client) return;
+		await new Promise<void>((resolve) => {
+			const check = () => {
+				if (client.getState().status === 'connecting') return;
+				stop();
+				resolve();
+			};
+			const stop = client.subscribe(check);
+			check();
+		});
+	}
+
+	/** The account and a game token, or whatever is known of them after `ms`. */
+	async identify(ms: number): Promise<{ account: AccountState['account']; token: string | undefined }> {
+		const late = new Promise<undefined>((resolve) => setTimeout(resolve, ms));
+		await Promise.race([this.#settled(), late]);
+		const token = await Promise.race([this.bearer(), late]);
+		return { account: this.account, token };
+	}
+
 	/** Seats this account holds on the server, for resuming on another device. */
 	async rooms(): Promise<MyRoom[]> {
 		const token = await this.bearer();
