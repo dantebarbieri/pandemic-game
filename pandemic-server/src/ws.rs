@@ -132,6 +132,7 @@ async fn serve(
     let mut last_heard = tokio::time::Instant::now();
     let mut shutdown = state.lobby.shutdown.subscribe();
     let restarting = *shutdown.borrow_and_update();
+    let mut left = false;
 
     loop {
         if restarting {
@@ -170,7 +171,11 @@ async fn serve(
                         break;
                     }
                 }
-                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                Some(Ok(Message::Close(frame))) => {
+                    left = frame.is_some_and(|f| f.code == CLOSE_LEFT);
+                    break;
+                }
+                Some(Err(_)) | None => break,
                 Some(Ok(_)) => last_heard = tokio::time::Instant::now(),
             },
             outgoing = rx.recv() => match outgoing {
@@ -192,9 +197,16 @@ async fn serve(
         }
     }
 
-    let (detached, timings) = {
+    let (detached, timings, lobby_grace) = {
         let mut room_guard = room.lock().await;
-        (room_guard.detach(&token, conn_id), room_guard.timings)
+        let detached = room_guard.detach(&token, conn_id);
+        if left
+            && let Some(Who::Player(slot)) = detached.as_ref().map(|d| d.who)
+            && let Some(released) = room_guard.leave(slot)
+        {
+            state.lobby.sessions.remove(&released);
+        }
+        (detached, room_guard.timings, room_guard.lobby_grace())
     };
     if let Some(detached) = detached {
         match detached.who {
@@ -202,7 +214,7 @@ async fn serve(
                 if detached.was_host {
                     schedule_reap(&state, &room, timings.host_handoff);
                 }
-                schedule_reap(&state, &room, timings.disconnect_grace);
+                schedule_reap(&state, &room, lobby_grace);
             }
             Who::Spectator(_) => schedule_reap(&state, &room, timings.spectator_grace),
         }
@@ -268,7 +280,7 @@ async fn handle_text(
             crate::bots::kick(room, &mut room_guard);
             if back_to_lobby {
                 // Seats that were waited for during the game get a fresh grace period.
-                schedule_reap(state, room, room_guard.timings.disconnect_grace);
+                schedule_reap(state, room, room_guard.lobby_grace());
             }
             None
         }
@@ -305,6 +317,9 @@ pub fn schedule_reap(state: &AppState, room: &SharedRoom, delay: Duration) {
         }
     });
 }
+
+/// Close code sent by a client whose player pressed Leave.
+pub const CLOSE_LEFT: u16 = 4000;
 
 /// Close code 1012 "Service Restart": clients reconnect once the server is back.
 pub const CLOSE_RESTART: u16 = 1012;

@@ -154,6 +154,7 @@
 	function enter(session: OnlineSession, updateUrl = true) {
 		online?.disconnect();
 		const ctrl = new OnlineController(session);
+		ctrl.onseatgone = (party) => void goto(`/party/${encodeURIComponent(party)}`, { replace: true });
 		online = ctrl;
 		screen = 'online';
 		ctrl.connect();

@@ -1,4 +1,5 @@
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex as SyncMutex};
 use std::time::Duration;
 
 use axum::http::StatusCode;
@@ -8,6 +9,7 @@ use dashmap::mapref::entry::Entry;
 use pandemic_core::{Game, GameHistory, LoggedAction};
 use rand::Rng;
 use tokio::sync::{Mutex, watch};
+use uuid::Uuid;
 
 use crate::history;
 use crate::room::{
@@ -104,6 +106,8 @@ impl IntoResponse for LobbyError {
 pub struct Lobby {
     pub rooms: DashMap<String, SharedRoom>,
     pub sessions: DashMap<String, SessionRef>,
+    /// Room code per party link. An entry lives exactly as long as its room.
+    parties: SyncMutex<HashMap<Uuid, String>>,
     pub max_rooms: usize,
     pub timings: Timings,
     /// Durable game log; `None` keeps everything in memory.
@@ -135,6 +139,7 @@ impl Lobby {
         Self {
             rooms: DashMap::new(),
             sessions: DashMap::new(),
+            parties: SyncMutex::default(),
             max_rooms,
             timings,
             store: None,
@@ -313,6 +318,9 @@ impl Lobby {
             self.sessions
                 .insert(token, SessionRef { code: code.clone() });
         }
+        if let Some(party) = room.party {
+            self.parties.lock().unwrap().insert(party, code.clone());
+        }
         let shared = Arc::new(Mutex::new(room));
         self.rooms.insert(code.clone(), shared.clone());
         tracing::info!("resumed room {code}");
@@ -334,6 +342,16 @@ impl Lobby {
         identity: Option<Identity>,
         rated: bool,
     ) -> Result<(String, SessionToken, usize), LobbyError> {
+        self.open_room(player_name, identity, rated, None)
+    }
+
+    fn open_room(
+        &self,
+        player_name: &str,
+        identity: Option<Identity>,
+        rated: bool,
+        party: Option<Uuid>,
+    ) -> Result<(String, SessionToken, usize), LobbyError> {
         self.check_paused()?;
         if self.services.draining() {
             return Err(LobbyError::Draining);
@@ -353,6 +371,7 @@ impl Lobby {
                 let room = Room::new(code.clone(), name, token.clone(), self.timings)
                     .with_store(self.store.clone())
                     .with_services(self.services.clone())
+                    .with_party(party)
                     .with_owner(identity, rated)?;
                 slot.insert(Arc::new(Mutex::new(room)));
                 self.sessions
@@ -360,6 +379,42 @@ impl Lobby {
                 return Ok((code, token, 0));
             }
         }
+    }
+
+    /// Join the party's room, or open a casual one if it has none. Returns
+    /// `(room_code, session_token, slot, created)`.
+    pub async fn open_party_as(
+        &self,
+        party: Uuid,
+        player_name: &str,
+        identity: Option<Identity>,
+    ) -> Result<(String, SessionToken, usize, bool), LobbyError> {
+        loop {
+            // Looked up and created under one lock, so two people opening the
+            // link at once land in the same room.
+            let code = {
+                let mut parties = self.parties.lock().unwrap();
+                match parties.get(&party) {
+                    Some(code) => code.clone(),
+                    None => {
+                        let (code, token, slot) =
+                            self.open_room(player_name, identity, false, Some(party))?;
+                        parties.insert(party, code.clone());
+                        return Ok((code, token, slot, true));
+                    }
+                }
+            };
+            match self.join_room_as(&code, player_name, identity).await {
+                // The room closed in between: open a new one.
+                Err(LobbyError::NotFound) => continue,
+                joined => return joined.map(|(token, slot)| (code, token, slot, false)),
+            }
+        }
+    }
+
+    /// The code of the party's live room, if any.
+    pub fn party_room(&self, party: Uuid) -> Option<String> {
+        self.parties.lock().unwrap().get(&party).cloned()
     }
 
     /// Returns `(session_token, slot)`.
@@ -485,6 +540,12 @@ impl Lobby {
             }
         }
 
+        if !to_remove.is_empty() {
+            self.parties
+                .lock()
+                .unwrap()
+                .retain(|_, code| !to_remove.contains(code));
+        }
         for code in to_remove {
             self.rooms.remove(&code);
             tracing::info!("Cleaned up stale room: {code}");

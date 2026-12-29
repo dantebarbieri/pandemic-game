@@ -48,6 +48,7 @@ viewer field differ by recipient).
 | `GET /rooms/{code}` | – | `{ "room_code", "players_joined", "max_players", "difficulty", "phase", "rated"? }` or 404 |
 | `POST /rooms/{code}/join` | `{ "player_name" }` | `{ "session_token", "player_index" }` (400 when full, started, or name empty) |
 | `POST /rooms/{code}/spectate` | `{ "player_name" }` | `{ "session_token", "spectator_index" }` |
+| `POST /party/{party_id}` | `{ "player_name" }` | `{ "room_code", "session_token", "player_index", "created": bool }` (see Party links) |
 | `GET /meta` | – | `{ "min_players": 2, "max_players": 6, "difficulties": [..], "bots": [ { "strategy", "version", "label", "account", "description", "default" } ], "accounts"?: { "public_url", "rated_rooms" } }` |
 | `GET /me/rooms` | `Authorization: Bearer` (accounts only) | `[ { "room_code", "session_token", "phase", "spectator", "rated" } ]`, the seats held by the signed-in account |
 | `GET /replays/{ref}` | – | replay bundle JSON of a finished game (404 otherwise; see Replays) |
@@ -57,6 +58,23 @@ viewer field differ by recipient).
 
 Errors are plain text bodies with a 4xx status. Names are trimmed and capped at 24
 characters; a name already in the room is rejected.
+
+### Party links
+
+`/party/{party_id}` on the site is a link a group shares. The first person to open it gets a new
+casual room with the default settings and is its host; everyone after that joins the same room.
+`party_id` is a lowercase, hyphenated UUID made elsewhere and opaque here; anything else is 400.
+Names, accounts, pausing and draining work as in `POST /rooms` (no live room for the party) and
+`/join` (there is one). A refused join is the normal join error plus an `X-Room-Code` header, so
+the page can offer to watch. The party belongs to the room: it is stored with a game in progress,
+and once the room is gone the same link opens a new one.
+
+In the lobby of such a room a disconnected seat is kept for 10 minutes instead of 60 s, since
+people wait with their phone locked; the host can still remove it or start. A client whose player
+presses Leave closes the socket with code **4000**, which frees that seat at once (other rooms
+ignore the code). When the web client finds its party seat gone (`GET /rooms/{code}/ws?token=…`
+without an upgrade answers 401, 403 or 404), it goes through the party link again with the same
+name.
 
 ### Accounts (only when the server has `ACCOUNTS_INTERNAL_URL`)
 

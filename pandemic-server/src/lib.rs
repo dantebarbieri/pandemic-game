@@ -16,10 +16,11 @@ pub mod store;
 pub mod ws;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::{DefaultBodyLimit, Path, Query, State, WebSocketUpgrade};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -28,11 +29,12 @@ use pandemic_core::bot::Strategy;
 use serde::Deserialize;
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
+use uuid::Uuid;
 
 use crate::lobby::{Lobby, LobbyError};
 use crate::messages::{
     AccountsMeta, BotInfo, CreateRoomRequest, CreateRoomResponse, JoinRoomRequest,
-    JoinRoomResponse, MetaResponse, MyRoom, RoomInfoResponse, SpectateRoomRequest,
+    JoinRoomResponse, MetaResponse, MyRoom, PartyResponse, RoomInfoResponse, SpectateRoomRequest,
     SpectateRoomResponse,
 };
 use crate::room::{Identity, MAX_PLAYERS, MIN_PLAYERS};
@@ -46,6 +48,9 @@ pub type AppState = Arc<AppStateInner>;
 const MAX_WS_MESSAGE_BYTES: usize = 64 * 1024;
 const MAX_REST_BODY_BYTES: usize = 4 * 1024;
 
+/// Sent with a refused party join: the room to watch instead.
+const ROOM_CODE_HEADER: HeaderName = HeaderName::from_static("x-room-code");
+
 pub fn build_app(state: AppState, cors_origin: Option<HeaderValue>) -> Router {
     let api = Router::new()
         .route("/rooms", post(create_room))
@@ -53,6 +58,7 @@ pub fn build_app(state: AppState, cors_origin: Option<HeaderValue>) -> Router {
         .route("/rooms/{code}/join", post(join_room))
         .route("/rooms/{code}/spectate", post(spectate_room))
         .route("/rooms/{code}/ws", get(ws_upgrade))
+        .route("/party/{party_id}", post(open_party))
         .route("/replays/{local_ref}", get(get_replay))
         .route(
             "/history/local",
@@ -73,7 +79,8 @@ pub fn build_app(state: AppState, cors_origin: Option<HeaderValue>) -> Router {
             CorsLayer::new()
                 .allow_origin(origin)
                 .allow_methods([Method::GET, Method::POST])
-                .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION]),
+                .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
+                .expose_headers([ROOM_CODE_HEADER]),
         );
     }
     app
@@ -290,7 +297,7 @@ async fn create_room(
     let (name, identity) = who_is_calling(&state, &headers, &req.player_name)?;
     let (room_code, token, player_index) =
         state.lobby.create_room_as(&name, identity, req.rated)?;
-    schedule_initial_reap(&state, &room_code, false);
+    schedule_initial_reap(&state, &room_code, state.lobby.timings.disconnect_grace);
     Ok(Json(CreateRoomResponse {
         room_code,
         session_token: token.to_string(),
@@ -322,11 +329,47 @@ async fn join_room(
 ) -> Result<Json<JoinRoomResponse>, LobbyError> {
     let (name, identity) = who_is_calling(&state, &headers, &req.player_name)?;
     let (token, player_index) = state.lobby.join_room_as(&code, &name, identity).await?;
-    schedule_initial_reap(&state, &code, false);
+    schedule_initial_reap(&state, &code, state.lobby.timings.disconnect_grace);
     Ok(Json(JoinRoomResponse {
         session_token: token.to_string(),
         player_index,
     }))
+}
+
+async fn open_party(
+    State(state): State<AppState>,
+    Path(party_id): Path<String>,
+    headers: HeaderMap,
+    Json(req): Json<JoinRoomRequest>,
+) -> Result<Json<PartyResponse>, Response> {
+    let party = Uuid::try_parse(&party_id)
+        .ok()
+        .filter(|id| id.to_string() == party_id)
+        .ok_or_else(|| {
+            LobbyError::BadRequest("That party link is not valid".to_string()).into_response()
+        })?;
+    let (name, identity) =
+        who_is_calling(&state, &headers, &req.player_name).map_err(IntoResponse::into_response)?;
+    match state.lobby.open_party_as(party, &name, identity).await {
+        Ok((room_code, token, player_index, created)) => {
+            schedule_initial_reap(&state, &room_code, state.lobby.timings.party_grace);
+            Ok(Json(PartyResponse {
+                room_code,
+                session_token: token.to_string(),
+                player_index,
+                created,
+            }))
+        }
+        Err(e) => {
+            let mut resp = e.into_response();
+            if let Some(code) = state.lobby.party_room(party)
+                && let Ok(code) = HeaderValue::from_str(&code)
+            {
+                resp.headers_mut().insert(ROOM_CODE_HEADER, code);
+            }
+            Err(resp)
+        }
+    }
 }
 
 async fn spectate_room(
@@ -337,7 +380,7 @@ async fn spectate_room(
 ) -> Result<Json<SpectateRoomResponse>, LobbyError> {
     let (name, identity) = who_is_calling(&state, &headers, &req.player_name)?;
     let (token, spectator_index) = state.lobby.spectate_room_as(&code, &name, identity).await?;
-    schedule_initial_reap(&state, &code, true);
+    schedule_initial_reap(&state, &code, state.lobby.timings.spectator_grace);
     Ok(Json(SpectateRoomResponse {
         session_token: token.to_string(),
         spectator_index,
@@ -345,15 +388,9 @@ async fn spectate_room(
 }
 
 /// A seat created over REST that never opens its socket must still time out.
-fn schedule_initial_reap(state: &AppState, code: &str, spectator: bool) {
+fn schedule_initial_reap(state: &AppState, code: &str, delay: Duration) {
     let Some(room) = state.lobby.get_room(code) else {
         return;
-    };
-    let timings = state.lobby.timings;
-    let delay = if spectator {
-        timings.spectator_grace
-    } else {
-        timings.disconnect_grace
     };
     ws::schedule_reap(state, &room, delay);
 }

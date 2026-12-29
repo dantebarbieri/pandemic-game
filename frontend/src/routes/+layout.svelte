@@ -93,6 +93,7 @@
 			<a href="/play" aria-current={inPlay ? 'page' : undefined}>Play</a>
 			<a href="/rules" aria-current={path.startsWith('/rules') ? 'page' : undefined}>Rules</a>
 			<a href="/replay" aria-current={path.startsWith('/replay') || path.startsWith('/simulate') ? 'page' : undefined}>Replays</a>
+			<a href="https://accounts.danteb.com/">All games</a>
 		</nav>
 		<div class="seg theme" role="radiogroup" aria-label="Color theme">
 			{#each modes as m (m.id)}
@@ -284,7 +285,7 @@
 			padding-inline: calc(0.7rem + env(safe-area-inset-left, 0px)) calc(0.7rem + env(safe-area-inset-right, 0px));
 		}
 
-		/* Four links and the motion menu don't fit one row on a small phone: wrap rather than
+		/* Five links and the motion menu don't fit one row on a small phone: wrap rather than
 		   widen the page. */
 		nav {
 			flex-wrap: wrap;
@@ -464,7 +465,7 @@
 		}
 	}
 
-	@media (min-width: 960px) {
+	@media (min-width: 1120px) {
 		.nav {
 			grid-template-columns: auto auto minmax(0, 1fr) auto auto;
 			grid-template-areas:

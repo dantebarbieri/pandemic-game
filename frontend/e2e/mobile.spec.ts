@@ -66,7 +66,7 @@ for (const size of SIZES) {
 		});
 
 		test('landing, rooms and rules fit the screen and have big enough targets', async ({ page }) => {
-			for (const path of ['/', '/play', '/rules']) {
+			for (const path of ['/', '/play', '/rules', '/party/6f9619ff-8b86-4d01-b42d-00cf4fc964ff']) {
 				await page.goto(path);
 				await expect(page.locator('main')).toBeVisible();
 				await noSidewaysScroll(page);

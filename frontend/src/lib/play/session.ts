@@ -10,6 +10,10 @@ export interface OnlineSession {
 	/** Lobby slot for players, spectator index for spectators. */
 	index: number;
 	name: string;
+	/** Party link this seat came from (`/party/<id>`). */
+	party?: string;
+	/** Taken over a party link and not yet confirmed by a room connection. */
+	unconfirmed?: boolean;
 }
 
 export interface LocalSave {
@@ -96,7 +100,9 @@ export function parseSession(raw: string | null): OnlineSession | null {
 		token: s.token,
 		role: s.role,
 		index: s.index,
-		name: typeof s.name === 'string' ? s.name : ''
+		name: typeof s.name === 'string' ? s.name : '',
+		...(typeof s.party === 'string' ? { party: s.party } : {}),
+		...(s.unconfirmed === true ? { unconfirmed: true } : {})
 	};
 }
 
@@ -165,6 +171,17 @@ export function rememberedSeat(code?: string, store: StorageLike | null = localS
 	const entries = readRemembered(store).sort((a, b) => b.at - a.at);
 	const hit = code === undefined ? entries[0] : entries.find((e) => e.session.code === code);
 	return hit?.session ?? null;
+}
+
+/** Seats this browser holds from a party link: this tab's own first, then the newest. */
+export function partySeats(
+	party: string,
+	tab: StorageLike | null = sessionStore(),
+	device: StorageLike | null = localStore()
+): OnlineSession[] {
+	const own = loadSession(undefined, tab);
+	const remembered = readRemembered(device).sort((a, b) => b.at - a.at);
+	return [...(own ? [own] : []), ...remembered.map((e) => e.session)].filter((s) => s.party === party);
 }
 
 export function forgetSeat(code: string, store: StorageLike | null = localStore()) {

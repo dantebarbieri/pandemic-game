@@ -261,6 +261,35 @@ async fn a_signed_in_player_gets_their_seat_back_and_can_list_their_rooms() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_signed_in_player_opening_a_party_twice_keeps_one_seat() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_on(dir.path(), true, Arc::default()).await;
+    let ada = token(&env.fake, Uuid::new_v4(), Uuid::new_v4(), false);
+    let path = format!("/party/{}", Uuid::new_v4());
+    let first: Value = env
+        .post_as(&path, Some(&ada), json!({}))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let again: Value = env
+        .post_as(&path, Some(&ada), json!({ "player_name": "Ada" }))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(first["created"], true);
+    assert_eq!(again["created"], false);
+    assert_eq!(again["room_code"], first["room_code"]);
+    assert_eq!(again["session_token"], first["session_token"]);
+
+    let bad = env
+        .post_as(&path, Some("nope"), json!({ "player_name": "Eve" }))
+        .await;
+    assert_eq!(bad.status(), 401);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn rated_rooms_need_the_flag_and_a_full_account() {
     let dir = tempfile::tempdir().unwrap();
     let env = env_on(dir.path(), false, Arc::default()).await;
@@ -637,6 +666,14 @@ async fn drain_stops_new_rooms_and_games_but_not_games_in_progress() {
         .await;
     assert_eq!(resp.status(), 503);
     assert!(resp.headers().contains_key("retry-after"));
+    let resp = env
+        .post_as(
+            &format!("/party/{}", Uuid::new_v4()),
+            None,
+            json!({ "player_name": "Ed" }),
+        )
+        .await;
+    assert_eq!(resp.status(), 503);
     waiter.send(json!({ "type": "StartGame" })).await;
     assert_eq!(waiter.recv_until("Error").await["code"], "Draining");
 

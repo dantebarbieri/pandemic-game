@@ -1,7 +1,7 @@
 import { appendBatch, type LogBatch } from '#lib/game/log.ts';
 import { loadMap, loadWasm } from '#lib/wasm.ts';
 import type { GameSource } from './controller';
-import { ApiError, DEFAULT_SERVER_URL, roomInfo, wsUrl } from './rest-client';
+import { ApiError, DEFAULT_SERVER_URL, roomInfo, seatExists, wsUrl } from './rest-client';
 import { clearSession, forgetSeat, rememberSeat, saveSession, type OnlineSession } from './session';
 import { defaultSeatName } from './seating';
 import { connectivity } from './connectivity.svelte.ts';
@@ -9,6 +9,7 @@ import { toasts } from './toasts.svelte.ts';
 import type { Difficulty, GameEvent, MapCity, PlayerAction, PlayerView, Role } from './types';
 import { roleChoiceNotice } from '#lib/game/role-choice.ts';
 import {
+	CLOSE_LEFT,
 	RoomWsClient,
 	STALE_STATE_TOAST,
 	type ClientMessage,
@@ -35,6 +36,8 @@ export class OnlineController implements GameSource {
 	/** The server said it is restarting for an update; cleared once reconnected. */
 	restarting = $state(false);
 	session: OnlineSession;
+	/** The seat from a party link is gone (released while away); go through the link again. */
+	onseatgone: ((party: string) => void) | null = null;
 
 	/** Revision of the newest game state received; `null` until one arrives. */
 	#rev: number | null = null;
@@ -45,8 +48,12 @@ export class OnlineController implements GameSource {
 	#lastSent: ClientMessage | null = null;
 	#pauseRetry: ReturnType<typeof setTimeout> | null = null;
 	#baseUrl: string;
+	#checkingSeat = false;
 	#onVisible = () => {
-		if (document.visibilityState === 'visible') this.#ws?.reconnectNow();
+		if (document.visibilityState !== 'visible') return;
+		this.#ws?.reconnectNow();
+		// The socket may look open for a while after the phone slept.
+		void this.#checkPartySeat();
 	};
 
 	#onOnline = () => this.retryNow();
@@ -127,10 +134,10 @@ export class OnlineController implements GameSource {
 		if (typeof window !== 'undefined') window.addEventListener('online', this.#onOnline);
 	}
 
-	disconnect() {
+	disconnect(closeCode?: number) {
 		if (this.#pauseRetry) clearTimeout(this.#pauseRetry);
 		this.#pauseRetry = null;
-		this.#ws?.dispose();
+		this.#ws?.dispose(closeCode);
 		this.#ws = null;
 		if (typeof document !== 'undefined') {
 			document.removeEventListener('visibilitychange', this.#onVisible);
@@ -166,7 +173,8 @@ export class OnlineController implements GameSource {
 		} else if (status === 'closed') {
 			this.status = 'reconnecting';
 			// While the server restarts it is simply down; the room comes back with it.
-			if (!this.restarting) void this.#checkRoomExists();
+			if (this.session.party) void this.#checkPartySeat();
+			else if (!this.restarting) void this.#checkRoomExists();
 		}
 	}
 
@@ -178,6 +186,21 @@ export class OnlineController implements GameSource {
 			if (e instanceof ApiError && e.status === 404) {
 				this.#end('This room no longer exists. Rooms expire when idle, and only games in progress survive a server update.');
 			}
+		}
+	}
+
+	async #checkPartySeat() {
+		const { party, code, token } = this.session;
+		if (!party || this.#checkingSeat) return;
+		this.#checkingSeat = true;
+		try {
+			if ((await seatExists(code, token, this.#baseUrl)) || !this.#ws) return;
+			this.disconnect();
+			this.onseatgone?.(party);
+		} catch {
+			// The server cannot be reached: the next reconnect attempt asks again.
+		} finally {
+			this.#checkingSeat = false;
 		}
 	}
 
@@ -209,8 +232,8 @@ export class OnlineController implements GameSource {
 			case 'RoomState': {
 				this.lobby = msg.state;
 				const me = this.me;
-				if (me.role !== this.session.role || me.index !== this.session.index) {
-					this.session = { ...this.session, role: me.role, index: me.index };
+				if (me.role !== this.session.role || me.index !== this.session.index || this.session.unconfirmed) {
+					this.session = { ...this.session, role: me.role, index: me.index, unconfirmed: undefined };
 					saveSession(this.session);
 				}
 				// The token was accepted, so this device can offer the seat to a later tab.
@@ -373,6 +396,6 @@ export class OnlineController implements GameSource {
 	leave(forget = true) {
 		clearSession();
 		if (forget) forgetSeat(this.session.code);
-		this.disconnect();
+		this.disconnect(forget ? CLOSE_LEFT : undefined);
 	}
 }

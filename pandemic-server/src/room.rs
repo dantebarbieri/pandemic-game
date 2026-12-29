@@ -13,6 +13,7 @@ use pandemic_core::{
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, mpsc};
+use uuid::Uuid;
 
 use crate::accounts::{self, Accounts};
 use crate::history;
@@ -34,6 +35,9 @@ const LOBBY_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 pub struct Timings {
     /// Lobby only: a seat that has been disconnected this long is released.
     pub disconnect_grace: Duration,
+    /// The same for a room opened from a party link, where people wait with
+    /// their phone locked or in another app.
+    pub party_grace: Duration,
     /// A disconnected host hands the room to a connected player after this long.
     pub host_handoff: Duration,
     /// A disconnected spectator is dropped after this long, in any phase.
@@ -46,6 +50,7 @@ impl Default for Timings {
     fn default() -> Self {
         Self {
             disconnect_grace: Duration::from_secs(60),
+            party_grace: Duration::from_secs(600),
             host_handoff: Duration::from_secs(30),
             spectator_grace: Duration::from_secs(300),
             bot_delay: Duration::from_millis(600),
@@ -264,6 +269,8 @@ pub struct Room {
     /// Role-preference house rule: seats list the roles they would accept and
     /// the deal honors them. Casual rooms only; never on in a rated room.
     pub role_choice: bool,
+    /// The party link that opened this room, if any (docs/protocol.md).
+    pub party: Option<Uuid>,
     /// Unix seconds when the current game started.
     started_at: i64,
     /// A person has made a move in the current game (history is only
@@ -343,6 +350,8 @@ pub struct RoomSnapshot {
     pub rated: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub role_choice: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub party: Option<Uuid>,
     #[serde(default)]
     pub started_at: i64,
     /// A person (not a bot) has made a move in the current game. `None` in
@@ -403,6 +412,7 @@ impl Room {
             closed: false,
             rated: false,
             role_choice: false,
+            party: None,
             started_at: 0,
             human_moved: false,
             services: Services::default(),
@@ -417,6 +427,11 @@ impl Room {
 
     pub fn with_services(mut self, services: Services) -> Self {
         self.services = services;
+        self
+    }
+
+    pub fn with_party(mut self, party: Option<Uuid>) -> Self {
+        self.party = party;
         self
     }
 
@@ -491,6 +506,7 @@ impl Room {
             last_replay: self.last_replay.clone(),
             rated: self.rated,
             role_choice: self.role_choice,
+            party: self.party,
             started_at: self.started_at,
             human_moved: Some(self.human_moved),
         }
@@ -537,6 +553,7 @@ impl Room {
         room.last_replay = snapshot.last_replay;
         room.rated = snapshot.rated;
         room.role_choice = snapshot.role_choice && !snapshot.rated;
+        room.party = snapshot.party;
         room.started_at = snapshot.started_at;
         room.human_moved = human_moved_fallback;
         *room.persisted_room.borrow_mut() =
@@ -785,6 +802,27 @@ impl Room {
         Some(Detached { who, was_host })
     }
 
+    /// How long a disconnected lobby seat is kept.
+    pub fn lobby_grace(&self) -> Duration {
+        if self.party.is_some() {
+            self.timings.party_grace
+        } else {
+            self.timings.disconnect_grace
+        }
+    }
+
+    /// Give up a party-lobby seat at once when its player chose to leave;
+    /// other rooms and phases keep it for the usual grace period.
+    pub fn leave(&mut self, slot: usize) -> Option<String> {
+        if self.party.is_none() || self.phase != RoomPhase::Lobby {
+            return None;
+        }
+        let member = self.release_slot(slot)?;
+        self.touch();
+        self.broadcast_lobby_state();
+        Some(member.token.to_string())
+    }
+
     /// Release what has been disconnected too long and hand the host role to a
     /// connected player if needed. Returns the session tokens that were removed.
     pub fn reap(&mut self) -> Vec<String> {
@@ -793,7 +831,7 @@ impl Room {
             return removed;
         }
         let mut changed = false;
-        let grace = self.timings.disconnect_grace;
+        let grace = self.lobby_grace();
         let spectator_grace = self.timings.spectator_grace;
         let expired = |m: &Member, limit: Duration| {
             m.conn.is_none()
@@ -1864,6 +1902,7 @@ mod tests {
     fn instant_timings() -> Timings {
         Timings {
             disconnect_grace: Duration::ZERO,
+            party_grace: Duration::ZERO,
             host_handoff: Duration::ZERO,
             spectator_grace: Duration::ZERO,
             bot_delay: Duration::ZERO,

@@ -313,6 +313,7 @@ pub async fn submit(State(state): State<AppState>, headers: HeaderMap, body: Byt
         last_replay: None,
         rated: false,
         role_choice: history.config.role_preferences.is_some(),
+        party: None,
         started_at,
         human_moved: Some(true),
     };

@@ -49,6 +49,10 @@ The app always calls same-origin `/api/...` (REST) and `/api/rooms/<code>/ws` (W
   (`/play?mode=local`).
 - `/play/<CODE>` deep link to a room (the static build falls back to `index.html`, so the server
   must serve it for unknown paths).
+- `/party/<uuid>` party link: joins the group's room, or opens one for the first person
+  (`PartyApp.svelte`, `src/lib/play/party.ts`; see "Party links" in `docs/protocol.md`). `#name=Mom`
+  suggests a player name.
+- `/rooms/<CODE>` redirects to `/play/<CODE>`; the accounts site links to games in progress this way.
 - `/rules` plain-language rules for this implementation.
 - `/lab` hidden, unlinked, `noindex` visual lab (see below).
 
