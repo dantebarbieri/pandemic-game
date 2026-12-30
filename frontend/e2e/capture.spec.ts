@@ -7,6 +7,7 @@ import { stubMeta } from './fixtures';
 import {
 	finishTurn,
 	labRoot,
+	endTurn,
 	openScene,
 	setMotion,
 	setTheme,
@@ -315,7 +316,7 @@ for (const device of ['desktop', 'mobile'] as const) {
 			await pause(1100);
 		}
 
-		await actions.getByRole('button', { name: 'End turn' }).click();
+		await endTurn(actions);
 		await pause(1500);
 		await finishTurn(page, turn);
 		await pause(INFECTION_WATCH_MS);

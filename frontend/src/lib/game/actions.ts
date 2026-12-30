@@ -158,7 +158,15 @@ export function moveOptions(moves: readonly MoveAction[], hand: readonly PlayerC
 			out.push({ target: action.target, mv, action });
 		}
 	}
-	return out.sort((a, b) => MOVE_ORDER[a.mv.type] - MOVE_ORDER[b.mv.type]);
+	// A free route (drive, shuttle, join) always beats spending a card to reach the same city.
+	const free = new Set(out.filter((o) => !isPaid(o.mv)).map((o) => `${o.target}:${o.mv.to}`));
+	return out
+		.filter((o) => !isPaid(o.mv) || !free.has(`${o.target}:${o.mv.to}`))
+		.sort((a, b) => MOVE_ORDER[a.mv.type] - MOVE_ORDER[b.mv.type]);
+}
+
+function isPaid(mv: MoveKind): boolean {
+	return mv.type === 'Direct' || mv.type === 'Charter' || mv.type === 'OpsExpert';
 }
 
 /** Pawns the viewer may move (always includes themselves for ordinary roles). */
@@ -262,4 +270,14 @@ export function sameCards(a: PlayerCard, b: PlayerCard): boolean {
 	if (a.type !== b.type) return false;
 	if (a.type === 'Epidemic') return true;
 	return a.value === (b as typeof a).value;
+}
+
+/** The distinct cards that reaching one destination could cost; empty when the move is free. */
+export function moveCosts(options: readonly MoveOption[], from: CityId): CityId[] {
+	const out: CityId[] = [];
+	for (const o of options) {
+		const cost = moveLabel(o.mv, from).cost;
+		if (cost !== null && !out.includes(cost)) out.push(cost);
+	}
+	return out;
 }

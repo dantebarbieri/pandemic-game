@@ -83,13 +83,37 @@ describe('moveOptions', () => {
 		expect(opts.at(-1)?.mv.type).toBe('OpsExpert');
 	});
 
+	it('drops card-spending moves when a free route reaches the same city', () => {
+		const opts = moveOptions(
+			[
+				{ type: 'Move', target: 1, mv: { type: 'Charter', to: 9 } },
+				{ type: 'Move', target: 1, mv: { type: 'Direct', to: 9 } },
+				{ type: 'Move', target: 1, mv: { type: 'Drive', to: 9 } },
+				{ type: 'Move', target: 1, mv: { type: 'Charter', to: 4 } },
+				{ type: 'Move', target: 2, mv: { type: 'Charter', to: 9 } }
+			],
+			[city(9)]
+		);
+		expect(opts.map((o) => `${o.target}:${o.mv.type}:${o.mv.to}`)).toEqual([
+			'1:Drive:9',
+			'1:Charter:4',
+			'2:Charter:9'
+		]);
+	});
+
 	it('groups options by destination for one pawn', () => {
 		const opts = moveOptions(
-			[...moves, { type: 'Move', target: 2, mv: { type: 'Drive', to: 9 } }],
+			[
+				...moves,
+				{ type: 'Move', target: 1, mv: { type: 'Charter', to: 7 } },
+				{ type: 'Move', target: 1, mv: { type: 'Direct', to: 7 } },
+				{ type: 'Move', target: 2, mv: { type: 'Drive', to: 9 } }
+			],
 			[city(5)]
 		);
 		const dest = destinationsFor(opts, 1);
-		expect(dest.get(9)).toHaveLength(2);
+		expect(dest.get(9)).toHaveLength(1);
+		expect(dest.get(7)).toHaveLength(2);
 		expect(dest.get(12)).toHaveLength(1);
 		expect(destinationsFor(opts, 2).get(9)).toHaveLength(1);
 		expect(movablePawns(moves.concat({ type: 'Move', target: 0, mv: { type: 'Drive', to: 1 } }))).toEqual([0, 1]);

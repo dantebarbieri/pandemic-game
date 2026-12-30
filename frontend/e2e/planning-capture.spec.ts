@@ -3,7 +3,7 @@ import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { DEVICES, type DeviceName } from './devices';
 import { enterFakeRoom, installFakeRoom } from './fake-room';
-import { openScene, startLocalGame } from './helpers';
+import { endTurn, openScene, startLocalGame } from './helpers';
 
 /**
  * `pnpm capture` evidence for turn planning: `<device>-planning-NN-<name>.png` and
@@ -63,7 +63,7 @@ for (const device of ['desktop', 'mobile'] as const) {
 		const ctx3 = await browser.newContext({ ...options, baseURL });
 		const p3 = await ctx3.newPage();
 		await startLocalGame(p3, { players: 2, seed: 31 });
-		await p3.getByRole('region', { name: 'Actions' }).getByRole('button', { name: 'End turn' }).click();
+		await endTurn(p3.getByRole('region', { name: 'Actions' }));
 		await p3.waitForTimeout(450);
 		await p3.screenshot({ path: path.join(OUT_DIR, `${device}-planning-08-after-commit.png`), fullPage: FULL_PAGE[device] });
 		await ctx3.close();
@@ -118,7 +118,7 @@ for (const device of ['desktop', 'mobile'] as const) {
 			await actions.getByRole('button', { name: /^Treat .*cubes? here/ }).click();
 			await pause(900);
 		}
-		await actions.getByRole('button', { name: 'End turn' }).click();
+		await endTurn(actions);
 		await pause(3500);
 		const video = page.video();
 		await context.close();

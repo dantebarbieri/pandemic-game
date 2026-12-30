@@ -145,6 +145,8 @@ export async function finishTurn(page: Page, from: number): Promise<void> {
 		.poll(
 			async () => {
 				if (await end.isVisible()) await end.click();
+				const anyway = page.getByRole('button', { name: 'End anyway' });
+				if (await anyway.isVisible()) await anyway.click();
 				if (await pass.isVisible()) await pass.click();
 				return turnNumber(page);
 			},
@@ -210,4 +212,11 @@ export async function focusRing(page: Page): Promise<FocusRing> {
 
 export function hasVisibleRing(ring: FocusRing): boolean {
 	return ring.focusVisible && ((ring.outlineStyle !== 'none' && ring.outlineWidth > 0) || ring.boxShadow !== 'none');
+}
+
+/** Press End turn inside `scope`, confirming if actions are still left. */
+export async function endTurn(scope: Page | Locator): Promise<void> {
+	await scope.getByRole('button', { name: 'End turn' }).click();
+	const anyway = scope.getByRole('button', { name: 'End anyway' });
+	if (await anyway.isVisible()) await anyway.click();
 }

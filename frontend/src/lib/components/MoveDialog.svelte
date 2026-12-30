@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import type { IconName } from '#lib/art/icons.ts';
+	import { DISEASES } from '#lib/game/info.ts';
 	import { moveLabel, type MoveOption } from '#lib/game/actions.ts';
 	import { seatName } from '#lib/play/seating.ts';
 	import type { CityId, MapCity, PlayerAction, PlayerView } from '#lib/play/types.ts';
@@ -99,7 +100,14 @@
 							<Icon name={kindIcon[o.mv.type] ?? 'move'} size={15} />
 							{label.title}
 							{#if label.cost !== null}
-								<span class="cost">discard {cities[label.cost].name}</span>
+								<span class="cost">
+									<span
+										class="card-ic"
+										style:background={DISEASES[cities[label.cost].color].cssVar}
+										aria-hidden="true"
+									></span>
+									discard {cities[label.cost].name}
+								</span>
 							{/if}
 						</button>
 					{/each}
@@ -175,7 +183,18 @@
 	}
 
 	.cost {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
 		font-weight: 400;
 		color: var(--muted);
+	}
+
+	.card-ic {
+		display: inline-block;
+		width: 0.6rem;
+		height: 0.85rem;
+		border-radius: 2px;
+		box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 35%, transparent);
 	}
 </style>

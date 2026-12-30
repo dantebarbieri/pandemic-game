@@ -1,5 +1,5 @@
 import { expect, test } from './fixtures';
-import { finishTurn, startLocalGame, turnNumber } from './helpers';
+import { endTurn, finishTurn, startLocalGame, turnNumber } from './helpers';
 
 /**
  * With seed 6 (three players) the first pawn starts in Atlanta and Washington, which is
@@ -13,7 +13,7 @@ test.describe('local game', () => {
 		const actions = page.getByRole('region', { name: 'Actions' });
 		await expect(actions.getByText(/4 actions left/)).toBeVisible();
 		const turn = await turnNumber(page);
-		await actions.getByRole('button', { name: 'End turn' }).click();
+		await endTurn(actions);
 		await finishTurn(page, turn);
 		// The next turn belongs to somebody else and starts with a full set of actions.
 		await expect(page.getByRole('region', { name: 'Actions' }).getByText(/4 actions left/)).toBeVisible();
@@ -36,7 +36,7 @@ test.describe('local game', () => {
 		};
 		await expectTeammateHands();
 		const turn = await turnNumber(page);
-		await page.getByRole('region', { name: 'Actions' }).getByRole('button', { name: 'End turn' }).click();
+		await endTurn(page.getByRole('region', { name: 'Actions' }));
 		await finishTurn(page, turn);
 		await expect(page.getByRole('button', { name: /show my hand/i })).toHaveCount(0);
 		await expectTeammateHands();
@@ -87,7 +87,7 @@ test.describe('local game', () => {
 		// Whoever goes first, the human's turn comes round within one bot turn.
 		await untilHumanTurn();
 		const turn = await turnNumber(page);
-		await actions.getByRole('button', { name: 'End turn' }).click();
+		await endTurn(actions);
 		await finishTurn(page, turn);
 		// The bot plays the next turn, then it is the human's again.
 		await untilHumanTurn();
