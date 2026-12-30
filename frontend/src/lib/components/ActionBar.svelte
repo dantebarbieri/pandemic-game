@@ -69,14 +69,31 @@
 	let keepBtn = $state<HTMLButtonElement>();
 	let planEl = $state<HTMLDivElement>();
 
+	let confirmEnd = $state(false);
+	let keepEndBtn = $state<HTMLButtonElement>();
+	// Ending early forfeits the unused actions; a claimed victory ends the game anyway.
+	const endNeedsConfirm = $derived(
+		!plan.victory && waiting.type === 'Actions' && view.actions_left > 0
+	);
+
 	$effect(() => {
 		if (confirmReset && keepBtn) keepBtn.focus();
+	});
+	$effect(() => {
+		if (confirmEnd && keepEndBtn) keepEndBtn.focus();
 	});
 	$effect(() => {
 		// The plan changed under the open confirmation (a teammate acted, the lock arrived): drop it.
 		void view.legal;
 		confirmReset = false;
+		confirmEnd = false;
 	});
+
+	function doEnd() {
+		confirmEnd = false;
+		announce = plan.victory ? 'Victory claimed.' : 'Turn ended.';
+		onaction({ type: 'EndActions' });
+	}
 
 	function doReset() {
 		confirmReset = false;
@@ -300,8 +317,10 @@
 						icon={plan.victory ? 'cure' : 'end'}
 						label={plan.endLabel}
 						onclick={() => {
-							announce = plan.victory ? 'Victory claimed.' : 'Turn ended.';
-							onaction({ type: 'EndActions' });
+							if (endNeedsConfirm) {
+								confirmReset = false;
+								confirmEnd = true;
+							} else doEnd();
 						}}
 					/>
 				{/if}
@@ -318,9 +337,24 @@
 					icon="reset"
 					label={plan.resetLabel}
 					reason={plan.resetReason}
-					onclick={() => (confirmReset = true)}
+					onclick={() => {
+						confirmEnd = false;
+						confirmReset = true;
+					}}
 				/>
 			</div>
+			{#if confirmEnd && plan.canEnd && endNeedsConfirm}
+				<div class="confirm" role="group" aria-label="Confirm end turn" data-testid="confirm-end">
+					<span class="q">
+						End turn with {view.actions_left}
+						{view.actions_left === 1 ? 'action' : 'actions'} left?
+					</span>
+					<button type="button" class="btn danger" onclick={doEnd}>End anyway</button>
+					<button type="button" class="btn" bind:this={keepEndBtn} onclick={() => (confirmEnd = false)}>
+						Keep playing
+					</button>
+				</div>
+			{/if}
 			{#if confirmReset && !plan.resetReason}
 				<div class="confirm" role="group" aria-label="Confirm reset">
 					<span class="q">Reset turn?</span>

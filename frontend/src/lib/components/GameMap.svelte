@@ -49,6 +49,8 @@
 		/** Cities that can be picked right now; they become focusable buttons. */
 		selectable?: ReadonlySet<CityId>;
 		pickLabel?: (id: CityId) => string;
+		/** Cards that moving to a pickable city would discard; drawn as small colored cards. */
+		pickCosts?: (id: CityId) => readonly CityId[];
 		onpick?: (id: CityId) => void;
 		highlights?: ReadonlyMap<CityId, Highlight>;
 		/** A city to ring (e.g. while hovering a card in hand). */
@@ -63,6 +65,7 @@
 		names,
 		selectable = new Set<CityId>(),
 		pickLabel = (id) => cities[id]?.name ?? '',
+		pickCosts = () => [],
 		onpick,
 		highlights = new Map<CityId, Highlight>(),
 		emphasis = null,
@@ -674,6 +677,22 @@
 						onpointerenter={() => (hover = id)}
 						onpointerleave={() => (hover = hover === id ? null : hover)}
 					/>
+					{@const costs = pickCosts(id)}
+					{#each costs.slice(0, 3) as c, i (c)}
+						<rect
+							class="pick-cost"
+							x={p.x + 12 + i * 7}
+							y={p.y - 26 + i * 2}
+							width="11"
+							height="15"
+							rx="2"
+							fill={DISEASES[cities[c].color].cssVar}
+							data-cost={c}
+						/>
+					{/each}
+					{#if costs.length > 3}
+						<text class="pick-more" x={p.x + 12 + 3 * 7 + 3} y={p.y - 14}>+</text>
+					{/if}
 				{/each}
 			</svg>
 		</div>
@@ -1060,6 +1079,23 @@
 		stroke-width: 2.6;
 		stroke-dasharray: 6 4;
 		cursor: pointer;
+	}
+
+	.pick-cost {
+		stroke: #fff;
+		stroke-width: 1.5;
+		pointer-events: none;
+		filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 0.55));
+	}
+
+	.pick-more {
+		fill: #fff;
+		font-size: 14px;
+		font-weight: 700;
+		pointer-events: none;
+		paint-order: stroke;
+		stroke: rgb(0 0 0 / 0.6);
+		stroke-width: 3;
 	}
 
 	.pick:hover,

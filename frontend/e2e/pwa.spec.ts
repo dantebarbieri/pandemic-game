@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { finishTurn, startLocalGame, turnNumber } from './helpers';
+import { endTurn, finishTurn, startLocalGame, turnNumber } from './helpers';
 
 // Runs against a production build (see playwright.pwa.config.ts and `pnpm e2e:pwa`).
 
@@ -88,7 +88,7 @@ test('a local game is played offline and survives an offline reload', async ({ p
 	await expect(page.getByTestId('offline-banner')).toBeVisible();
 
 	const turn = await turnNumber(page);
-	await page.getByRole('button', { name: 'End turn' }).click();
+	await endTurn(page);
 	await finishTurn(page, turn);
 	const after = await turnNumber(page);
 

@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { enterFakeRoom, installFakeRoom } from './fake-room';
+import { endTurn } from './helpers';
 
 // The seat is remembered on this device: a fresh tab or a later visit offers "Rejoin as <name>"
 // and only connects when it is pressed. One tab at a time holds the seat; the one that lost it
@@ -14,7 +15,7 @@ const stored = (page: Page, area: 'localStorage' | 'sessionStorage', key: string
 	page.evaluate(([a, k]) => window[a as 'localStorage'].getItem(k), [area, key]);
 
 const board = (page: Page) => page.getByRole('group', { name: /World map/i });
-const endTurn = (page: Page) => page.getByRole('region', { name: 'Actions' }).getByRole('button', { name: 'End turn' });
+const endTurnScope = (page: Page) => page.getByRole('region', { name: 'Actions' });
 
 test.describe('remembered online seat', () => {
 	test('a fresh tab offers the seat and rejoins it only when asked, at the current revision', async ({ page, context }) => {
@@ -42,7 +43,7 @@ test.describe('remembered online seat', () => {
 
 		// Same seat (it holds the turn) and the room's current revision: the action is accepted.
 		const before = room.rev();
-		await endTurn(tab).click();
+		await endTurn(endTurnScope(tab));
 		await expect.poll(() => room.rev()).toBe(before + 1);
 		expect(room.received.at(-1)).toMatchObject({ type: 'Action', rev: before, action: { type: 'EndActions' } });
 		await tab.close();

@@ -5,6 +5,7 @@
 		destinationsFor,
 		groupLegal,
 		movablePawns,
+		moveCosts,
 		moveOptions,
 		shareChoices
 	} from '#lib/game/actions.ts';
@@ -150,6 +151,10 @@
 		else dialog = { kind: 'moveTo', city: id };
 	}
 
+	function pickCosts(id: CityId): CityId[] {
+		return moveCosts(destinations.get(id) ?? [], view.players[pawn].location);
+	}
+
 	function pickLabel(id: CityId): string {
 		const kinds = (destinations.get(id) ?? []).map((o) => o.mv.type);
 		const word: Record<string, string> = {
@@ -160,7 +165,9 @@
 			OpsExpert: 'operations flight',
 			Join: 'join'
 		};
-		return `${cities[id].name}: move there (${[...new Set(kinds)].map((k) => word[k]).join(' or ')})`;
+		const costs = pickCosts(id).map((c) => cities[c].name);
+		const pay = costs.length ? `, discard ${costs.join(' or ')}` : '';
+		return `${cities[id].name}: move there (${[...new Set(kinds)].map((k) => word[k]).join(' or ')}${pay})`;
 	}
 
 	const buildList = $derived.by((): Choice[] => {
@@ -270,6 +277,7 @@
 			{names}
 			{selectable}
 			{pickLabel}
+			{pickCosts}
 			onpick={pickCity}
 			{highlights}
 			emphasis={hovered}

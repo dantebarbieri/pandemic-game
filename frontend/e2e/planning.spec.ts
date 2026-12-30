@@ -1,6 +1,6 @@
 import { expect, test } from './fixtures';
 import { enterFakeRoom, installFakeRoom } from './fake-room';
-import { openScene, startLocalGame, turnNumber } from './helpers';
+import { endTurn, openScene, startLocalGame, turnNumber } from './helpers';
 
 // Turn planning: steps stay undoable until End turn unless a Forecast locks them. Undo and Reset follow the authoritative state.
 
@@ -70,7 +70,7 @@ test.describe('planning in a local game', () => {
 		await page.getByRole('dialog').getByRole('searchbox', { name: /find a city/i }).fill('Washington');
 		await page.getByRole('dialog').getByRole('button', { name: /drive or ferry/i }).click();
 		await expect(actions.getByText(/3 actions left/)).toBeVisible();
-		await actions.getByRole('button', { name: 'End turn' }).click();
+		await endTurn(actions);
 		const undo = actions.getByRole('button', { name: /^Undo/ });
 		await expect(undo).toHaveAttribute('aria-disabled', 'true');
 		await page.keyboard.press('Control+z');
