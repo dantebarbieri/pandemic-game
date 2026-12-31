@@ -501,6 +501,21 @@
 		gap: 0.3rem;
 	}
 
+	/* Too narrow for a name beside two buttons: they go below it. */
+	@media (max-width: 480px) {
+		.slots li:has(.ops .ghost) {
+			flex-wrap: wrap;
+		}
+
+		.slots li:has(.ops .ghost) .name {
+			flex-basis: calc(100% - 38px - 0.7rem);
+		}
+
+		.slots li:has(.ops .ghost) .ops {
+			width: 100%;
+		}
+	}
+
 	.chip.you {
 		color: var(--accent-text);
 		border-color: color-mix(in srgb, var(--accent) 55%, transparent);

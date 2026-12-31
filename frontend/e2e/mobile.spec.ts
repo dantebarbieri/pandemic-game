@@ -81,6 +81,13 @@ for (const size of SIZES) {
 				await page.waitForLoadState('networkidle');
 				await noSidewaysScroll(page);
 			}
+			await page.goto('/lab?scene=lobby');
+			await expect(page.locator('.slots .nm').first()).toBeVisible();
+			// A long name stays on one line, even beside the host's buttons.
+			const heights = await page
+				.locator('.slots .nm')
+				.evaluateAll((names) => names.map((el) => el.getBoundingClientRect().height));
+			expect(Math.max(...heights)).toBeLessThan(30);
 			await page.goto('/replay');
 			await page.getByTestId('replay-file').setInputFiles('fixtures/replays/2/heuristic-2p-introductory.json');
 			await expect(page.getByRole('region', { name: 'Replay controls' })).toBeVisible();
