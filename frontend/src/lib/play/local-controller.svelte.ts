@@ -2,7 +2,8 @@ import { appendBatch, type LogBatch } from '#lib/game/log.ts';
 import { roleChoiceNotice } from '#lib/game/role-choice.ts';
 import { LocalEngine, loadMap, loadWasm, type WasmApi } from '#lib/wasm.ts';
 import type { GameSource } from './controller';
-import { botLabel, fillSeatNames } from './bot-names.ts';
+import type { SeatBot } from './bot-info.svelte.ts';
+import { fillSeatNames } from './bot-names.ts';
 import { awaitedSeat } from './seating';
 import {
 	clearLocalSave,
@@ -70,9 +71,9 @@ export class LocalController implements GameSource {
 		return this.view?.players.length ?? 0;
 	}
 
-	/** The kind of bot in each seat, `null` for a human. */
-	get botTypes(): (string | null)[] {
-		return this.bots.map((b) => b && botLabel(b));
+	/** The bot in each seat, `null` for a human. */
+	get seatBots(): (SeatBot | null)[] {
+		return this.bots.map((strategy) => (strategy ? { strategy } : null));
 	}
 
 	/** Seats a person plays (the seat switcher offers only these). */

@@ -71,6 +71,7 @@ export interface BotInfo {
 	strategy: string;
 	version: number;
 	label: string;
+	description: string;
 }
 
 export type BotReply =

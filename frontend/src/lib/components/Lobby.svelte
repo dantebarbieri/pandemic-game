@@ -4,11 +4,13 @@
 	import { lossText } from '#lib/game/info.ts';
 	import { toasts } from '#lib/play/toasts.svelte.ts';
 	import Avatar from './ui/Avatar.svelte';
+	import BotBadge from './ui/BotBadge.svelte';
 	import Icon from './ui/Icon.svelte';
 	import RoleBadge from './ui/RoleBadge.svelte';
 	import RolePicker from './RolePicker.svelte';
 	import { ROLE_INFO } from '#lib/game/info.ts';
 	import { marksText } from '#lib/game/role-choice.ts';
+	import { rememberBots } from '#lib/play/bot-info.svelte.ts';
 	import { meta, type BotMeta } from '#lib/play/rest-client.ts';
 	import { onMount } from 'svelte';
 
@@ -51,11 +53,11 @@
 		meta()
 			.then((m) => {
 				bots = m.bots ?? [];
+				rememberBots(bots);
 				botChoice = (bots.find((b) => b.default) ?? bots[0])?.strategy ?? '';
 			})
 			.catch(() => (bots = []));
 	});
-	const botLabel = (id: string) => bots.find((b) => b.strategy === id)?.label ?? id;
 	const roleChoice = $derived(lobby?.role_choice === true);
 	const myMarks = $derived(me.role === 'player' ? (lobby?.players.find((p) => p.slot === me.index)?.role_preferences ?? []) : []);
 	const freeSlots = $derived(slots.filter((p) => p === null).length);
@@ -131,9 +133,11 @@
 							<Avatar name={player.name} seat={i} size={38} online={player.connected} />
 							<span class="name">
 								<span class="nm">{player.name}</span>
+								{#if player.bot}
+									<BotBadge name={player.name} bot={{ strategy: player.bot, standIn: player.bot_takeover === true }} />
+								{/if}
 								{#if lobby.creator === i}<span class="chip">Host</span>{/if}
 								{#if me.role === 'player' && me.index === i}<span class="chip you">You</span>{/if}
-								{#if player.bot}<span class="chip bot" data-testid="bot-chip">Bot · {botLabel(player.bot)}</span>{/if}
 								{#if !player.connected && !player.bot}
 									<span class="chip away">
 										Away{player.disconnect_secs !== null ? ` ${player.disconnect_secs}s` : ''}
@@ -524,11 +528,6 @@
 	.away {
 		color: var(--warn);
 		border-color: var(--warn);
-	}
-
-	.chip.bot {
-		color: var(--muted);
-		border-style: dashed;
 	}
 
 	.addbot {

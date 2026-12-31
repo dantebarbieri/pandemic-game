@@ -33,6 +33,8 @@ export interface FakeRoom {
 	up: boolean;
 	/** The room no longer exists (server restart or expiry): REST answers 404, sockets close. */
 	gone: boolean;
+	/** Whether a new socket is told that a bot plays the other seat while its player is away. */
+	standIn: boolean;
 	/** What a new socket is told; a lobby gets no game. */
 	phase: 'lobby' | 'playing';
 	/** Frames the page sent, in order (Ping frames excluded). */
@@ -59,6 +61,7 @@ export async function installFakeRoom(page: Page | BrowserContext, seed = 777): 
 	const room: FakeRoom = {
 		up: true,
 		gone: false,
+		standIn: false,
 		phase: 'playing',
 		received: [],
 		connections: 0,
@@ -140,7 +143,7 @@ export async function installFakeRoom(page: Page | BrowserContext, seed = 777): 
 		});
 		const players = [
 			{ slot: 0, player_id: seat, name: 'Tester', connected: true, disconnect_secs: null },
-			{ slot: 1, player_id: 1 - seat, name: 'Friend', connected: true, disconnect_secs: null }
+			{ slot: 1, player_id: 1 - seat, name: 'Friend', connected: !room.standIn, disconnect_secs: null, ...(room.standIn && { bot: 'planner', bot_takeover: true }) }
 		];
 		ws.send(
 			JSON.stringify({

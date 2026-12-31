@@ -3,6 +3,7 @@
 	import type { IconName } from '#lib/art/icons.ts';
 	import { DISEASES } from '#lib/game/info.ts';
 	import { moveLabel, type MoveOption } from '#lib/game/actions.ts';
+	import type { SeatBot } from '#lib/play/bot-info.svelte.ts';
 	import { seatName } from '#lib/play/seating.ts';
 	import type { CityId, MapCity, PlayerAction, PlayerView } from '#lib/play/types.ts';
 	import DiseaseMark from './DiseaseMark.svelte';
@@ -13,6 +14,8 @@
 		options: readonly MoveOption[];
 		cities: readonly MapCity[];
 		names: readonly string[];
+		/** The bot in each seat, `null` for a human. */
+		bots?: readonly (SeatBot | null)[];
 		view: PlayerView;
 		/** Pawn to start with (the viewer's own by default). */
 		target: number;
@@ -22,7 +25,7 @@
 		onclose: () => void;
 	}
 
-	let { options, cities, names, view, target, city = null, onpick, onclose }: Props = $props();
+	let { options, cities, names, bots = [], view, target, city = null, onpick, onclose }: Props = $props();
 
 	let pawn = $state(untrack(() => target));
 	let filter = $state('');
@@ -69,7 +72,7 @@
 			<select bind:value={pawn}>
 				{#each pawns as p (p)}
 					<option value={p}>
-						{seatName(names, p)}{p === view.viewer ? ' (you)' : ''}, in {cities[view.players[p].location].name}
+						{seatName(names, p)}{p === view.viewer ? ' (you)' : ''}{bots[p] ? ' · Bot' : ''}, in {cities[view.players[p].location].name}
 					</option>
 				{/each}
 			</select>

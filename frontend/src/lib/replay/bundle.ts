@@ -11,6 +11,7 @@ import type {
 	PlayerView
 } from '#lib/play/types.ts';
 import type { LogBatch } from '#lib/game/log.ts';
+import type { SeatBot } from '#lib/play/bot-info.svelte.ts';
 
 export interface Scored {
 	action: PlayerAction;
@@ -152,10 +153,23 @@ export function seatName(bundle: ReplayBundle, seat: number | undefined | null):
 	return s ? s.display_name : `Seat ${seat + 1}`;
 }
 
-/** Name of the bot strategy at `seat`, if a bot played it. */
-export function seatBot(bundle: ReplayBundle, seat: number | undefined | null): string | null {
-	if (seat === undefined || seat === null) return null;
-	return bundle.header.seats.find((x) => x.seat === seat)?.bot_strategy ?? null;
+/**
+ * The bot in each seat at `step`, `null` for a person. The header does not name a bot that stood in
+ * for a person, but only bots explain their moves, so the seat's last move tells.
+ */
+export function seatBots(bundle: ReplayBundle, step: number): (SeatBot | null)[] {
+	const bots = bundle.header.seats.map((_, seat): SeatBot | null => {
+		const strategy = bundle.header.seats.find((x) => x.seat === seat)?.bot_strategy;
+		return strategy ? { strategy } : null;
+	});
+	const settled = bots.map((b) => b !== null);
+	for (let i = Math.min(step, bundle.steps.length - 1); i >= 0 && settled.includes(false); i--) {
+		const { actor_seat: seat, annotation } = bundle.steps[i];
+		if (seat === undefined || settled[seat]) continue;
+		settled[seat] = true;
+		if (annotation) bots[seat] = { strategy: null, standIn: true };
+	}
+	return bots;
 }
 
 export function downloadBundle(bundle: ReplayBundle | string, name = 'pandemic-replay.json') {

@@ -3,6 +3,7 @@
 	import { onMount } from 'svelte';
 	import AccountHeader from '#lib/components/AccountHeader.svelte';
 	import GameScreen from '#lib/components/GameScreen.svelte';
+	import BotBadge from '#lib/components/ui/BotBadge.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import { accounts } from '#lib/play/accounts.svelte.ts';
 	import { DEFAULT_SERVER_URL } from '#lib/play/rest-client.ts';
@@ -15,7 +16,7 @@
 		loadReplay,
 		outcomeText,
 		parseBundle,
-		seatBot,
+		seatBots,
 		seatName,
 		takeStashedReplay,
 		turnStarts,
@@ -47,6 +48,7 @@
 	const last = $derived(bundle ? bundle.steps.length - 1 : 0);
 	const current = $derived(bundle ? bundle.steps[step] : null);
 	const names = $derived(bundle ? bundle.header.seats.map((s) => s.display_name) : []);
+	const bots = $derived(bundle ? seatBots(bundle, step) : []);
 	const turns = $derived(bundle ? turnStarts(bundle) : []);
 	const epidemics = $derived(bundle ? epidemicSteps(bundle) : []);
 	const batches = $derived(bundle ? batchesUpTo(bundle, step) : []);
@@ -285,7 +287,11 @@
 		<div class="step">
 			<p>
 				<strong>{seatName(b, current.actor_seat)}</strong>
-				{#if seatBot(b, current.actor_seat)}<span class="chip">bot · {seatBot(b, current.actor_seat)}</span>{/if}
+				{#key current.actor_seat}
+					{#if current.actor_seat !== undefined && bots[current.actor_seat]}
+						<BotBadge name={seatName(b, current.actor_seat)} bot={bots[current.actor_seat]!} />
+					{/if}
+				{/key}
 				— {current.label}
 			</p>
 			{#if current.annotation}
@@ -312,6 +318,7 @@
 			view={current.view_after}
 			{cities}
 			{names}
+			{bots}
 			{batches}
 			lastEvents={current.events}
 			onaction={() => {}}
@@ -389,6 +396,13 @@
 	.step {
 		display: grid;
 		gap: 0.3rem;
+	}
+
+	/* Room for the bot badge's touch target between the controls above and below. */
+	@media (any-pointer: coarse) {
+		.step p {
+			margin-block: 0.45rem;
+		}
 	}
 
 	.cands {
