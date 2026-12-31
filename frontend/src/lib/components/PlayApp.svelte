@@ -20,6 +20,7 @@
 	import { localHistory } from '#lib/play/local-history-service.ts';
 	import { canWatchReplay, seatName } from '#lib/play/seating.ts';
 	import {
+		accountSeat,
 		cleanName,
 		loadLocalSetup,
 		loadPlayerName,
@@ -299,15 +300,10 @@
 		enter(seat);
 	}
 
-	/** Reconnect to a seat this account holds; the lobby state corrects the slot once connected. */
+	/** Reconnect to a seat this account holds. */
 	function resumeMine(room: MyRoom) {
-		const session: OnlineSession = {
-			code: room.room_code,
-			...seatKey(undefined, accounts.account?.id),
-			role: room.spectator ? 'spectator' : 'player',
-			index: 0,
-			name: accounts.account?.name ?? name
-		};
+		if (!accounts.account) return;
+		const session = accountSeat(room, accounts.account);
 		saveSession(session);
 		enter(session);
 	}

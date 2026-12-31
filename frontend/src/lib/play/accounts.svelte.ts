@@ -78,7 +78,12 @@ class Accounts {
 
 	/** Whether `account` still has a place in the room; it must be signed in. */
 	async holds(code: string, account: string): Promise<boolean> {
-		return (await myRooms(await this.tokenOf(account))).some((r) => r.room_code === code);
+		return (await this.seatIn(code, account)) !== undefined;
+	}
+
+	/** The place `account` has in the room, if any; it must be signed in. */
+	async seatIn(code: string, account: string): Promise<MyRoom | undefined> {
+		return (await myRooms(await this.tokenOf(account))).find((r) => r.room_code === code);
 	}
 
 	/** Resolves once the accounts service has answered, or cannot be reached. */

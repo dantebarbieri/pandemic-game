@@ -273,6 +273,9 @@ async function checkSite(browser, host) {
 
 	const di = await open(await visitor());
 	await di.goto(`${site}/rooms/${code}`);
+	const back = new URL(await di.locator('main').getByRole('link', { name: 'Sign in' }).getAttribute('href'));
+	check(back.searchParams.get('return_to') === `${BASE}/rooms/${code}`, '/rooms/{code} offers a sign-in that comes back');
+	await di.getByRole('link', { name: 'Open without signing in' }).click();
 	await di.waitForURL(`${site}/play/${code}`);
 	check((await di.getByLabel('Room code').inputValue()) === code, '/rooms/{code} leads to the room');
 

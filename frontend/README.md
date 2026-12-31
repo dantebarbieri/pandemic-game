@@ -57,7 +57,8 @@ All below `/pandemic`.
 - `/party/<uuid>` party link: joins the group's room, or opens one for the first person
   (`PartyApp.svelte`, `src/lib/play/party.ts`; see "Party links" in `docs/protocol.md`). `#name=Mom`
   suggests a player name.
-- `/rooms/<CODE>` redirects to `/play/<CODE>`; the accounts site links to games in progress this way.
+- `/rooms/<CODE>` is what turn alerts and the accounts site link to. It puts a signed-in player straight
+  back in their seat, and offers a sign-in otherwise (`RoomLinkApp.svelte`).
 - `/rules` plain-language rules for this implementation.
 - `/lab` hidden, unlinked, `noindex` visual lab (see below).
 

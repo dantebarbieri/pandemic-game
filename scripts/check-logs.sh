@@ -34,6 +34,7 @@ for prefix in '' "$base"; do
   head -c 2000000 /dev/zero | get -X POST --data-binary @- "$host$prefix/api/shared/$secret?token=$secret" || true
   get "$host$prefix/shared/$secret?token=$secret$(printf '%09000d' 0)" || true
 done
+get -H 'Host: a b' "$host/play?token=$secret"
 # Requests that are refused before any path is looked up.
 address=${host#http://}
 for request in "GET /shared/$secret?token=$secret HTTP/9.9" "GET /shared/$secret?token=$secret HTTP/1.1" "BAD! /shared/$secret HTTP/1.1"; do
@@ -47,8 +48,8 @@ sleep 1
 logs=$("$@" 2>&1)
 if grep -F "$secret" <<<"$logs" >&2; then fail "the $kind log has private links in it"; fi
 if [ "$kind" = nginx ]; then
-  # Make sure the requests above are what the log shows.
-  for line in 'GET /api/shared/- HTTP/1.1" 50' 'GET /api/rooms/BCDF/ws HTTP/1.1" 50' 'POST /api/shared/- HTTP/1.1" 413'; do
+  # The requests above are in the log, and so is what nginx says about itself.
+  for line in 'start worker process' 'GET /api/shared/- HTTP/1.1" 50' 'GET /api/rooms/BCDF/ws HTTP/1.1" 50' 'POST /api/shared/- HTTP/1.1" 413'; do
     grep -qF "$line" <<<"$logs" || fail "the log has no line with: $line"
   done
 fi

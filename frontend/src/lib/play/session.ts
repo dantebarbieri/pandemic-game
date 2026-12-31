@@ -31,6 +31,17 @@ export function seatKey(token: string | undefined, account: string | undefined):
 	return token ? { token } : { token: '', account };
 }
 
+/** The seat an account holds in a room; the lobby state corrects the slot once connected. */
+export function accountSeat(room: { room_code: string; spectator: boolean }, account: { id: string; name: string }): OnlineSession {
+	return {
+		code: room.room_code,
+		...seatKey(undefined, account.id),
+		role: room.spectator ? 'spectator' : 'player',
+		index: 0,
+		name: account.name
+	};
+}
+
 export interface LocalSave {
 	history: string;
 	names: string[];
@@ -187,6 +198,15 @@ export function rememberedSeat(code?: string, store: StorageLike | null = localS
 	const entries = readRemembered(store).sort((a, b) => b.at - a.at);
 	const hit = code === undefined ? entries[0] : entries.find((e) => e.session.code === code);
 	return hit?.session ?? null;
+}
+
+/** A seat this browser keeps for `code` that was taken with just a name: this tab's own, else the device's. */
+export function anonymousSeat(
+	code: string,
+	tab: StorageLike | null = sessionStore(),
+	device: StorageLike | null = localStore()
+): OnlineSession | null {
+	return [loadSession(code, tab), rememberedSeat(code, device)].find((s) => s && !s.account) ?? null;
 }
 
 /** Seats this browser holds from a party link: this tab's own first, then the newest. */

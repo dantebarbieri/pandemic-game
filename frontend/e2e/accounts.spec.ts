@@ -138,6 +138,85 @@ test.describe('with accounts', () => {
 		expect(room.connections).toBe(0);
 	});
 
+	test.describe('a turn alert opens /rooms/<code>', () => {
+		const ask = (page: Page) => page.getByTestId('room-link');
+
+		/** Leaves a seat in the room that was taken with just a name. */
+		async function keepAnonymousSeat(page: Page) {
+			await page.goto('./rules');
+			const session = { code: 'ABCD', token: 'tok', role: 'player', index: 0, name: 'Nemo' };
+			await page.evaluate(([key, value]) => localStorage.setItem(key, value), [REMEMBERED, JSON.stringify([{ session, at: 1 }])]);
+		}
+
+		test('and a signed-in player is back in the seat, also on a new device', async ({ page }) => {
+			const accounts = await installFakeAccounts(page);
+			accounts.account = ADA;
+			const room = await installFakeRoom(page);
+			await page.goto('./rooms/abcd');
+			await board(page).waitFor();
+			expect(new URL(page.url()).pathname).toBe('/pandemic/play/ABCD');
+			expect(room.hellos).toEqual(['jwt-Ada']);
+		});
+
+		test('and signing in leads back to the seat', async ({ page }) => {
+			const accounts = await installFakeAccounts(page);
+			const room = await installFakeRoom(page);
+			await page.route('**/accounts/login?*', (route) => {
+				accounts.account = ADA;
+				return route.fulfill({ status: 302, headers: { location: new URL(route.request().url()).searchParams.get('return_to')! } });
+			});
+			await page.goto('./rooms/ABCD');
+			await ask(page).getByRole('link', { name: 'Sign in' }).click();
+			await board(page).waitFor();
+			expect(room.hellos).toEqual(['jwt-Ada']);
+		});
+
+		test('and a seat taken with just a name is given up only when asked', async ({ page }) => {
+			const accounts = await installFakeAccounts(page);
+			accounts.account = ADA;
+			const room = await installFakeRoom(page);
+			await keepAnonymousSeat(page);
+			await page.goto('./rooms/ABCD');
+			await expect(ask(page).getByRole('button', { name: "Use my account's seat" })).toBeVisible();
+			expect(room.connections).toBe(0);
+			expect(await remembered(page)).toContain('"token":"tok"');
+			await ask(page).getByRole('button', { name: 'Continue as Nemo' }).click();
+			await board(page).waitFor();
+			expect(room.hellos).toEqual([]);
+			expect(await remembered(page)).toContain('"token":"tok"');
+
+			// The same tab now plays that seat, and is still asked.
+			await page.goto('./rooms/ABCD');
+			await ask(page).getByRole('button', { name: "Use my account's seat" }).click();
+			await board(page).waitFor();
+			expect(room.hellos).toEqual(['jwt-Ada']);
+			expect(await remembered(page)).toContain(ADA.id);
+		});
+
+		test('and an account without a seat gets the room page', async ({ page }) => {
+			const accounts = await installFakeAccounts(page);
+			accounts.account = ADA;
+			accounts.seated = false;
+			const room = await installFakeRoom(page);
+			await page.goto('./rooms/ABCD');
+			await expect(page.getByLabel('Room code')).toHaveValue('ABCD');
+			expect(room.connections).toBe(0);
+		});
+
+		test('and the seat opens by itself after an outage', async ({ page, browserErrors }) => {
+			const accounts = await installFakeAccounts(page);
+			accounts.account = ADA;
+			accounts.up = false;
+			await installFakeRoom(page);
+			await page.goto('./rooms/ABCD');
+			await expect(ask(page).getByRole('alert')).toBeVisible();
+			await expect(ask(page).getByRole('button', { name: 'Try again' })).toBeVisible();
+			accounts.up = true;
+			await board(page).waitFor();
+			browserErrors.splice(0, browserErrors.length, ...browserErrors.filter((error) => !error.includes('503')));
+		});
+	});
+
 	test('a party link keeps the seat of an account, or joins by name instead', async ({ page }) => {
 		await installFakeAccounts(page);
 		await installFakeRoom(page);
