@@ -378,22 +378,27 @@ to anyone else: signing in afterwards would not help them.
 
 ### Shared replays
 
-A person who played a finished online game with an account (guests too) can turn it into a link
+A person who played a game with an account (guests too) can turn it into a link
 anyone can open, `/pandemic/shared/<token>`. The rules, answers and headers are the contract in
 [`replay-links.md`](https://github.com/dantebarbieri/game-accounts/blob/main/docs/replay-links.md)
 of `game-accounts`. The links are in the `replay_shares` table of `game.db`, which
 `game_accounts::Store::connect` creates and older versions ignore.
 
-Only games played to a win or a loss in an online room can be shared. A game ended early has no
-decks to reveal, and one played on a single device (code `LOCAL`) belongs to that device, so both
-answer 404 like a missing game.
+Every game that is over and has a stored replay can be shared; anything else answers 404 like a
+missing game. Two kinds publish less:
+
+- A game ended early (`revealed: false`) keeps its draw piles hidden, as stored. Its copy also
+  leaves out both `seed`s and the order chosen for a Forecast, which would give them away.
+- A game played on a single device (code `LOCAL`) was sent by a browser. No name of a person in it
+  was checked, so even the sharer is "Player 1", and a bot keeps its name only if it is one of ours
+  (`bot_names.rs`). The rest of its text was written by the engine when it replayed the game.
 
 `pandemic-server/src/shared.rs` builds the public copy each time the link is opened. It has the
 shape of a replay bundle plus `shared_by`, the seat of whoever made the link. The stored bundle is
 read into types and taken apart field by field, so a new field does not compile there until
 someone decides whether to publish it. Who sat where comes from the stored room, not from the
-bundle. The sharer and the bots keep their names, everyone else is "Player 2" and so on (also when
-a bot stood in for them), and the seats' `account_id` is dropped. The rest of a bundle never holds
+bundle. Otherwise the sharer and the bots keep their names, everyone else is "Player 2" and so on
+(also when a bot stood in for them), and the seats' `account_id` is dropped. The rest of a bundle never holds
 a name: the engine knows seats by number and role.
 
 `POST` and `DELETE` are limited to 120 and the public `GET` to 300 per client address in ten

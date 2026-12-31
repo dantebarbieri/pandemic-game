@@ -47,6 +47,8 @@
 	let bundle = $state.raw<ReplayBundle | null>(null);
 	/** The server's reference to the bundle on screen, if it came from there. */
 	let shownRef = $state<string | null>(null);
+	/** Whether the game is over even if nobody won or lost: the server only keeps replays of those. */
+	const ended = $derived(!!given || !!shownRef);
 	let step = $state(0);
 	let error = $state<string | null>(null);
 	let loading = $state(false);
@@ -250,10 +252,10 @@
 	{@render intro?.()}
 	<section class="panel controls" aria-label="Replay controls">
 		<div class="top">
-			<strong data-testid="replay-outcome">{outcomeText(b.header.outcome)}</strong>
+			<strong data-testid="replay-outcome">{ended && !b.header.outcome ? 'Ended early' : outcomeText(b.header.outcome)}</strong>
 			<span class="muted small">
 				{b.header.config.difficulty} · {b.header.seats.length} players · engine {b.engine_build}
-				{#if !b.revealed}· deck order hidden until the game ends{/if}
+				{#if !b.revealed}· {ended ? 'draw piles hidden' : 'deck order hidden until the game ends'}{/if}
 			</span>
 			{#if simulated}
 				<span class="muted small" data-testid="replay-sim-seed">

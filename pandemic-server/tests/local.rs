@@ -209,13 +209,10 @@ async fn a_finished_game_is_stored_once_and_reported_with_its_bot() {
     let other = token(&env.fake, Uuid::new_v4(), false);
     assert_eq!(env.replay(&id.to_string(), Some(&other)).await, 404);
 
-    // It was played on one device only, so nobody can share it.
+    // Nor can anyone else share it.
     let link = env.server.url(&format!("/replays/{id}/share"));
-    for method in [reqwest::Method::GET, reqwest::Method::POST] {
-        let req = env.server.http().request(method, &link);
-        let status = req.bearer_auth(&bearer).send().await.unwrap().status();
-        assert_eq!(status, 404);
-    }
+    let req = env.server.http().post(&link).bearer_auth(&other);
+    assert_eq!(req.send().await.unwrap().status(), 404);
 
     let (status, reply) = env.submit(Some(&bearer), &body).await;
     assert_eq!(status, 200);
@@ -340,4 +337,69 @@ async fn one_person_playing_several_roles_is_recorded() {
     assert_eq!(env.replay(&id.to_string(), Some(&bearer)).await, 200);
     let other = token(&env.fake, Uuid::new_v4(), false);
     assert_eq!(env.replay(&id.to_string(), Some(&other)).await, 404);
+}
+
+/// The browser wrote everything in a submission, so none of its text may
+/// reach the public copy.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_device_game_has_no_text_from_the_browser() {
+    let env = env().await;
+    let ada = Uuid::new_v4();
+    let bearer = token(&env.fake, ada, false);
+    let game_id = Uuid::new_v4();
+    let mut body = submission(&finished_game(4, 21), game_id);
+    body["engine_build"] = json!("EVIL build");
+    body["note"] = json!("EVIL note");
+    body["record"]["label"] = json!("EVIL label");
+    body["record"]["seats"] = json!([
+        { "name": "EVIL <b>Ann</b>", "bot": null, "bot_strategy": "EVIL" },
+        { "name": "EVIL Ben", "bot": null, "account_id": "EVIL" },
+        { "name": "EVIL bot", "bot": "heuristic", "note": "EVIL" },
+        { "name": "Mia", "bot": "planner" },
+    ]);
+    body["record"]["history"]["config"]["name"] = json!("EVIL");
+    for action in body["record"]["history"]["actions"].as_array_mut().unwrap() {
+        action["label"] = json!("EVIL");
+        action["annotation"] = json!({ "candidates": [], "note": "EVIL" });
+        action["action"]["note"] = json!("EVIL");
+    }
+    let (status, reply) = env.submit(Some(&bearer), &body).await;
+    assert_eq!(status, 200, "{reply}");
+    let id = local_ref(ada, &game_id.to_string());
+
+    let link = env.server.url(&format!("/replays/{id}/share"));
+    let req = env.server.http().post(&link).bearer_auth(&bearer);
+    let state: Value = req.send().await.unwrap().json().await.unwrap();
+    let url = env.server.url(state["url"].as_str().unwrap());
+    let shared = env.server.http().get(&url).send().await.unwrap();
+    assert_eq!(shared.status(), 200);
+    let text = shared.text().await.unwrap();
+    for secret in [
+        "EVIL",
+        "LOCAL",
+        "account",
+        &ada.to_string(),
+        &id.to_string(),
+        &game_id.to_string(),
+        &Uuid::from_u128(BOT_ACCOUNT).to_string(),
+    ] {
+        assert!(!text.contains(secret), "{secret} is in the public copy");
+    }
+    let copy: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(copy["revealed"], true);
+    let seats = copy["header"]["seats"].as_array().unwrap();
+    let names: Vec<_> = seats.iter().map(|s| &s["display_name"]).collect();
+    assert_eq!(names, ["Player 1", "Player 2", "Heuristic bot", "Mia"]);
+    assert_eq!(seats[2]["bot_strategy"], "heuristic");
+    assert_eq!(seats[3]["bot_strategy"], "planner");
+
+    // An unknown strategy never gets as far as being stored.
+    body["client_game_id"] = json!(Uuid::new_v4());
+    body["record"]["seats"][2]["bot"] = json!("EVIL");
+    assert_eq!(env.submit(Some(&bearer), &body).await.0, 422);
+
+    let req = env.server.http().delete(&link).bearer_auth(&bearer);
+    assert_eq!(req.send().await.unwrap().status(), 200);
+    let gone = env.server.http().get(&url).send().await.unwrap();
+    assert_eq!(gone.status(), 404);
 }

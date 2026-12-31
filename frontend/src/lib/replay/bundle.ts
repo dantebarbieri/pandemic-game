@@ -55,8 +55,11 @@ export interface ReplayBundle {
 	game: string;
 	rules_rev: number;
 	engine_build: string;
-	/** Decimal string (a u64 does not fit a JS number). */
-	seed: string;
+	/**
+	 * Decimal string (a u64 does not fit a JS number). Missing from the public copy of a game that
+	 * ended early: it would give away the draw piles.
+	 */
+	seed?: string;
 	/** Whether deck orders are included (only once the game is over). */
 	revealed: boolean;
 	header: { seats: ReplaySeat[]; config: GameConfig; outcome: Outcome | null };

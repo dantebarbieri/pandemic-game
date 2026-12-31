@@ -44,8 +44,14 @@
 		<section class="panel about">
 			<h1>A game shared by {by}</h1>
 			<p>
-				Press Play to watch it, or go one step at a time. Every hand and both draw piles are open. Names of
-				other people are hidden.
+				Press Play to watch it, or go one step at a time.
+				{#if replay.revealed}
+					Every hand and both draw piles are open.
+				{:else}
+					The game ended early, before anyone won or lost. Every hand is open, but the draw piles stay
+					hidden.
+				{/if}
+				Names of other people are hidden.
 			</p>
 			<p class="muted small">For programs: {@render data()}.</p>
 		</section>

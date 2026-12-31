@@ -648,7 +648,7 @@ async fn players_share_a_replay_with_links_of_their_own() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_game_ended_early_is_not_shared() {
+async fn a_game_ended_early_is_shared_with_its_draw_piles_hidden() {
     let dir = tempfile::tempdir().unwrap();
     let env = env_on(dir.path()).await;
     let bearer = token(&env.fake, Uuid::new_v4(), false);
@@ -661,10 +661,23 @@ async fn a_game_ended_early_is_not_shared() {
     room.lock().await.return_to_lobby(&host).unwrap();
     env.store.barrier().await;
     assert_eq!(env.replay(id, Some(&bearer)).await, 200);
-    let path = format!("/replays/{id}/share");
-    for method in ["GET", "POST", "DELETE"] {
-        assert_eq!(ask(&env, method, &path, Some(&bearer)).await.0, 404);
+    let link = share(&env, "POST", id, &bearer).await.unwrap();
+    let (status, _, text) = ask(&env, "GET", &link, None).await;
+    assert_eq!(status, 200);
+    let body: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(body["revealed"], false);
+    assert_eq!(body["header"]["outcome"], Value::Null);
+    assert_eq!(body["header"]["seats"][0]["display_name"], "Host");
+    for step in body["steps"].as_array().unwrap() {
+        assert_eq!(step["view_after"]["player_deck"], json!([]));
+        assert_eq!(step["view_after"]["infection_deck"], json!([]));
     }
+    // The seed would give the draw piles away.
+    for secret in ["\"seed\"", "Anon", "account"] {
+        assert!(!text.contains(secret), "{secret} is in the public copy");
+    }
+    assert_eq!(share(&env, "DELETE", id, &bearer).await, None);
+    assert_eq!(ask(&env, "GET", &link, None).await.0, 404);
 }
 
 #[tokio::test(flavor = "multi_thread")]

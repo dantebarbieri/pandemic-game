@@ -210,41 +210,48 @@ fn share_failed(e: impl std::fmt::Display) -> Response {
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
-/// A finished online game as it is stored.
-struct FinishedGame {
+/// A game that is over, as it is stored.
+struct EndedGame {
     bundle: Vec<u8>,
     room: room::RoomSnapshot,
+    on_device: bool,
 }
 
-async fn finished_game(state: &AppState, id: Uuid) -> Result<Option<FinishedGame>, Response> {
+async fn ended_game(state: &AppState, id: Uuid) -> Result<Option<EndedGame>, Response> {
     let Some(store) = state.lobby.store.clone() else {
         return Ok(None);
     };
-    let found = tokio::task::spawn_blocking(move || store.finished_replay(id))
+    let found = tokio::task::spawn_blocking(move || store.ended_replay(id))
         .await
         .map_err(share_failed)?
         .map_err(share_failed)?;
-    Ok(found.and_then(|(bundle, room)| {
+    Ok(found.and_then(|((bundle, room), on_device)| {
         let room = serde_json::from_str(&room?).ok()?;
-        Some(FinishedGame { bundle, room })
+        Some(EndedGame {
+            bundle,
+            room,
+            on_device,
+        })
     }))
 }
 
 /// The public copy, or `None` if this version cannot make one.
 async fn public_copy(
-    game: FinishedGame,
+    game: EndedGame,
     sharer: Uuid,
 ) -> Result<Option<shared::PublicReplay>, Response> {
-    tokio::task::spawn_blocking(move || shared::build(&game.bundle, &game.room, sharer))
-        .await
-        .map_err(share_failed)
+    tokio::task::spawn_blocking(move || {
+        shared::build(&game.bundle, &game.room, game.on_device, sharer)
+    })
+    .await
+    .map_err(share_failed)
 }
 
-/// Someone who played in a finished online game with an account, and may
+/// Someone who played in a game that is over with an account, and may
 /// share it.
 struct Participant {
     accounts: Arc<accounts::Accounts>,
-    game: FinishedGame,
+    game: EndedGame,
     local_ref: Uuid,
     account: Uuid,
 }
@@ -264,7 +271,7 @@ async fn participant(
     let accounts = state.lobby.services.accounts.clone();
     let accounts = accounts.ok_or_else(no_replay)?;
     let local_ref = Uuid::try_parse(local_ref).map_err(|_| no_replay())?;
-    let game = finished_game(state, local_ref).await?;
+    let game = ended_game(state, local_ref).await?;
     let game = game
         .filter(|g| seated_accounts(&g.room).contains(&account.to_string()))
         .ok_or_else(no_replay)?;
@@ -392,7 +399,7 @@ async fn find_shared(
     let accounts = accounts.ok_or_else(stopped)?;
     let share = accounts.client.shared_replay(token).await;
     let share = share.map_err(share_failed)?.ok_or_else(stopped)?;
-    let game = finished_game(state, share.local_ref).await?;
+    let game = ended_game(state, share.local_ref).await?;
     let copy = public_copy(game.ok_or_else(stopped)?, share.account_id).await?;
     copy.map(Json).ok_or_else(|| {
         (

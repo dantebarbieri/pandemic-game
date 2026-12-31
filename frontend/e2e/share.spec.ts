@@ -11,7 +11,8 @@ interface Finished {
 }
 
 /** A game Robin just finished with Benedict and a bot. */
-const playGame = async (page: Page) => (await (await page.request.post('./api/test/game')).json()) as Finished;
+const playGame = async (page: Page, early = false) =>
+	(await (await page.request.post(`./api/test/game?early=${early}`)).json()) as Finished;
 
 async function signIn(page: Page, game: Finished): Promise<FakeAccounts> {
 	const accounts = await installAccountsService(page);
@@ -162,6 +163,21 @@ test("a deleted account's links stop working", async ({ page }) => {
 	await expect(dialog(page).getByRole('alert')).toContainText('Sign in again to share this game');
 	await page.keyboard.press('Escape');
 	await expect(shareButton(page)).toHaveCount(0);
+});
+
+test('a game that ended early says so and keeps its draw piles hidden', async ({ page }) => {
+	const game = await playGame(page, true);
+	await signIn(page, game);
+	await page.goto(`./replay/${game.id}`);
+	const url = await makeLink(page);
+	await page.goto(url);
+	await expect(heading(page, 'A game shared by Robin')).toBeVisible();
+	await expect(page.locator('.about')).toContainText('The game ended early');
+	await expect(page.locator('.about')).toContainText('the draw piles stay hidden');
+	await expect(page.getByText('both draw piles are open')).toHaveCount(0);
+	await expect(page.getByTestId('replay-outcome')).toHaveText('Ended early');
+	await page.getByRole('button', { name: 'Last step' }).click();
+	await expect(page.getByText('Decks (top first)')).toHaveCount(0);
 });
 
 test('a replay from another version and a busy server are explained', async ({ page }) => {

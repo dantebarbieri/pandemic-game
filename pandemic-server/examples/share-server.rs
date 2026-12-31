@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::routing::post;
 use axum::{Json, Router};
 use game_accounts::client::unix_now;
@@ -20,6 +20,7 @@ use pandemic_server::lobby::Lobby;
 use pandemic_server::room::{Identity, Services, Timings};
 use pandemic_server::store::Store;
 use pandemic_server::{AppState, AppStateInner, bots, build_app, with_client_address};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -30,8 +31,15 @@ struct Table {
     fake: Arc<FakeAccounts>,
 }
 
+#[derive(Deserialize)]
+struct Asked {
+    /// Stop after a few moves, the way a host returns to the lobby.
+    #[serde(default)]
+    early: bool,
+}
+
 /// Robin with an account, Benedict without one, and a bot.
-async fn finished_game(State(table): State<Arc<Table>>) -> Json<Value> {
+async fn finished_game(State(table): State<Arc<Table>>, Query(asked): Query<Asked>) -> Json<Value> {
     let now = unix_now();
     let robin = Uuid::new_v4();
     let token = table.fake.issuer.issue(&AccessClaims {
@@ -66,6 +74,10 @@ async fn finished_game(State(table): State<Arc<Table>>) -> Json<Value> {
         let mut room = shared.lock().await;
         let game = room.game.as_ref().unwrap();
         if game.state().outcome.is_some() {
+            break;
+        }
+        if asked.early && game.revision() > 12 {
+            room.return_to_lobby(host.as_str()).unwrap();
             break;
         }
         let people = [true, true, false];
