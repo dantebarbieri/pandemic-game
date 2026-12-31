@@ -33,6 +33,8 @@
 	let open = $state(false);
 	/** Opened by a click, tap or key, so it stays when the mouse leaves. */
 	let pinned = false;
+	/** Closed under the mouse: it has to leave and come back to open it again. */
+	let dismissed = false;
 	let leaving: ReturnType<typeof setTimeout> | undefined;
 	let anchor = { x: 0, y: 0 };
 
@@ -50,6 +52,7 @@
 
 	function close() {
 		clearTimeout(leaving);
+		dismissed = open;
 		open = false;
 		if (closeOpen === close) closeOpen = null;
 	}
@@ -61,9 +64,13 @@
 	}
 
 	function onpointerenter(e: PointerEvent) {
-		if (e.pointerType !== 'mouse') return;
-		clearTimeout(leaving);
-		if (!open) show(false);
+		dismissed = false;
+		if (e.pointerType === 'mouse') clearTimeout(leaving);
+	}
+
+	// Not on enter, which also fires when the page changes under a mouse that is not in use.
+	function onpointermove(e: PointerEvent) {
+		if (e.pointerType === 'mouse' && !open && !dismissed) show(false);
 	}
 
 	function onpointerleave(e: PointerEvent) {
@@ -120,7 +127,7 @@
 {#if plain}
 	<span class="pill">Bot</span>
 {:else}
-	<span class="bot-badge" bind:this={root} {onpointerenter} {onpointerleave} role="presentation">
+	<span class="bot-badge" bind:this={root} {onpointerenter} {onpointermove} {onpointerleave} role="presentation">
 		<button
 			type="button"
 			bind:this={button}

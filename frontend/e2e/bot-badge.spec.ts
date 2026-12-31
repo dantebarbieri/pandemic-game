@@ -40,6 +40,7 @@ test('the mouse opens the bubble on hover and a click keeps it open', async ({ p
 	await expect(bubble(page)).toContainText('Planner bot');
 	await leo.click();
 	await leo.click();
+	await page.waitForTimeout(300);
 	await expect(bubble(page)).toHaveCount(0);
 });
 
@@ -60,6 +61,18 @@ test('a tap opens the bubble; tapping again, elsewhere or scrolling closes it', 
 	await leo.tap();
 	await expect(bubble(page)).toBeVisible();
 	await page.evaluate(() => window.scrollBy(0, 60));
+	await expect(bubble(page)).toHaveCount(0);
+});
+
+test('a mouse that rests on the badge does not undo a tap', async ({ page, isMobile }) => {
+	test.skip(!isMobile, 'needs touch');
+	const { mia } = await setupWithTwoBots(page);
+	await mia.hover();
+	await expect(bubble(page)).toBeVisible();
+	await mia.tap();
+	await expect(bubble(page)).toBeVisible();
+	await mia.tap();
+	await page.waitForTimeout(400);
 	await expect(bubble(page)).toHaveCount(0);
 });
 
