@@ -8,6 +8,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::{Client, TestServer};
 use game_accounts::client::unix_now;
 use game_accounts::fake::FakeAccounts;
@@ -412,6 +414,69 @@ async fn an_accounts_seat_opens_only_for_that_account() {
     let (_, welcome) = env.hello(&code, &ada).await;
     assert_eq!(welcome["type"], "Welcome");
     assert_eq!(welcome["player_index"], 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_account_that_cannot_be_checked_is_asked_to_try_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_on(dir.path(), false, Arc::default()).await;
+    let ada = token(&env.fake, Uuid::new_v4(), Uuid::new_v4(), false);
+    let room: Value = env
+        .post_as("/rooms", Some(&ada), json!({}))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let code = room["room_code"].as_str().unwrap().to_string();
+    // Signed with a key the server has not heard of yet.
+    let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"EdDSA","kid":"new-key"}"#);
+    let new_key = format!("{header}.{}", ada.split_once('.').unwrap().1);
+
+    let unchecked = async |bearer: &str| {
+        for path in [
+            "/rooms".to_string(),
+            format!("/rooms/{code}/join"),
+            format!("/rooms/{code}/spectate"),
+            format!("/party/{}", Uuid::new_v4()),
+            "/history/local".to_string(),
+        ] {
+            let resp = env.post_as(&path, Some(bearer), json!({})).await;
+            assert_eq!(resp.status(), 503, "{path}");
+            assert_eq!(resp.headers()["retry-after"], "2", "{path}");
+        }
+        for path in ["/me/rooms", "/replays/missing"] {
+            let url = env.server.url(path);
+            let resp = env.server.http().get(url).bearer_auth(bearer).send();
+            assert_eq!(resp.await.unwrap().status(), 503, "{path}");
+        }
+        let url = env.server.ws_url(&code, "");
+        let mut ws = Client::connect(url.split('?').next().unwrap()).await;
+        ws.send(json!({ "type": "Hello", "token": bearer })).await;
+        assert_eq!(ws.close_code().await, Some(1013));
+    };
+    unchecked(&new_key).await;
+    env.accounts.client.verifier().require_snapshot().unwrap();
+    unchecked(&ada).await;
+    env.server.create_room("Ann").await;
+
+    // The seat was kept, and opens once accounts is back.
+    let mut state = env.accounts.client.verifier().state().unwrap();
+    state.needs_snapshot = false;
+    let snapshot = game_accounts::EventEnvelope {
+        seq: state.seq.unwrap_or(0),
+        event: AccountsEvent::Snapshot {
+            revoked_sids: vec![],
+            suspended_accounts: vec![],
+            keys: state.jwks,
+        },
+    };
+    env.accounts
+        .client
+        .verifier()
+        .apply_event(&snapshot, unix_now())
+        .unwrap();
+    let (_, welcome) = env.hello(&code, &ada).await;
+    assert_eq!(welcome["type"], "Welcome");
 }
 
 #[tokio::test(flavor = "multi_thread")]

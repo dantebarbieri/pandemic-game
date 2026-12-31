@@ -29,6 +29,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::history::{self, Ending, SeatInfo};
+use crate::lobby::LobbyError;
 use crate::room::{RoomSnapshot, SeatSnapshot};
 use crate::store::{self, LocalGame, LocalStored};
 use crate::{AppState, caller};
@@ -127,6 +128,7 @@ fn parse_time(s: &str) -> Option<i64> {
 pub async fn submit(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
     let player = match caller(&state, &headers) {
         Ok(Some(player)) => player,
+        Err(e @ LobbyError::Unchecked) => return e.into_response(),
         _ => return StatusCode::UNAUTHORIZED.into_response(),
     };
     if player.guest {

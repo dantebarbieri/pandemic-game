@@ -102,6 +102,20 @@ export class ApiError extends Error {
 	}
 }
 
+/** Longest `Retry-After` worth waiting for with a request open, and how often. */
+const SHORT_WAIT_S = 2;
+const MAX_WAITS = 10;
+
+/** `fetch`, repeated while the server asks for a short wait (503): it has done nothing yet. */
+export async function patientFetch(url: string, init: RequestInit, send: typeof fetch = fetch): Promise<Response> {
+	for (let waits = 0; ; waits++) {
+		const res = await send(url, init);
+		const seconds = res.status === 503 ? Number(res.headers.get('retry-after')) : 0;
+		if (!(seconds > 0 && seconds <= SHORT_WAIT_S) || waits === MAX_WAITS) return res;
+		await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+	}
+}
+
 async function rpc<T>(
 	method: 'GET' | 'POST',
 	path: string,
@@ -114,7 +128,7 @@ async function rpc<T>(
 	if (body !== undefined) headers['content-type'] = 'application/json';
 	if (auth) headers.authorization = `Bearer ${auth}`;
 	try {
-		res = await fetch(`${base}${path}`, {
+		res = await patientFetch(`${base}${path}`, {
 			method,
 			headers,
 			body: body !== undefined ? JSON.stringify(body) : undefined

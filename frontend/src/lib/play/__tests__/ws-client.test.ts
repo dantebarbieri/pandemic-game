@@ -92,6 +92,22 @@ describe("opening an account's seat", () => {
 		client.dispose();
 	});
 
+	it('tries again when the server cannot check the account', async () => {
+		vi.useFakeTimers();
+		hello.mockResolvedValue('jwt');
+		const client = connect();
+		await vi.advanceTimersByTimeAsync(0);
+		sockets[0].onclose?.({ code: 1013 });
+		await vi.advanceTimersByTimeAsync(2000);
+		sockets[1].onclose?.({ code: 1013 });
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(sockets.length).toBeGreaterThan(2);
+		expect(hello).not.toHaveBeenCalledWith(true);
+		expect(onSignIn).not.toHaveBeenCalled();
+		client.dispose();
+		vi.useRealTimers();
+	});
+
 	it('is remembered with the seat', () => {
 		const seat = { code: 'ABCD', token: '', account: 'ada', role: 'player', index: 0, name: 'Ada' };
 		expect(parseSession(JSON.stringify(seat))).toEqual(seat);

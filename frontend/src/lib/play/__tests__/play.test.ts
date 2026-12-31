@@ -147,6 +147,30 @@ describe('accounts on the REST client', () => {
 		expect(JSON.parse(String(calls[0].init.body))).toEqual({ player_name: 'Ada', rated: true });
 	});
 
+	it('waits while the server cannot check the account, but not for long', async () => {
+		vi.useFakeTimers();
+		let busy = 2;
+		let after = '2';
+		const send = vi.fn(async () =>
+			busy-- > 0 ? new Response('wait', { status: 503, headers: { 'retry-after': after } }) : Response.json([])
+		);
+		vi.stubGlobal('fetch', send);
+		const rooms = myRooms('jwt', 'http://x');
+		await vi.advanceTimersByTimeAsync(4000);
+		expect(await rooms).toEqual([]);
+		expect(send).toHaveBeenCalledTimes(3);
+
+		busy = Infinity;
+		const failing = expect(myRooms('jwt', 'http://x')).rejects.toMatchObject({ status: 503, message: 'wait' });
+		await vi.advanceTimersByTimeAsync(20_000);
+		await failing;
+		after = '60';
+		send.mockClear();
+		await expect(myRooms('jwt', 'http://x')).rejects.toMatchObject({ status: 503 });
+		expect(send).toHaveBeenCalledOnce();
+		vi.useRealTimers();
+	});
+
 	it('lists the account rooms', async () => {
 		const calls = stubFetch([{ room_code: 'WXYZ', phase: 'playing', spectator: false, rated: true }]);
 		const rooms = await myRooms('jwt', 'http://x');

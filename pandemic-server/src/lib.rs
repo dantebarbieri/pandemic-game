@@ -104,18 +104,20 @@ pub async fn resume_games(state: &AppState) -> usize {
 /// A finished game's replay bundle (design doc §8.6). Games still in play are
 /// not found, so a bundle can never leak the decks of a live game. A game
 /// with a signed-in person in a seat is only shown to those people (a game
-/// token for one of them); anyone else gets the same 404 as a missing game.
+/// token for one of them); anyone else gets the same 404 as a missing game,
+/// or for both the same 503 while their token cannot be checked.
 async fn get_replay(
     State(state): State<AppState>,
     Path(local_ref): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    let not_found = || {
-        (
+    let not_found = || match caller(&state, &headers) {
+        Err(e @ LobbyError::Unchecked) => e.into_response(),
+        _ => (
             StatusCode::NOT_FOUND,
             "No finished game with that reference",
         )
-            .into_response()
+            .into_response(),
     };
     // The seated people's accounts come from the room, never from the
     // bundle: `None` (unknown seats) is never served.
@@ -207,7 +209,10 @@ pub(crate) fn caller(
     accounts
         .verify(token)
         .map(Some)
-        .map_err(|_| LobbyError::Unauthorized)
+        .map_err(|e| match accounts::cannot_check(&e) {
+            true => LobbyError::Unchecked,
+            false => LobbyError::Unauthorized,
+        })
 }
 
 /// The seat's room token, for an anonymous seat only: an account's seat is

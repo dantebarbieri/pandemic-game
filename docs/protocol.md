@@ -107,6 +107,9 @@ Without accounts configured, none of this exists: `meta` has no `accounts`, `/me
   then behaves as a token socket for the account's seat, or sends `Kicked` when the account
   holds no seat in the room. A bad `Hello`, or the account's session being revoked later,
   sends `Error{Unauthorized}` (on a bad `Hello`) and closes with code **4401**; sign in again.
+- While the server has lost touch with accounts it cannot check a token, which says nothing about
+  the player. REST then answers **503** with `Retry-After: 2`, and a `Hello` closes with code
+  **1013**. The seat is kept; try again.
 - During a deploy the server may hold writes for at most 120 s (see Operational behavior):
   REST writes get **503** with `Retry-After`, and socket messages get
   `Error{ code: "paused", retry_after_ms }`. Nothing was applied; resend after the delay.
