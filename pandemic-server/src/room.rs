@@ -16,6 +16,7 @@ use tokio::sync::{Mutex, mpsc};
 use uuid::Uuid;
 
 use crate::accounts::{self, Accounts};
+use crate::bot_names;
 use crate::history;
 pub use crate::messages::RoomPhase;
 use crate::messages::{LobbyPlayer, LobbySpectator, RoomLobbyState, ServerMessage};
@@ -643,6 +644,28 @@ impl Room {
             .any(|(_, m)| m.name.to_lowercase() == name.to_lowercase())
     }
 
+    /// Make sure `name` is free for a person who is joining. In the lobby a bot
+    /// that has it takes another name; once a game starts, bots keep theirs.
+    fn claim_name(&mut self, name: &str) -> Result<(), String> {
+        if self.phase == RoomPhase::Lobby {
+            let bot = self.slots.iter().position(|m| {
+                m.as_ref().is_some_and(|m| {
+                    m.is_bot_seat() && m.name.to_lowercase() == name.to_lowercase()
+                })
+            });
+            if let Some(slot) = bot {
+                let other = bot_names::pick(|name| self.name_taken(name));
+                if let Some(m) = &mut self.slots[slot] {
+                    m.name = other;
+                }
+            }
+        }
+        if self.name_taken(name) {
+            return Err("That name is already taken in this room".to_string());
+        }
+        Ok(())
+    }
+
     fn pid_of_slot(&self, slot: usize) -> Option<PlayerId> {
         self.game_slots.iter().position(|s| *s == slot)
     }
@@ -674,14 +697,12 @@ impl Room {
         if self.rated {
             Self::require_full(identity)?;
         }
-        if self.name_taken(&name) {
-            return Err("That name is already taken in this room".to_string());
-        }
         let slot = self
             .slots
             .iter()
             .position(Option::is_none)
             .ok_or_else(|| "Room is full".to_string())?;
+        self.claim_name(&name)?;
         let mut member = Member::new(name.clone(), token);
         member.account_id = identity.map(|i| i.account_id);
         member.guest = identity.is_some_and(|i| i.guest);
@@ -712,12 +733,10 @@ impl Room {
         token: SessionToken,
         identity: Option<Identity>,
     ) -> Result<usize, String> {
-        if self.name_taken(&name) {
-            return Err("That name is already taken in this room".to_string());
-        }
         if self.spectators.len() >= MAX_SPECTATORS {
             return Err("Too many spectators".to_string());
         }
+        self.claim_name(&name)?;
         let mut member = Member::new(name, token);
         member.account_id = identity.map(|i| i.account_id);
         self.spectators.push(member);
@@ -1181,16 +1200,7 @@ impl Room {
                 .position(Option::is_none)
                 .ok_or_else(|| RoomError::new("RoomFull", "All slots are taken"))?,
         };
-        let base = strategy
-            .account_name()
-            .unwrap_or(strategy.label())
-            .to_string();
-        let mut name = base.clone();
-        let mut n = 2;
-        while self.name_taken(&name) {
-            name = format!("{base} {n}");
-            n += 1;
-        }
+        let name = bot_names::pick(|name| self.name_taken(name));
         self.slots[slot] = Some(Member::new_bot(name, strategy));
         // Humans vs the game only: a bot teammate makes the room casual.
         self.rated = false;
@@ -1951,6 +1961,55 @@ mod tests {
                 .is_err()
         );
         assert!(room.join_player("Bob".into(), SessionToken::new()).is_ok());
+    }
+
+    fn names(room: &Room) -> Vec<String> {
+        room.slots
+            .iter()
+            .flatten()
+            .map(|m| m.name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn bots_get_distinct_names_that_avoid_the_people_in_the_room() {
+        let (mut room, tokens) = room_with(&["mia"], Timings::default());
+        room.add_spectator("ZOE".into(), SessionToken::new())
+            .unwrap();
+        for _ in 0..3 {
+            room.add_bot(&tokens[0], None, Some("heuristic")).unwrap();
+        }
+        assert_eq!(names(&room), ["mia", "Leo", "Max", "Eva"]);
+        let bots: Vec<_> = room.slots[1..4].iter().flatten().map(|m| m.bot).collect();
+        assert_eq!(bots, [Some(Strategy::Heuristic); 3]);
+    }
+
+    #[test]
+    fn a_bot_yields_its_name_in_the_lobby_and_keeps_it_during_a_game() {
+        let (mut room, tokens) = room_with(&["Host"], Timings::default());
+        room.add_bot(&tokens[0], None, None).unwrap();
+        room.add_bot(&tokens[0], None, None).unwrap();
+        room.join_player("MIA".into(), SessionToken::new()).unwrap();
+        assert_eq!(names(&room), ["Host", "Zoe", "Leo", "MIA"]);
+        room.add_spectator("leo".into(), SessionToken::new())
+            .unwrap();
+        assert_eq!(names(&room), ["Host", "Zoe", "Max", "MIA"]);
+
+        room.start_game(&tokens[0]).unwrap();
+        assert!(
+            room.add_spectator("zoe".into(), SessionToken::new())
+                .is_err()
+        );
+        room.return_to_lobby(&tokens[0]).unwrap();
+        assert_eq!(names(&room), ["Host", "Zoe", "Max", "MIA"]);
+    }
+
+    #[test]
+    fn a_refused_join_leaves_the_bots_alone() {
+        let (mut room, tokens) = room_with(&["A", "B", "C", "D", "E"], Timings::default());
+        room.add_bot(&tokens[0], None, None).unwrap();
+        assert!(room.join_player("Mia".into(), SessionToken::new()).is_err());
+        assert_eq!(names(&room)[5], "Mia");
     }
 
     #[test]

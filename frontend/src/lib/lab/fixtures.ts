@@ -10,14 +10,15 @@ export const LAB_LOBBY_SESSION: OnlineSession = {
 	name: 'Ada'
 };
 
-/** A room in the lobby phase: three of six seats taken (one offline), one spectator. */
+/** A room in the lobby phase: four of six seats taken (one offline, one bot), one spectator. */
 export const LAB_LOBBY: RoomLobbyState = {
 	room_code: 'QXRT',
 	phase: 'lobby',
 	players: [
 		{ slot: 0, player_id: null, name: 'Ada', connected: true, disconnect_secs: null },
 		{ slot: 1, player_id: null, name: 'Ben', connected: true, disconnect_secs: null },
-		{ slot: 3, player_id: null, name: 'Chen', connected: false, disconnect_secs: 42 }
+		{ slot: 3, player_id: null, name: 'Chen', connected: false, disconnect_secs: 42 },
+		{ slot: 4, player_id: null, name: 'Mia', connected: true, disconnect_secs: null, bot: 'heuristic' }
 	],
 	spectators: [{ idx: 0, name: 'Dara', connected: true, disconnect_secs: null }],
 	min_players: 2,

@@ -12,10 +12,12 @@
 		view: PlayerView;
 		cities: readonly MapCity[];
 		names: readonly string[];
+		/** The kind of bot in each seat, `null` for a human. */
+		botTypes?: readonly (string | null)[];
 		onhover?: (city: CityId | null) => void;
 	}
 
-	let { view, cities, names, onhover }: Props = $props();
+	let { view, cities, names, botTypes = [], onhover }: Props = $props();
 
 	const awaited = $derived(awaitedSeats(view.waiting));
 
@@ -34,7 +36,7 @@
 					<RoleBadge role={p.role} size={38} seat={seat + 1} />
 					<div class="who">
 						<strong>{seatName(names, seat)}</strong>
-						<span class="role">{role.name}</span>
+						<span class="role">{role.name}{#if botTypes[seat]}<span data-testid="bot-type">{` · ${botTypes[seat]}`}</span>{/if}</span>
 					</div>
 					<span class="flags">
 						{#if seat === view.viewer}<span class="chip">You</span>{/if}

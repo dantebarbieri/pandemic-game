@@ -3,6 +3,7 @@
 
 pub mod accounts;
 pub mod admin;
+pub mod bot_names;
 pub mod bots;
 pub mod compat;
 pub mod history;

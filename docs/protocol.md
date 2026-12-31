@@ -25,8 +25,9 @@ viewer field differ by recipient).
   `player_id` on each `LobbyPlayer` once a game exists. The engine's `PlayerView.viewer`
   is the receiver's `PlayerId`.
 - The host may seat bots in the lobby (`AddBot`); a bot fills a slot like a person and
-  counts toward the 2–6 players. During a game the host may also hand an away player's
-  seat to a bot (`HandToBot`); the bot plays only until that player reconnects. Bots act
+  counts toward the 2–6 players. The server gives it a friendly `name` ("Mia"), unique in the
+  room and kept for the whole game; its strategy is in `bot`. During a game the host may also hand an away player's
+  seat to a bot (`HandToBot`); the bot plays under that player's name, only until they reconnect. Bots act
   on the server about 0.6 s apart and only ever ask other bots for consent; a request
   aimed at a person waits for that person. A disconnected player keeps their seat; the game waits for them (the host
   may `ReturnToLobby`). Reconnecting is done by opening the WebSocket again with the
@@ -57,7 +58,8 @@ viewer field differ by recipient).
 | `GET /rooms/{code}/ws` | WebSocket upgrade, accounts only | the first frame must be `Hello` (see Accounts) |
 
 Errors are plain text bodies with a 4xx status. Names are trimmed and capped at 24
-characters; a name already in the room is rejected.
+characters; a name already in the room is rejected, unless a bot has it in the lobby: then the
+bot takes another name.
 
 ### Party links
 

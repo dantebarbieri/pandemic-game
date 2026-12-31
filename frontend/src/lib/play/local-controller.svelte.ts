@@ -2,7 +2,8 @@ import { appendBatch, type LogBatch } from '#lib/game/log.ts';
 import { roleChoiceNotice } from '#lib/game/role-choice.ts';
 import { LocalEngine, loadMap, loadWasm, type WasmApi } from '#lib/wasm.ts';
 import type { GameSource } from './controller';
-import { awaitedSeat, defaultSeatName } from './seating';
+import { botLabel, fillSeatNames } from './bot-names.ts';
+import { awaitedSeat } from './seating';
 import {
 	clearLocalSave,
 	loadLocalSave,
@@ -69,6 +70,11 @@ export class LocalController implements GameSource {
 		return this.view?.players.length ?? 0;
 	}
 
+	/** The kind of bot in each seat, `null` for a human. */
+	get botTypes(): (string | null)[] {
+		return this.bots.map((b) => b && botLabel(b));
+	}
+
 	/** Seats a person plays (the seat switcher offers only these). */
 	get humanSeats(): number[] {
 		return Array.from({ length: this.seatCount }, (_, i) => i).filter((i) => !this.bots[i]);
@@ -89,7 +95,7 @@ export class LocalController implements GameSource {
 			try {
 				this.#engine = LocalEngine.fromHistory(this.#wasm, save.history);
 				const first = this.#engine.view(null);
-				this.names = this.#fillNames(save.names, first.players.length);
+				this.names = fillSeatNames(save.names, save.bots, first.players.length);
 				this.bots = this.#fillBots(save.bots, first.players.length);
 				this.#setup = {
 					players: first.players.length,
@@ -132,7 +138,7 @@ export class LocalController implements GameSource {
 			});
 			this.#engine = engine;
 			this.#setup = setup;
-			this.names = this.#fillNames(setup.names, setup.players);
+			this.names = fillSeatNames(setup.names, setup.bots, setup.players);
 			this.bots = this.#fillBots(setup.bots, setup.players);
 			this.batches = [];
 			this.#batchId = 0;
@@ -203,10 +209,6 @@ export class LocalController implements GameSource {
 		this.#stopBots();
 		this.#engine?.dispose();
 		this.#engine = null;
-	}
-
-	#fillNames(given: readonly string[], count: number): string[] {
-		return Array.from({ length: count }, (_, i) => given[i]?.trim() || defaultSeatName(i));
 	}
 
 	#fillBots(given: readonly (string | null)[] | undefined, count: number): (string | null)[] {
