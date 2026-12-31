@@ -81,6 +81,11 @@ jobs:
         run: |
           docker run -d --name frontend --add-host backend:127.0.0.1 -p 8090:80 pandemic-frontend
           bash scripts/smoke-frontend.sh http://127.0.0.1:8090
+      - name: Check that no private links are logged
+        run: |
+          bash scripts/check-logs.sh nginx http://127.0.0.1:8090 docker logs frontend
+          docker run -d --name backend -p 8091:8080 pandemic-server
+          bash scripts/check-logs.sh server http://127.0.0.1:8091 docker logs backend
       - name: Replay check image
         run: |
           docker build -f docker/frontend.Dockerfile --target replay-check -t pandemic-replay-check .

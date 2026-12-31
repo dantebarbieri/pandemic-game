@@ -28,6 +28,8 @@ Hosted play is local pass-and-play plus private friend rooms joined by code or l
 
 Endpoints: `GET /api/health` (returns `ok`), `GET /api/meta`, `POST /api/rooms`, `GET /api/rooms/{code}`, `POST /api/rooms/{code}/join`, `POST /api/rooms/{code}/spectate`, `GET /api/rooms/{code}/ws?token=`, `GET /api/replays/{ref}`.
 
+**Logs hold no private links.** The frontend's access log leaves out queries (seat tokens), Referers and what follows `/shared/` or `/party/`. Its nginx error log is off for requests, because those lines always quote the full address; look for 502 in the access log instead. The server logs no requests. `scripts/check-logs.sh` checks both containers in CI.
+
 Health checks use `127.0.0.1` (not `localhost`) so they do not depend on IPv6 resolution.
 
 Rooms are held in server memory, and every accepted action of a game in progress is also written to `STATE_DIR/game.db` (SQLite). On SIGTERM the server tells clients it is restarting; on start it replays the logged games and clients reconnect to the same room and seat. Lobbies and finished rooms are not kept. **Provision one named volume mounted at `/data` on the backend**; without it the log is lost when the container is recreated and an update ends live games as before.
