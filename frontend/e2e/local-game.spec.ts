@@ -20,7 +20,7 @@ test.describe('local game', () => {
 	});
 
 	test('every hand stays public and turns change without a hand-over screen', async ({ page }) => {
-		await page.goto('/');
+		await page.goto('./');
 		await page.getByRole('link', { name: /local pass-and-play/i }).click();
 		await expect(page.getByRole('radiogroup', { name: /number of players/i })).toBeVisible();
 		await expect(page.getByLabel(/^Hands/)).toHaveCount(0);
@@ -63,7 +63,7 @@ test.describe('local game', () => {
 		test.setTimeout(90_000);
 		const workers: string[] = [];
 		page.on('worker', (w) => workers.push(w.url()));
-		await page.goto('/');
+		await page.goto('./');
 		await page.getByRole('link', { name: /local pass-and-play/i }).click();
 		await page.getByRole('radiogroup', { name: /number of players/i }).getByRole('radio', { name: '2', exact: true }).click();
 		await page.getByLabel('Who plays seat 2').selectOption('planner');

@@ -13,11 +13,12 @@ Run from `frontend/` (pnpm 12, Node 22+):
 | --- | --- |
 | `pnpm install` | Install dependencies. |
 | `pnpm wasm` | Force a `wasm-pack` rebuild of `../pandemic-wasm` into `src/lib/pkg/`. |
-| `pnpm dev` | Dev server on http://localhost:5173 (builds WASM first if needed). |
+| `pnpm dev` | Dev server on http://localhost:5173/pandemic/ (builds WASM first if needed). |
 | `pnpm build` | Static build into `build/` (builds WASM first if needed). |
 | `pnpm preview` | Serve `build/` locally; `/api` is proxied like in dev. |
 | `pnpm check` | `svelte-check` over the whole project. |
 | `pnpm test` | Vitest unit tests, including a smoke test of the real WASM module under Node. |
+| `pnpm check:browser` | Drives `build/` and a real server at `/pandemic/` behind a stand-in for the public proxy; `--browser webkit` for Safari's engine. |
 
 `pnpm exec vite build` also works on its own when `src/lib/pkg/` already exists (the Dockerfile
 builds the WASM in an earlier stage and then runs exactly that).
@@ -34,15 +35,19 @@ the boundary as JSON.
 
 ## API proxy
 
-The app always calls same-origin `/api/...` (REST) and `/api/rooms/<code>/ws` (WebSocket).
+The app is served under `/pandemic/` (`BASE` in `src/lib/paths.ts`), and everything it links to or
+requests starts with that; `src/lib/__tests__/paths.test.ts` fails on a path that does not. It calls
+same-origin `/pandemic/api/...` (REST) and `/pandemic/api/rooms/<code>/ws` (WebSocket); the server
+never sees the prefix. Accounts are on the same host at `/accounts`.
 
-- Dev and preview: `vite.config.ts` proxies `/api` (WebSocket included) to
+- Dev and preview: `vite.config.ts` proxies `/pandemic/api` (WebSocket included) to
   `PANDEMIC_API_URL`, default `http://localhost:8080`.
-- Production: nginx proxies `/api` to the server; the site is served from the root of its own
-  host, so there is no base path.
+- Production: the public proxy removes `/pandemic`, and nginx proxies `/api` to the server.
 - `VITE_SERVER_URL` (see `.env.example`) overrides the base URL if the backend lives elsewhere.
 
 ## Routes
+
+All below `/pandemic`.
 
 - `/` landing page.
 - `/play` entry: create a room, join or watch by code, or start local pass-and-play
@@ -52,7 +57,8 @@ The app always calls same-origin `/api/...` (REST) and `/api/rooms/<code>/ws` (W
 - `/party/<uuid>` party link: joins the group's room, or opens one for the first person
   (`PartyApp.svelte`, `src/lib/play/party.ts`; see "Party links" in `docs/protocol.md`). `#name=Mom`
   suggests a player name.
-- `/rooms/<CODE>` redirects to `/play/<CODE>`; the accounts site links to games in progress this way.
+- `/rooms/<CODE>` is what turn alerts and the accounts site link to. It puts a signed-in player straight
+  back in their seat, and offers a sign-in otherwise (`RoomLinkApp.svelte`).
 - `/rules` plain-language rules for this implementation.
 - `/lab` hidden, unlinked, `noindex` visual lab (see below).
 

@@ -472,6 +472,13 @@ impl Room {
             .map(|(who, m)| (who, m.token.to_string()))
     }
 
+    /// Whether the holder of `token` took their place with an account.
+    pub fn is_account_seat(&self, token: &str) -> bool {
+        self.who(token)
+            .and_then(|who| self.member(who))
+            .is_some_and(|m| m.account_id.is_some())
+    }
+
     /// Paused for a deploy: the error to answer with.
     fn check_paused(&self) -> Result<(), RoomError> {
         match self.services.quiesce.retry_after_ms() {
@@ -1783,6 +1790,8 @@ impl Room {
             idle_timeout_secs,
             last_outcome: self.last_outcome,
             replay_ref: self.replay_ref(),
+            replay_accounts_only: self.phase == RoomPhase::Finished
+                && !crate::seated_accounts(&self.snapshot()).is_empty(),
             rated: self.rated,
             role_choice: self.role_choice,
         }

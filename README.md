@@ -33,7 +33,7 @@ cargo run -p pandemic-server      # API on http://localhost:8080
 
 cd frontend
 pnpm install
-pnpm dev                          # http://localhost:5173, proxies /api to :8080
+pnpm dev                          # http://localhost:5173/pandemic/, proxies /pandemic/api to :8080
 ```
 
 `pnpm dev` and `pnpm build` rebuild the WASM package into `frontend/src/lib/pkg/` (git-ignored). See [frontend/README.md](frontend/README.md).
@@ -43,7 +43,7 @@ pnpm dev                          # http://localhost:5173, proxies /api to :8080
 ```sh
 cp .env.example .env
 docker compose up -d --build
-# http://localhost:8080
+# http://localhost:8080/pandemic/
 ```
 
 ## Server configuration
@@ -56,16 +56,16 @@ docker compose up -d --build
 | `RUST_LOG` | `pandemic_server=info,tower_http=info` | Log filter. |
 | `PANDEMIC_ADMIN_ADDR` | `127.0.0.1:9090` | Admin listener for `game-admin quiesce [TTL]` / `release` / `drain on\|off`; empty or `none` disables it. The offline deploy checks `game-admin check-compat` and `export-replays` read `STATE_DIR` directly (see [the handoff](docs/homeserver-handoff.md)). |
 | `ACCOUNTS_INTERNAL_URL` | unset | Shared accounts service. Unset turns every accounts feature off. When set, the next four are required. |
-| `ACCOUNTS_PUBLIC_URL` | – | Browser-facing accounts origin (token issuer), e.g. `https://accounts.danteb.com`. |
+| `ACCOUNTS_PUBLIC_URL` | – | Browser-facing accounts origin (token issuer), `https://games.danteb.com`. |
 | `ACCOUNTS_GAME_ID` | – | `pandemic`. |
 | `ACCOUNTS_CREDENTIAL_FILE` | – | File holding this game's accounts credential (a Docker secret). |
 | `STATE_DIR` | – | Required with accounts: it also holds the match ledger and outbox. |
 | `PANDEMIC_RATED_ROOMS` | off | `1` lets full accounts create rated (team-vs-game) rooms. |
 
 The frontend's accounts package (`@danteb/accounts-client`, including the `<accounts-header>`
-widget every page shows at the top) is not on npm. They are built from a pinned commit of `dantebarbieri/game-accounts` and committed as a tarball
-in `frontend/vendor/`; `node frontend/scripts/vendor-accounts.mjs <sha>` rebuilds them for a new pin
-(then `pnpm install` and commit). The Rust crate is a Cargo git dependency pinned to the same commit.
+widget every page shows at the top) is not on npm. It is built from a pinned commit of `dantebarbieri/game-accounts` and committed as a tarball in
+`frontend/vendor/`. The pin is the `rev` in the root `Cargo.toml`, which the Rust crates use too; after
+moving it, run `node frontend/scripts/vendor-accounts.mjs`, then `pnpm install`, and commit.
 
 ## Known limits
 

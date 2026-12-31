@@ -139,7 +139,7 @@ test.describe('planning online', () => {
 				JSON.stringify({ history: '{"rules":0}', names: ['A', 'B'], difficulty: 'Introductory' })
 			);
 		});
-		await page.goto('/play?mode=local');
+		await page.goto('./play?mode=local');
 		await expect(page.getByTestId('old-save-notice')).toBeVisible();
 		expect(await page.evaluate(() => sessionStorage.getItem('pandemic:local-game'))).toBeNull();
 	});

@@ -22,7 +22,7 @@ use pandemic_server::store::Store;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-const ISSUER: &str = "https://accounts.danteb.com";
+const ISSUER: &str = "https://games.danteb.com";
 const BOT_ACCOUNT: u128 = 7;
 
 struct Env {

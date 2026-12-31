@@ -51,6 +51,8 @@ pub enum LobbyError {
     Draining,
     /// A bearer token was sent but is not valid.
     Unauthorized,
+    /// A bearer token cannot be checked until accounts is reachable again.
+    Unchecked,
 }
 
 impl std::fmt::Display for LobbyError {
@@ -63,6 +65,9 @@ impl std::fmt::Display for LobbyError {
                 f.write_str("The server is about to update. Try again in a few minutes.")
             }
             LobbyError::Unauthorized => f.write_str("Sign in again"),
+            LobbyError::Unchecked => {
+                f.write_str("Your account could not be checked. Try again in a moment.")
+            }
         }
     }
 }
@@ -81,6 +86,14 @@ impl IntoResponse for LobbyError {
             LobbyError::NotFound => StatusCode::NOT_FOUND,
             LobbyError::BadRequest(_) => StatusCode::BAD_REQUEST,
             LobbyError::Unauthorized => StatusCode::UNAUTHORIZED,
+            LobbyError::Unchecked => {
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    [(axum::http::header::RETRY_AFTER, "2".to_string())],
+                    self.to_string(),
+                )
+                    .into_response();
+            }
             LobbyError::Draining => {
                 return (
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -124,7 +137,6 @@ pub struct Lobby {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountRoom {
     pub code: String,
-    pub session_token: String,
     pub phase: &'static str,
     pub spectator: bool,
     pub rated: bool,
@@ -495,10 +507,9 @@ impl Lobby {
         let mut found = Vec::new();
         for room in rooms {
             let room = room.lock().await;
-            if let Some((who, token)) = room.token_of_account(account) {
+            if let Some((who, _)) = room.token_of_account(account) {
                 found.push(AccountRoom {
                     code: room.code.clone(),
-                    session_token: token,
                     phase: room.phase_label(),
                     spectator: matches!(who, Who::Spectator(_)),
                     rated: room.rated,

@@ -1,13 +1,15 @@
 // Pure decisions for the service worker, kept free of worker globals so they can be unit tested.
 
-/** Prefix of every cache this app owns; anything else under the origin is left alone. */
+import { BASE } from '../paths.ts';
+
+/** Prefix of every cache this app owns; the other games on the host keep theirs in the same place. */
 export const CACHE_PREFIX = 'pandemic-shell-';
 
 /** The SPA fallback page that every client-side route is served from. */
-export const SHELL_URL = '/index.html';
+export const SHELL_URL = `${BASE}/index.html`;
 
 /** Static files that are not worth keeping offline (the social preview is only for crawlers). */
-const NOT_PRECACHED = new Set(['/og.png']);
+const NOT_PRECACHED = new Set([`${BASE}/og.png`]);
 
 export function cacheName(version: string): string {
 	return `${CACHE_PREFIX}${version}`;
@@ -26,7 +28,7 @@ export function staleCaches(keys: readonly string[], current: string): string[] 
 
 /**
  * - `network`: never touched by the worker (API, WebSocket upgrades, writes, other origins,
- *   anything not precached). Room state must always be live, never a cached copy.
+ *   the rest of the host, anything not precached). Room state must always be live, never a cached copy.
  * - `navigate`: a page load; network first, the cached shell when the network is unavailable.
  * - `asset`: a precached file; cache first.
  */
@@ -49,7 +51,8 @@ export function routeFor(req: RequestFacts, origin: string, precached: ReadonlyS
 		return 'network';
 	}
 	if (url.origin !== origin) return 'network';
-	if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return 'network';
+	if (!url.pathname.startsWith(`${BASE}/`)) return 'network';
+	if (url.pathname === `${BASE}/api` || url.pathname.startsWith(`${BASE}/api/`)) return 'network';
 	if (req.mode === 'navigate') return 'navigate';
 	return precached.has(url.pathname) ? 'asset' : 'network';
 }

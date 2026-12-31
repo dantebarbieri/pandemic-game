@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
 	import GameScreen from '#lib/components/GameScreen.svelte';
 	import Lobby from '#lib/components/Lobby.svelte';
@@ -99,12 +100,12 @@
 						>Replay</button
 					>
 				{/if}
-				<a class="btn small ghost" href="/lab">All scenes</a>
+				<a class="btn small ghost" href={resolve('/lab')}>All scenes</a>
 			{/if}
 		{/snippet}
 		{#snippet over()}
 			<button type="button" class="btn primary" onclick={() => ctrl.replay()}>New game, same settings</button>
-			<a class="btn" href="/lab">Change settings</a>
+			<a class="btn" href={resolve('/lab')}>Change settings</a>
 		{/snippet}
 		<GameScreen
 			view={ctrl.view}

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
 use pandemic_server::lobby::Lobby;
-use pandemic_server::room::Timings;
+use pandemic_server::room::{Timings, Who};
 use pandemic_server::{AppState, AppStateInner, build_app};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
@@ -112,6 +112,16 @@ impl TestServer {
             body["session_token"].as_str().unwrap().to_string(),
             body["spectator_index"].as_u64().unwrap() as usize,
         )
+    }
+
+    /// The token the room knows a seat by, which an account's browser never gets.
+    pub async fn room_token(&self, code: &str, slot: usize) -> String {
+        let room = self.state.lobby.get_room(code).unwrap();
+        let room = room.lock().await;
+        let mut tokens = room.human_tokens().into_iter();
+        tokens
+            .find_map(|(who, token)| (who == Who::Player(slot)).then_some(token))
+            .expect("nobody sits there")
     }
 
     pub async fn connect(&self, code: &str, token: &str) -> Client {

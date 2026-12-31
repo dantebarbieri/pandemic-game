@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { DISEASES, EVENT_INFO, ROLE_INFO } from '#lib/game/info.ts';
 	import { COLORS, EVENT_KINDS, ROLES } from '#lib/play/types.ts';
 	import DiseaseMark from '#lib/components/DiseaseMark.svelte';
@@ -248,7 +249,7 @@
 		</section>
 
 		<p class="cta">
-			<a class="btn primary big" href="/play"><Icon name="cards" size={18} /> Start playing</a>
+			<a class="btn primary big" href={resolve('play')}><Icon name="cards" size={18} /> Start playing</a>
 		</p>
 	</article>
 </div>

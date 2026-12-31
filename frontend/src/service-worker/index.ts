@@ -7,6 +7,7 @@
 import { self as sw } from '$app/service-worker';
 import { version } from '$app/env';
 import { assets, immutable } from '$app/manifest';
+import { BASE } from '../lib/paths';
 import {
 	cacheName,
 	isUsableNavigation,
@@ -16,7 +17,8 @@ import {
 	staleCaches
 } from '../lib/pwa/sw-routing';
 
-const absolute = (path: string) => (path.startsWith('/') ? path : `/${path}`);
+/** Manifest paths are relative to the base path. */
+const absolute = (path: string) => `${BASE}/${path}`;
 
 const CACHE = cacheName(version);
 const PRECACHE = precacheList(

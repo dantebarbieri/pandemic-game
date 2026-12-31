@@ -1,6 +1,7 @@
 // Replay bundles: the format the server's `/api/replays/{ref}` and the local engine both produce.
 // See `pandemic-core/src/replay.rs`.
 
+import { patientFetch } from '#lib/play/rest-client.ts';
 import type {
 	CityId,
 	GameConfig,
@@ -204,9 +205,8 @@ export async function loadReplay(
 	const doFetch = opts.fetch ?? fetch;
 	let res: Response;
 	try {
-		res = await doFetch(`${server}/api/replays/${encodeURIComponent(ref)}`, {
-			headers: opts.bearer ? { Authorization: `Bearer ${opts.bearer}` } : {}
-		});
+		const headers: HeadersInit = opts.bearer ? { Authorization: `Bearer ${opts.bearer}` } : {};
+		res = await patientFetch(`${server}/api/replays/${encodeURIComponent(ref)}`, { headers }, doFetch);
 	} catch (e) {
 		return {
 			kind: 'error',

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import '../app.css';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import { dev } from '$app/env';
@@ -11,6 +12,7 @@
 	import type { IconName } from '#lib/art/icons.ts';
 	import AccountHeader from '#lib/components/AccountHeader.svelte';
 	import { motion, type MotionPref } from '#lib/motion.svelte.ts';
+	import { ALL_GAMES_URL } from '#lib/paths.ts';
 	import { connectivity } from '#lib/play/connectivity.svelte.ts';
 	import { installPrompt } from '#lib/pwa/install.svelte.ts';
 	import { pwaUpdate, shouldRegister } from '#lib/pwa/update.svelte.ts';
@@ -74,26 +76,26 @@
 		{ id: 'dark', label: 'Dark', icon: 'moon' }
 	];
 
-	const path = $derived(page.url.pathname);
-	const inPlay = $derived(path === '/play' || path.startsWith('/play/'));
+	const route = $derived(page.route.id ?? '');
+	const inPlay = $derived(route.startsWith('/play'));
 	// A replay shows the same board as a live game, so it gets the same full-width layout.
-	const wide = $derived(inPlay || path === '/replay' || path.startsWith('/replay/'));
+	const wide = $derived(inPlay || route.startsWith('/replay'));
 </script>
 
 <div class="app">
 	<a class="skip" href="#main">Skip to content</a>
 	<header class="nav">
-		<a class="brand" href="/" aria-label="Pandemic home">
+		<a class="brand" href={resolve('/')} aria-label="Pandemic home">
 			<Logo size={30} />
 			<span class="word">Pandemic</span>
 			<small>fan project</small>
 		</a>
 		<nav aria-label="Main">
-			<a href="/" aria-current={path === '/' ? 'page' : undefined}>Home</a>
-			<a href="/play" aria-current={inPlay ? 'page' : undefined}>Play</a>
-			<a href="/rules" aria-current={path.startsWith('/rules') ? 'page' : undefined}>Rules</a>
-			<a href="/replay" aria-current={path.startsWith('/replay') || path.startsWith('/simulate') ? 'page' : undefined}>Replays</a>
-			<a href="https://accounts.danteb.com/">All games</a>
+			<a href={resolve('/')} aria-current={route === '/' ? 'page' : undefined}>Home</a>
+			<a href={resolve('play')} aria-current={inPlay ? 'page' : undefined}>Play</a>
+			<a href={resolve('/rules')} aria-current={route.startsWith('/rules') ? 'page' : undefined}>Rules</a>
+			<a href={resolve('/replay')} aria-current={route.startsWith('/replay') || route.startsWith('/simulate') ? 'page' : undefined}>Replays</a>
+			<a href={ALL_GAMES_URL}>All games</a>
 		</nav>
 		<div class="seg theme" role="radiogroup" aria-label="Color theme">
 			{#each modes as m (m.id)}
@@ -137,7 +139,7 @@
 				Unofficial fan project, not affiliated with or endorsed by the publisher of the board game it
 				is inspired by. All art and wording here are original.
 			</p>
-			<p class="fine"><a href="/rules#credits">Fonts and credits</a></p>
+			<p class="fine"><a href={resolve('/rules#credits')}>Fonts and credits</a></p>
 		</footer>
 	{/if}
 	<div class="notices">

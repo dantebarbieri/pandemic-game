@@ -18,6 +18,15 @@ use crate::store::Store;
 /// The rating pool of rated Pandemic rooms (§7.7).
 pub const POOL: &str = "pandemic:coop";
 
+/// Whether a failed check says nothing about the player: the server has lost
+/// touch with accounts, or has not heard of the signing key yet.
+pub fn cannot_check(error: &AuthError) -> bool {
+    matches!(
+        error,
+        AuthError::NeedsSnapshot | AuthError::UnknownKey | AuthError::InvalidJwks
+    )
+}
+
 pub struct Accounts {
     pub client: AccountsClient,
     /// Browser-facing accounts origin, for the sign-in frame.

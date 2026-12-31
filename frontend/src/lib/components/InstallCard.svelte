@@ -1,11 +1,12 @@
 <script lang="ts">
+	import { asset } from '$app/paths';
 	import { installPrompt } from '#lib/pwa/install.svelte.ts';
 	import Icon from './ui/Icon.svelte';
 </script>
 
 {#if installPrompt.visible}
 	<aside class="install panel" aria-label="Install the app" data-testid="install-card">
-		<img src="/icons/icon-192.png" alt="" width="48" height="48" />
+		<img src={asset('icons/icon-192.png')} alt="" width="48" height="48" />
 		<div class="tx">
 			<strong>Install Pandemic</strong>
 			{#if installPrompt.available}

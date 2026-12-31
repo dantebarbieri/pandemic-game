@@ -1,6 +1,6 @@
 # Homeserver handoff
 
-Deployment contract for Pandemic at the canonical host **`pandemic.danteb.com`**. Deploying there is approved. The homeserver side (compose services, reverse proxy, Homepage tile, rollout) belongs to the homeserver deployment; this repository never changes the homeserver.
+Deployment contract for Pandemic at **`https://games.danteb.com/pandemic/`**. Deploying there is approved. The homeserver side (compose services, reverse proxy, Homepage tile, rollout) belongs to the homeserver deployment; this repository never changes the homeserver.
 
 **Distribution is a source build**, the same pattern the homeserver uses for Sorry (`SORRY_PATH`) and Skyjo (`SKYJO_PATH`): check out a published commit of this repository on `main` and build both images from the repository root. No registry images are published. Release candidates are announced by full commit SHA; pin the checkout to that SHA rather than following a moving branch.
 
@@ -28,6 +28,8 @@ Hosted play is local pass-and-play plus private friend rooms joined by code or l
 
 Endpoints: `GET /api/health` (returns `ok`), `GET /api/meta`, `POST /api/rooms`, `GET /api/rooms/{code}`, `POST /api/rooms/{code}/join`, `POST /api/rooms/{code}/spectate`, `GET /api/rooms/{code}/ws?token=`, `GET /api/replays/{ref}`.
 
+**Logs hold no private links.** The frontend's access log leaves out queries (seat tokens), Referers and what follows `/shared/` or `/party/`. Its nginx error log is off for requests, because those lines always quote the full address; look for 502 in the access log instead. The server logs no requests. `scripts/check-logs.sh` checks both containers in CI.
+
 Health checks use `127.0.0.1` (not `localhost`) so they do not depend on IPv6 resolution.
 
 Rooms are held in server memory, and every accepted action of a game in progress is also written to `STATE_DIR/game.db` (SQLite). On SIGTERM the server tells clients it is restarting; on start it replays the logged games and clients reconnect to the same room and seat. Lobbies and finished rooms are not kept. **Provision one named volume mounted at `/data` on the backend**; without it the log is lost when the container is recreated and an update ends live games as before.
@@ -53,14 +55,14 @@ To connect the game to the shared accounts service, set on the backend:
 | Variable | Value |
 |---|---|
 | `ACCOUNTS_INTERNAL_URL` | the accounts service's internal API, e.g. `http://accounts:8081` |
-| `ACCOUNTS_PUBLIC_URL` | `https://accounts.danteb.com` |
+| `ACCOUNTS_PUBLIC_URL` | `https://games.danteb.com` (the bare origin: it is the token issuer) |
 | `ACCOUNTS_GAME_ID` | `pandemic` |
 | `ACCOUNTS_CREDENTIAL_FILE` | `/run/secrets/pandemic_accounts_credential` |
 | `STATE_DIR` | `/data` (already the image default; the volume is required with accounts) |
 | `PANDEMIC_RATED_ROOMS` | leave unset until rated play is launched; `1` enables it |
 
-- **Secret.** A Docker secret `pandemic_accounts_credential` holding this game's 256-bit hex credential. Register its hash in the accounts service's games file for game id `pandemic` with origin `https://pandemic.danteb.com`.
-- **Network.** Also attach the backend to the accounts service's internal network (`accounts_internal`) so it can reach `ACCOUNTS_INTERNAL_URL`. Browsers talk to `ACCOUNTS_PUBLIC_URL` directly.
+- **Secret.** A Docker secret `pandemic_accounts_credential` holding this game's 256-bit hex credential. Register its hash in the accounts service's games file for game id `pandemic` at `https://games.danteb.com/pandemic`.
+- **Network.** Also attach the backend to the accounts service's internal network (`accounts_internal`) so it can reach `ACCOUNTS_INTERNAL_URL`. Browsers reach accounts at `/accounts` on the shared host.
 - **Bots and calibration (accounts service side).** Before rated play, set on the accounts service `ACCOUNTS_ENGINE_BUILD_PANDEMIC` to the `engine_build` in [`calibration/pandemic-coop.json`](../calibration/pandemic-coop.json) (it is also what `cargo run -p pandemic-calibrate -- engine-build` prints at the deployed SHA) and `ACCOUNTS_RULES_VERSION_PANDEMIC=2`, then run in the accounts container `accounts-admin bots sync --manifest bots.json` and `accounts-admin calibration import pandemic-coop.json` with this repo's [`bots.json`](../bots.json) and calibration file. The import refuses a calibration whose build does not match. See [ratings-and-bots.md](ratings-and-bots.md).
 - A missing or unreadable setting makes the backend exit at startup rather than run without accounts. If the accounts service is down, unrated play continues; rated games cannot start until it is healthy again, and finished results are delivered from the outbox in `game.db` later.
 
@@ -85,12 +87,12 @@ Run the first two again after `quiesce` for the final check.
 2. **`compose.websites.yml`.** Add two services modeled on the existing Sorry / Skyjo entries:
    - backend (for example `pandemic_server`): `build.context: ${PANDEMIC_PATH}`, `dockerfile: docker/backend.Dockerfile`, explicit `image: pandemic-server`, `restart: unless-stopped`, environment `PANDEMIC_PORT=8080`, `PANDEMIC_CORS_ORIGIN=` (empty), `RUST_LOG`; a named volume (for example `pandemic_state`) mounted at `/data`; attach to the internal game network with the network alias `backend`.
    - frontend (for example `pandemic`): `dockerfile: docker/frontend.Dockerfile`, explicit `image: pandemic-frontend`, attached to the internal network (to reach `backend`) **and** the `proxy` network; no published host port; `depends_on` the backend being healthy.
-3. **Reverse proxy.** Add a proxy host `pandemic.danteb.com` to the frontend container on port 80. **Turn WebSockets support on** (the game socket is `/api/rooms/<code>/ws`). Do not cache `/service-worker.js`, `/manifest.webmanifest` or HTML responses at the proxy. The existing wildcard DNS means no new DNS record; no Authelia, because this is a public, accountless game.
-4. **Homepage.** Add a "Board Game" tile to `homepage/services.yaml` with a `siteMonitor` for the new hostname.
+3. **Reverse proxy.** On the `games.danteb.com` host, forward `/pandemic/` to the frontend container on port 80 **with the prefix removed**, and redirect `/pandemic` to `/pandemic/`. **Turn WebSockets support on** (the game socket is `/api/rooms/<code>/ws`). Do not cache `/service-worker.js`, `/manifest.webmanifest` or HTML responses at the proxy. No Authelia, because this is a public, accountless game.
+4. **Homepage.** Add a "Board Game" tile to `homepage/services.yaml` with a `siteMonitor` for the new address.
 5. **Deploy** with the usual compose flow (`dcu` / `deploy-update.sh pandemic`), then smoke-test:
-   - `https://pandemic.danteb.com/` loads and `/rules` renders;
-   - `curl https://pandemic.danteb.com/api/health` returns `ok`;
-   - `curl -sI https://pandemic.danteb.com/service-worker.js` and `/manifest.webmanifest` show `Cache-Control: no-cache`, and a `/_app/immutable/...` asset shows `public, immutable`;
+   - `https://games.danteb.com/pandemic/` loads and `/rules` renders;
+   - `curl https://games.danteb.com/pandemic/api/health` returns `ok`;
+   - `curl -sI https://games.danteb.com/pandemic/service-worker.js` and `/manifest.webmanifest` show `Cache-Control: no-cache`, and a `/_app/immutable/...` asset shows `public, immutable`;
    - create a room in one browser, join from another via the share link, start a game, and confirm both browsers (and a spectator) show every player's hand: hands are always public, at every difficulty;
    - take an action, then Undo it: both browsers follow; End turn commits;
    - refresh a player tab mid-game: it should reconnect to the same seat over `wss://`;
@@ -108,4 +110,4 @@ Run the first two again after `quiesce` for the final check.
 - **Updates keep live games.** With the `/data` volume, redeploying or restarting the backend pauses games in progress; they resume when the new container starts and the clients reconnect. Lobbies and finished rooms are dropped. Normal automatic updates stay enabled and need no occupancy check. Local pass-and-play games live in the browser and are unaffected.
 - **No turn timer.** A per-room timer was deferred; an idle game is cleaned up after the server's stale-room timeout (see `docs/protocol.md`).
 - **Rules provenance.** See `docs/rules-trace.md` for the player-count house rule (`initial_hand = 6 - N`, 2-6 players).
-- **Installable PWA.** The frontend ships a web manifest and a service worker (`/service-worker.js`). Installing and service workers need HTTPS; the homeserver's TLS proxy already provides it. `docker/nginx.conf` serves `/service-worker.js`, `/manifest.webmanifest` and the HTML shell with `Cache-Control: no-cache`; any outer proxy or CDN must not cache them (or updates will not be noticed) and must keep passing `Service-Worker-Allowed` through. `/_app/` stays immutable. `/api/` and the WebSocket proxying are unchanged, and the worker never caches or intercepts them. No new homeserver configuration is required.
+- **Installable PWA.** The frontend ships a web manifest and a service worker (`/service-worker.js`). Installing and service workers need HTTPS; the homeserver's TLS proxy already provides it. `docker/nginx.conf` serves `/service-worker.js`, `/manifest.webmanifest` and the HTML shell with `Cache-Control: no-cache`; any outer proxy or CDN must not cache them (or updates will not be noticed); the worker is limited to `/pandemic/`, so no `Service-Worker-Allowed` header may be added. `/_app/` stays immutable. `/api/` and the WebSocket proxying are unchanged, and the worker never caches or intercepts them. No new homeserver configuration is required.

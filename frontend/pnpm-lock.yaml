@@ -182,15 +182,15 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@danteb/accounts-client': file:vendor/danteb-accounts-client-0.1.0.tgz
+  '@danteb/accounts-client': file:vendor/danteb-accounts-client-0.3.1.tgz
 
 importers:
 
   .:
     dependencies:
       '@danteb/accounts-client':
-        specifier: file:vendor/danteb-accounts-client-0.1.0.tgz
-        version: file:vendor/danteb-accounts-client-0.1.0.tgz
+        specifier: file:vendor/danteb-accounts-client-0.3.1.tgz
+        version: file:vendor/danteb-accounts-client-0.3.1.tgz
       '@fontsource-variable/figtree':
         specifier: ^5.3.1
         version: 5.3.1
@@ -237,9 +237,9 @@ importers:
 
 packages:
 
-  '@danteb/accounts-client@file:vendor/danteb-accounts-client-0.1.0.tgz':
-    resolution: {integrity: sha512-Pj5axVphncNi5g+Tn8SzbwirIs23MH7P+MOLd0v1d9crkh5rRIGotR8UsQOxXG3ZMMsbr2MdWPAjW/zpmpVpjQ==, tarball: file:vendor/danteb-accounts-client-0.1.0.tgz}
-    version: 0.1.0
+  '@danteb/accounts-client@file:vendor/danteb-accounts-client-0.3.1.tgz':
+    resolution: {integrity: sha512-gINe38FS0JxHOJS6b7FTvjmVdREx7hhOSasqH7dlR2aFfBSaHP29+yuYnOJRgdQXoygXmyuFo/EvUVMKcr5tLQ==, tarball: file:vendor/danteb-accounts-client-0.3.1.tgz}
+    version: 0.3.1
 
   '@fontsource-variable/figtree@5.3.1':
     resolution: {integrity: sha512-TIXA8zIYPrUg5Vk3dNvKxRcQdUxx8rXs4UWPg6/YCb1C5WhxQjsVc9KUMRAtyjiD1+Q7MZi13/34AbGTJWkiLw==}
@@ -830,7 +830,7 @@ packages:
 
 snapshots:
 
-  '@danteb/accounts-client@file:vendor/danteb-accounts-client-0.1.0.tgz': {}
+  '@danteb/accounts-client@file:vendor/danteb-accounts-client-0.3.1.tgz': {}
 
   '@fontsource-variable/figtree@5.3.1': {}
 

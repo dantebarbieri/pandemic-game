@@ -110,7 +110,7 @@ for (const size of SIZES) {
 		});
 
 		test('landing, rooms and rules fit the screen and have big enough targets', async ({ page }) => {
-			for (const path of ['/', '/play', '/rules', '/party/6f9619ff-8b86-4d01-b42d-00cf4fc964ff']) {
+			for (const path of ['./', './play', './rules', './party/6f9619ff-8b86-4d01-b42d-00cf4fc964ff']) {
 				await page.goto(path);
 				await expect(page.locator('main')).toBeVisible();
 				await noSidewaysScroll(page);
@@ -119,24 +119,24 @@ for (const size of SIZES) {
 		});
 
 		test('replays, the simulator and the room lobby fit the screen', async ({ page }) => {
-			for (const path of ['/replay', '/simulate', '/lab?scene=lobby']) {
+			for (const path of ['./replay', './simulate', './lab?scene=lobby']) {
 				await page.goto(path);
 				await expect(page.locator('main')).toBeVisible();
 				await page.waitForLoadState('networkidle');
 				await noSidewaysScroll(page);
 			}
-			await page.goto('/lab?scene=lobby');
+			await page.goto('./lab?scene=lobby');
 			await expect(page.locator('.slots .nm').first()).toBeVisible();
 			// A long name stays on one line, even beside the host's buttons.
 			const heights = await page
 				.locator('.slots .nm')
 				.evaluateAll((names) => names.map((el) => el.getBoundingClientRect().height));
 			expect(Math.max(...heights)).toBeLessThan(30);
-			await page.goto('/replay');
+			await page.goto('./replay');
 			await page.getByTestId('replay-file').setInputFiles('fixtures/replays/2/heuristic-2p-introductory.json');
 			await expect(page.getByRole('region', { name: 'Replay controls' })).toBeVisible();
 			await noSidewaysScroll(page);
-			await page.goto('/replay?seed=18446744073709551615&difficulty=Introductory&lineup=heuristic,heuristic');
+			await page.goto('./replay?seed=18446744073709551615&difficulty=Introductory&lineup=heuristic,heuristic');
 			await expect(page.getByTestId('replay-sim-seed')).toBeVisible();
 			await noSidewaysScroll(page);
 		});
@@ -148,14 +148,14 @@ for (const size of SIZES) {
 						min_players: 2,
 						max_players: 4,
 						difficulties: ['Introductory'],
-						accounts: { public_url: 'https://accounts.test', rated_rooms: false }
+						accounts: { rated_rooms: false }
 					}
 				})
 			);
-			await page.route('https://accounts.test/**', (route) =>
-				route.fulfill({ contentType: 'text/html', body: '<!doctype html>' })
+			await page.route('**/accounts/v1/**', (route) =>
+				route.fulfill({ json: { account: null } })
 			);
-			for (const path of ['/', '/play', '/replay']) {
+			for (const path of ['./', './play', './replay']) {
 				await page.goto(path);
 				const header = page.locator('header.nav accounts-header');
 				await expect(header).toBeVisible();
@@ -165,7 +165,7 @@ for (const size of SIZES) {
 		});
 
 		test('local setup fits and its start button is tappable', async ({ page }) => {
-			await page.goto('/');
+			await page.goto('./');
 			await page.getByRole('link', { name: /local pass-and-play/i }).click();
 			const deal = page.getByRole('button', { name: /deal the cards/i });
 			await expect(deal).toBeVisible();
@@ -176,7 +176,7 @@ for (const size of SIZES) {
 
 		test('bots show their name and badge in setup and during play', async ({ page }) => {
 			await useFixedSeed(page, 31);
-			await page.goto('/');
+			await page.goto('./');
 			await page.getByRole('link', { name: /local pass-and-play/i }).click();
 			await page.getByRole('radio', { name: '4', exact: true }).click();
 			await page.getByLabel('Name for seat 1').fill('leo');
@@ -198,7 +198,7 @@ for (const size of SIZES) {
 		});
 
 		test('a bot in the lobby and a bot standing in for a player explain themselves', async ({ page }) => {
-			await page.goto('/lab?scene=lobby');
+			await page.goto('./lab?scene=lobby');
 			await badgesWork(page, 1);
 			const room = await installFakeRoom(page);
 			room.standIn = true;
@@ -211,7 +211,7 @@ for (const size of SIZES) {
 		});
 
 		test('the bot badge in a replay opens on the screen', async ({ page }) => {
-			await page.goto('/replay?seed=7&difficulty=Introductory&lineup=heuristic,heuristic');
+			await page.goto('./replay?seed=7&difficulty=Introductory&lineup=heuristic,heuristic');
 			await page.getByTestId('replay-next').tap();
 			await badgesWork(page, 4);
 		});
@@ -275,7 +275,7 @@ test.describe('phone offline and update UI', () => {
 	test.use({ viewport: { width: 360, height: 740 } });
 
 	test('the offline banner fits, wraps and does not push the page sideways', async ({ page, context }) => {
-		await page.goto('/');
+		await page.goto('./');
 		await page.waitForLoadState('networkidle');
 		await context.setOffline(true);
 		const banner = page.getByTestId('offline-banner');
@@ -289,7 +289,7 @@ test.describe('phone offline and update UI', () => {
 
 	test('with reduced motion the banner appears without running animations', async ({ page, context }) => {
 		await page.emulateMedia({ reducedMotion: 'reduce' });
-		await page.goto('/');
+		await page.goto('./');
 		await setMotion(page, 'reduced');
 		await context.setOffline(true);
 		await expect(page.getByTestId('offline-banner')).toBeVisible();
@@ -299,7 +299,7 @@ test.describe('phone offline and update UI', () => {
 	});
 
 	test('the room entry screen disables creating a room while offline', async ({ page, context }) => {
-		await page.goto('/play');
+		await page.goto('./play');
 		await expect(page.getByRole('button', { name: /create a room/i })).toBeVisible();
 		await page.waitForLoadState('networkidle');
 		await context.setOffline(true);

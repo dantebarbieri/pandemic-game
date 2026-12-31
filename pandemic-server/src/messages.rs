@@ -185,6 +185,8 @@ pub struct RoomLobbyState {
     pub last_outcome: Option<Outcome>,
     /// Reference for `GET /api/replays/{ref}` of the last finished game.
     pub replay_ref: Option<String>,
+    /// Only the accounts seated in the finished game may open that replay.
+    pub replay_accounts_only: bool,
     /// Rated room (§7.7). Only humans play rated games: seating a bot makes
     /// the room casual for good.
     pub rated: bool,
@@ -204,10 +206,13 @@ pub struct CreateRoomRequest {
     pub rated: bool,
 }
 
+/// `session_token` is absent in this and the other seat responses when the
+/// seat belongs to an account: only a `Hello` from that account opens it.
 #[derive(Debug, Serialize)]
 pub struct CreateRoomResponse {
     pub room_code: String,
-    pub session_token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_token: Option<String>,
     pub player_index: usize,
 }
 
@@ -219,14 +224,16 @@ pub struct JoinRoomRequest {
 
 #[derive(Debug, Serialize)]
 pub struct JoinRoomResponse {
-    pub session_token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_token: Option<String>,
     pub player_index: usize,
 }
 
 #[derive(Debug, Serialize)]
 pub struct PartyResponse {
     pub room_code: String,
-    pub session_token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_token: Option<String>,
     pub player_index: usize,
     /// The caller opened a new room instead of joining the party's room.
     pub created: bool,
@@ -251,7 +258,8 @@ pub struct SpectateRoomRequest {
 
 #[derive(Debug, Serialize)]
 pub struct SpectateRoomResponse {
-    pub session_token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_token: Option<String>,
     pub spectator_index: usize,
 }
 
@@ -278,7 +286,6 @@ pub struct AccountsMeta {
 #[derive(Debug, Serialize)]
 pub struct MyRoom {
     pub room_code: String,
-    pub session_token: String,
     pub phase: &'static str,
     pub spectator: bool,
     pub rated: bool,

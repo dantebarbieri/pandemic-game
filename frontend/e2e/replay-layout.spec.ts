@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 // A won Standard game (seed 1), re-simulated in the browser.
-const WATCH = '/replay?seed=1&difficulty=Standard&lineup=rollout,heuristic';
+const WATCH = './replay?seed=1&difficulty=Standard&lineup=rollout,heuristic';
 
 async function openFinalStep(page: Page) {
 	await page.goto(WATCH);

@@ -10,7 +10,7 @@ async function controlled(page: Page): Promise<void> {
 }
 
 /** Opens the app once online and waits until the worker has precached the shell and controls the page. */
-async function installed(page: Page, path = '/'): Promise<void> {
+async function installed(page: Page, path = './'): Promise<void> {
 	await page.goto(path);
 	await page.evaluate(() => navigator.serviceWorker.ready);
 	await page.reload();
@@ -18,7 +18,7 @@ async function installed(page: Page, path = '/'): Promise<void> {
 }
 
 test('the manifest is complete and every icon is a real image of its declared size', async ({ page, request }) => {
-	const res = await request.get('/manifest.webmanifest');
+	const res = await request.get('./manifest.webmanifest');
 	expect(res.status()).toBe(200);
 	expect(res.headers()['content-type']).toContain('manifest+json');
 	expect(res.headers()['cache-control']).toContain('no-cache');
@@ -27,7 +27,7 @@ test('the manifest is complete and every icon is a real image of its declared si
 		expect(m[key], key).toBeTruthy();
 	}
 	expect(m.display).toBe('standalone');
-	await page.goto('/');
+	await page.goto('./');
 	await expect(page.locator('link[rel="manifest"]')).toHaveAttribute('href', /manifest\.webmanifest/);
 
 	const purposes = new Set<string>();
@@ -57,25 +57,26 @@ test('the worker registers, takes control and precaches the shell including the 
 		return out;
 	});
 	expect(cached.some((p) => p.endsWith('.wasm'))).toBe(true);
-	expect(cached).toContain('/manifest.webmanifest');
-	expect(cached.some((p) => p.startsWith('/icons/'))).toBe(true);
-	expect(cached.some((p) => p.startsWith('/api'))).toBe(false);
+	expect(cached).toContain('/pandemic/manifest.webmanifest');
+	expect(cached.some((p) => p.startsWith('/pandemic/icons/'))).toBe(true);
+	expect(cached.some((p) => p.includes('/api'))).toBe(false);
+	expect(cached.every((p) => p.startsWith('/pandemic/') && !p.includes('/pandemic/pandemic'))).toBe(true);
 });
 
 test('the shell loads offline on every route and says it is offline', async ({ page, context }) => {
 	await installed(page);
 	await context.setOffline(true);
 	for (const [path, heading] of [
-		['/', /./],
-		['/play', /./],
-		['/rules', /./]
+		['./', /./],
+		['./play', /./],
+		['./rules', /./]
 	] as const) {
 		await page.goto(path);
 		await expect(page.locator('main')).toBeVisible();
 		await expect(page.locator('main')).toContainText(heading);
 		await expect(page.getByTestId('offline-banner')).toBeVisible();
 	}
-	await page.goto('/play/ABCD');
+	await page.goto('./play/ABCD');
 	await expect(page.locator('main')).toBeVisible();
 });
 
@@ -100,12 +101,12 @@ test('a local game is played offline and survives an offline reload', async ({ p
 
 test('/api is never answered from a cache', async ({ page, context }) => {
 	await installed(page);
-	const online = await page.evaluate(async () => (await fetch('/api/rooms/ABCD')).status);
+	const online = await page.evaluate(async () => (await fetch('/pandemic/api/rooms/ABCD')).status);
 	expect(online).toBe(503);
 	await context.setOffline(true);
 	const offline = await page.evaluate(async () => {
 		try {
-			return (await fetch('/api/rooms/ABCD')).status;
+			return (await fetch('/pandemic/api/rooms/ABCD')).status;
 		} catch {
 			return 'network-error';
 		}
@@ -118,7 +119,7 @@ test('a new version waits behind an "Update available" prompt until the player r
 	await expect(page.getByTestId('update-prompt')).toHaveCount(0);
 	const firstController = await page.evaluate(() => navigator.serviceWorker.controller?.scriptURL);
 
-	await request.get('/__bump');
+	await request.get('./__bump');
 	await page.evaluate(async () => {
 		const reg = await navigator.serviceWorker.getRegistration();
 		await reg?.update();
@@ -172,7 +173,7 @@ for (const size of [
 		await page.reload();
 		await controlled(page);
 
-		await request.get('/__bump');
+		await request.get('./__bump');
 		await page.evaluate(async () => {
 			await (await navigator.serviceWorker.getRegistration())?.update();
 		});

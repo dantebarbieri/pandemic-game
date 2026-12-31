@@ -2,6 +2,12 @@
 members = ["pandemic-core", "pandemic-wasm", "pandemic-server", "pandemic-calibrate"]
 resolver = "3"
 
+# The one pin of the shared accounts project. After moving it, run
+# `node scripts/vendor-accounts.mjs` and `pnpm install` in frontend/ for the browser client.
+[workspace.dependencies]
+game-accounts = { git = "https://github.com/dantebarbieri/game-accounts", rev = "d97f3ce071161dc62f10f80a50935b3b5b994c54" }
+game-ratings = { git = "https://github.com/dantebarbieri/game-accounts", rev = "d97f3ce071161dc62f10f80a50935b3b5b994c54" }
+
 [profile.release]
 opt-level = "s"
 lto = true

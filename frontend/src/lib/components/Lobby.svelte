@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { DIFFICULTIES, type Difficulty } from '#lib/play/types.ts';
 	import type { OnlineController } from '#lib/play/online-controller.svelte.ts';
 	import { lossText } from '#lib/game/info.ts';
@@ -29,7 +30,7 @@
 	const canStart = $derived(ctrl.isHost && lobby !== null && seated >= lobby.min_players);
 
 	const link = $derived(
-		typeof window === 'undefined' ? '' : `${window.location.origin}/play/${ctrl.code}`
+		typeof window === 'undefined' ? '' : `${window.location.origin}${resolve(`play/${ctrl.code}`)}`
 	);
 
 	const difficultyInfo: Record<Difficulty, { epidemics: number; text: string }> = {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { EVENT_SCENES, SCENE_INFO, SCENE_NAMES, isSceneName } from '#lib/lab/scenes.ts';
 	import LabStage from './LabStage.svelte';
@@ -28,9 +29,9 @@
 		<ul>
 			{#each SCENE_NAMES as name (name)}
 				<li>
-					<a href="/lab?scene={name}">{SCENE_INFO[name].title}</a>
+					<a href={resolve(`/lab?scene=${name}`)}>{SCENE_INFO[name].title}</a>
 					{#if EVENT_SCENES.includes(name)}
-						(<a href="/lab?scene={name}&autoplay=1">autoplay</a>)
+						(<a href={resolve(`/lab?scene=${name}&autoplay=1`)}>autoplay</a>)
 					{/if}
 					<span class="muted">{SCENE_INFO[name].description}</span>
 				</li>

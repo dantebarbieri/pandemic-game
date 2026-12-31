@@ -11,12 +11,15 @@ use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::mpsc;
 
 use crate::AppState;
-use crate::accounts::Accounts;
+use crate::accounts::{Accounts, cannot_check};
 use crate::messages::{ClientMessage, ServerMessage};
 use crate::room::{RoomError, SharedRoom, Who};
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Close code for a `Hello` that cannot be checked until accounts is reachable.
+const CLOSE_TRY_AGAIN: u16 = 1013;
 
 type WsSink = SplitSink<WebSocket, Message>;
 
@@ -51,6 +54,10 @@ pub async fn handle_hello_socket(
         .await
     {
         Ok(player) => player,
+        Err(e) if cannot_check(&e) => {
+            close_with(&mut ws_tx, CLOSE_TRY_AGAIN, "Try again").await;
+            return;
+        }
         Err(e) => {
             send_msg(
                 &mut ws_tx,

@@ -1,4 +1,6 @@
 import type { PlayerView, Waiting } from './types';
+import type { OnlineSession, SessionRole } from './session';
+import type { RoomLobbyState } from './ws-client';
 import { roleName } from '#lib/game/info.ts';
 
 /** The seat whose input the engine needs next (the first one for a multi-player window). */
@@ -30,6 +32,15 @@ export function defaultSeatName(seat: number): string {
 export function seatName(names: readonly string[], seat: number): string {
 	const given = names[seat]?.trim();
 	return given ? given : defaultSeatName(seat);
+}
+
+/** Whether the server would show this player the finished game's replay (docs/protocol.md, Replays). */
+export function canWatchReplay(
+	lobby: Pick<RoomLobbyState, 'replay_accounts_only'>,
+	session: Pick<OnlineSession, 'account'>,
+	role: SessionRole
+): boolean {
+	return !lobby.replay_accounts_only || (role === 'player' && session.account !== undefined);
 }
 
 /** "Alex (Medic)" style label; falls back gracefully before roles are known. */

@@ -36,7 +36,11 @@ export interface FakeRoom {
 	/** Whether a new socket is told that a bot plays the other seat while its player is away. */
 	standIn: boolean;
 	/** What a new socket is told; a lobby gets no game. */
-	phase: 'lobby' | 'playing';
+	phase: 'lobby' | 'playing' | 'finished';
+	/** An account had a seat in the finished game, so only accounts may see its replay. */
+	replayAccountsOnly: boolean;
+	/** Game tokens that opened a socket for an account's seat. */
+	hellos: string[];
 	/** Frames the page sent, in order (Ping frames excluded). */
 	received: { type: string; rev?: number; action?: { type: string } }[];
 	/** Sockets opened so far. */
@@ -63,6 +67,8 @@ export async function installFakeRoom(page: Page | BrowserContext, seed = 777): 
 		gone: false,
 		standIn: false,
 		phase: 'playing',
+		replayAccountsOnly: false,
+		hellos: [],
 		received: [],
 		connections: 0,
 		drop: () => live?.close(),
@@ -92,7 +98,7 @@ export async function installFakeRoom(page: Page | BrowserContext, seed = 777): 
 
 	await page.route('**/api/rooms', (route) =>
 		route.request().method() === 'POST'
-			? route.fulfill({ json: { room_code: CODE, session_token: 'tok', player_index: 0 } })
+			? route.fulfill({ json: { room_code: CODE, player_index: 0, ...(!route.request().headers().authorization && { session_token: 'tok' }) } })
 			: route.fallback()
 	);
 	await page.route(`**/api/rooms/${CODE}`, (route) =>
@@ -112,8 +118,13 @@ export async function installFakeRoom(page: Page | BrowserContext, seed = 777): 
 		}
 		live = ws;
 		ws.onMessage((raw) => {
-			const msg = JSON.parse(String(raw)) as { type: string; rev?: number; action?: { type: string } };
+			const msg = JSON.parse(String(raw)) as { type: string; token?: string; rev?: number; action?: { type: string } };
 			if (msg.type === 'Ping') return;
+			if (msg.type === 'Hello') {
+				room.hellos.push(msg.token ?? '');
+				ws.send(JSON.stringify({ type: 'Welcome', player_index: 0 }));
+				return welcome();
+			}
 			room.received.push(msg);
 			if (msg.type !== 'Action') return;
 			if (msg.rev !== rev) {
@@ -145,32 +156,42 @@ export async function installFakeRoom(page: Page | BrowserContext, seed = 777): 
 			{ slot: 0, player_id: seat, name: 'Tester', connected: true, disconnect_secs: null },
 			{ slot: 1, player_id: 1 - seat, name: 'Friend', connected: !room.standIn, disconnect_secs: null, ...(room.standIn && { bot: 'planner', bot_takeover: true }) }
 		];
-		ws.send(
-			JSON.stringify({
-				type: 'RoomState',
-				state: {
-					room_code: CODE,
-					phase: room.phase,
-					players,
-					spectators: [],
-					min_players: 2,
-					max_players: 5,
-					difficulty: 'Introductory',
-					open_hands: true,
-					creator: 0,
-					idle_timeout_secs: null,
-					last_outcome: null
-				}
-			})
-		);
-		if (room.phase === 'playing') ws.send(JSON.stringify({ type: 'GameStarted', rev, events, state: JSON.parse(game.view(seat)) }));
+		const welcome = () => {
+			ws.send(
+				JSON.stringify({
+					type: 'RoomState',
+					state: {
+						room_code: CODE,
+						phase: room.phase,
+						players,
+						spectators: [],
+						min_players: 2,
+						max_players: 5,
+						difficulty: 'Introductory',
+						open_hands: true,
+						creator: 0,
+						idle_timeout_secs: null,
+						last_outcome: room.phase === 'finished' ? 'Won' : null,
+						replay_ref: room.phase === 'finished' ? 'r1' : null,
+						replay_accounts_only: room.replayAccountsOnly
+					}
+				})
+			);
+			if (room.phase === 'playing') ws.send(JSON.stringify({ type: 'GameStarted', rev, events, state: JSON.parse(game.view(seat)) }));
+			if (room.phase === 'finished') {
+				const state = { ...JSON.parse(game.view(seat)), outcome: 'Won', waiting: { type: 'Finished', outcome: 'Won' }, legal: [] };
+				ws.send(JSON.stringify({ type: 'GameState', rev, state }));
+			}
+		};
+		// Without a token the socket starts with `Hello`.
+		if (new URL(ws.url()).searchParams.has('token')) welcome();
 	});
 	return room;
 }
 
 /** Create the room through the real entry screen and wait for the board. */
 export async function enterFakeRoom(page: Page): Promise<void> {
-	await page.goto('/play');
+	await page.goto('./play');
 	await page.getByLabel('Your name').fill('Tester');
 	await page.getByRole('button', { name: /create a room/i }).click();
 	await page.getByRole('group', { name: /World map/i }).waitFor();
