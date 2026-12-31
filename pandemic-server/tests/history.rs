@@ -281,6 +281,10 @@ async fn a_casual_game_reports_the_team_result_for_every_kind_of_seat() {
         Some(Uuid::from_u128(BOT_ACCOUNT))
     );
     assert_eq!(report.seats[2].bot.as_ref().unwrap().strategy, "heuristic");
+    assert_eq!(
+        report.seats[2].display_name.as_deref(),
+        Some("Heuristic-PA")
+    );
     for seat in &report.seats {
         assert_eq!(seat.result, team);
         assert_eq!(seat.end, SeatEnd::Completed);

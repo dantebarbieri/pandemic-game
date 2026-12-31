@@ -123,6 +123,21 @@ for (const size of SIZES) {
 			expect(await isTappable(deal)).toBe(true);
 		});
 
+		test('bots show their name and type in setup and during play', async ({ page }) => {
+			await page.goto('/');
+			await page.getByRole('link', { name: /local pass-and-play/i }).click();
+			await page.getByRole('radio', { name: '4', exact: true }).click();
+			await page.getByLabel('Name for seat 1').fill('leo');
+			for (const seat of [2, 3, 4]) await page.getByLabel(`Who plays seat ${seat}`).selectOption('heuristic');
+			await expect(page.getByLabel('Name for seat 3')).toHaveAttribute('placeholder', 'Zoe');
+			await noSidewaysScroll(page);
+			await page.getByRole('button', { name: /deal the cards/i }).click();
+			const seats = page.getByRole('region', { name: 'Players' }).getByRole('listitem');
+			await expect(seats.locator('.who strong')).toHaveText(['leo', 'Mia', 'Zoe', 'Max']);
+			await expect(seats.getByTestId('bot-type')).toHaveText(Array(3).fill('· Heuristic bot'));
+			await noSidewaysScroll(page);
+		});
+
 		test('the board, its map controls and the action bar work by touch', async ({ page }) => {
 			await startLocalGame(page, { seed: 31 });
 			await setMotion(page, 'reduced');

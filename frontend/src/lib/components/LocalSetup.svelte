@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { defaultSeatName } from '#lib/play/seating.ts';
+	import { fillSeatNames, LOCAL_BOTS } from '#lib/play/bot-names.ts';
 	import { MAX_NAME_LENGTH, type LocalSetup } from '#lib/play/session.ts';
 	import { DIFFICULTIES, type Difficulty, type Role } from '#lib/play/types.ts';
 	import RolePicker from './RolePicker.svelte';
@@ -23,10 +23,8 @@
 	let roleChoice = $state(untrack(() => initial.roleChoice === true));
 	let marks = $state<Role[][]>(untrack(() => Array.from({ length: 6 }, (_, i) => initial.rolePreferences?.[i] ?? [])));
 
-	const botLabels: Record<string, string> = {
-		heuristic: 'Heuristic bot', rollout: 'Rollout bot',
-		planner: 'Planner bot'
-	};
+	/** The name each seat will have, including the ones unnamed bots get. */
+	const seatNames = $derived(fillSeatNames(names, bots, players));
 
 	const counts = [2, 3, 4, 5, 6];
 	const handSize = $derived(6 - players);
@@ -42,7 +40,7 @@
 		onstart({
 			players,
 			difficulty,
-			names: names.slice(0, players).map((n, i) => n.trim() || (bots[i] ? `${botLabels[bots[i]]} ${i + 1}` : '')),
+			names: names.slice(0, players).map((n) => n.trim()),
 			bots: bots.slice(0, players).map((b) => b || null),
 			roleChoice,
 			rolePreferences: marks.slice(0, players).map((m) => [...m])
@@ -91,13 +89,13 @@
 		<div class="names">
 			{#each Array.from({ length: players }, (_, i) => i) as i (i)}
 				<div class="seat">
-					<Avatar name={names[i].trim() || String(i + 1)} seat={i} size={38} />
+					<Avatar name={names[i].trim() || (bots[i] ? seatNames[i] : String(i + 1))} seat={i} size={38} />
 					<label class="field">
 						Name for seat {i + 1}
 						<input
 							type="text"
 							maxlength={MAX_NAME_LENGTH}
-							placeholder={defaultSeatName(i)}
+							placeholder={seatNames[i]}
 							bind:value={names[i]}
 						/>
 					</label>
@@ -105,7 +103,7 @@
 						Played by
 						<select bind:value={bots[i]} aria-label={`Who plays seat ${i + 1}`}>
 							<option value="">Human</option>
-							{#each Object.entries(botLabels) as [id, label] (id)}
+							{#each LOCAL_BOTS as [id, label] (id)}
 								<option value={id}>{label}</option>
 							{/each}
 						</select>
@@ -146,7 +144,7 @@
 		{#if roleChoice}
 			<div class="marks">
 				{#each Array.from({ length: players }, (_, i) => i) as i (i)}
-					{@const who = names[i].trim() || defaultSeatName(i)}
+					{@const who = seatNames[i]}
 					<div class="seat-marks">
 						<p class="small"><strong>{who}</strong></p>
 						<RolePicker

@@ -195,11 +195,21 @@ pub fn build(input: Input<'_>) -> Option<HistoryReport> {
             if let Some(side) = &side {
                 seat_facets.insert("role".into(), Value::String(side.clone()));
             }
+            // Bots are recorded by account, not by their name at the table.
+            let display_name = match s.bot {
+                Some(strategy) => Some(
+                    strategy
+                        .account_name()
+                        .unwrap_or(strategy.label())
+                        .to_string(),
+                ),
+                None => (!s.name.is_empty()).then(|| s.name.clone()),
+            };
             HistorySeat {
                 seat: seat as u16,
                 account_id,
                 kind,
-                display_name: (!s.name.is_empty()).then(|| s.name.clone()),
+                display_name,
                 bot,
                 result,
                 place: None,

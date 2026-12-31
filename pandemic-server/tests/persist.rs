@@ -186,10 +186,10 @@ async fn only_the_host_adds_bots_and_only_offered_strategies() {
         let state = host.recv_until("RoomState").await["state"].clone();
         let players = state["players"].as_array().unwrap();
         if players.len() == 4 {
-            assert_eq!(players[2]["name"], "Heuristic-PA");
+            assert_eq!(players[2]["name"], "Mia");
             assert_eq!(players[2]["bot"], "heuristic");
             assert_eq!(players[2]["connected"], true);
-            assert_eq!(players[3]["name"], "Rollout-PA");
+            assert_eq!(players[3]["name"], "Leo");
             assert_eq!(players[3]["bot"], "rollout");
             assert!(players[0]["bot"].is_null());
             break;
@@ -229,6 +229,7 @@ async fn a_bot_seat_plays_to_the_end_and_the_replay_appears() {
         "setup plus one step per action"
     );
     assert_eq!(bundle["header"]["seats"][1]["bot_strategy"], "heuristic");
+    assert_eq!(bundle["header"]["seats"][1]["display_name"], "Mia");
     assert!(
         steps.iter().any(|s| s["actor_seat"] == 1),
         "the bot played its seat"

@@ -42,6 +42,8 @@
 		view: PlayerView;
 		cities: MapCity[];
 		names: readonly string[];
+		/** The kind of bot in each seat, `null` for a human. */
+		botTypes?: readonly (string | null)[];
 		batches: readonly LogBatch[];
 		lastEvents: readonly GameEvent[];
 		onaction: (action: PlayerAction) => void;
@@ -53,7 +55,7 @@
 		stale?: boolean;
 	}
 
-	let { view: liveView, cities, names, batches, lastEvents, onaction, toolbar, gameOver, stale = false }: Props = $props();
+	let { view: liveView, cities, names, botTypes = [], batches, lastEvents, onaction, toolbar, gameOver, stale = false }: Props = $props();
 
 	// While stale, no action is legal, so every control that derives from `legal` disables itself.
 	const view = $derived<PlayerView>(stale ? { ...liveView, legal: [], event_offers: [] } : liveView);
@@ -298,7 +300,7 @@
 	</div>
 
 	<div class="players">
-		<PlayersPanel {view} {cities} {names} onhover={(c) => (hovered = c)} />
+		<PlayersPanel {view} {cities} {names} {botTypes} onhover={(c) => (hovered = c)} />
 	</div>
 	</div>
 

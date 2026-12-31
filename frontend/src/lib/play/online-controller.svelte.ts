@@ -1,5 +1,6 @@
 import { appendBatch, type LogBatch } from '#lib/game/log.ts';
 import { loadMap, loadWasm } from '#lib/wasm.ts';
+import { botLabel } from './bot-names.ts';
 import type { GameSource } from './controller';
 import { ApiError, DEFAULT_SERVER_URL, roomInfo, seatExists, wsUrl } from './rest-client';
 import { clearSession, forgetSeat, rememberSeat, saveSession, type OnlineSession } from './session';
@@ -102,6 +103,16 @@ export class OnlineController implements GameSource {
 			if (p.player_id !== null && p.player_id < count) names[p.player_id] = p.name;
 		}
 		return names;
+	}
+
+	/** The kind of bot playing each engine seat, `null` for a human. */
+	get botTypes(): (string | null)[] {
+		const types: (string | null)[] = Array.from({ length: this.view?.players.length ?? 0 }, () => null);
+		for (const p of this.lobby?.players ?? []) {
+			if (!p.bot || p.player_id === null || p.player_id >= types.length) continue;
+			types[p.player_id] = p.bot_takeover ? `${botLabel(p.bot)} standing in` : botLabel(p.bot);
+		}
+		return types;
 	}
 
 	connect() {
