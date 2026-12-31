@@ -8,7 +8,7 @@ import { tabTo } from './helpers';
 const bubble = (page: Page) => page.getByTestId('bot-bubble');
 
 async function setupWithTwoBots(page: Page) {
-	await page.goto('/play?mode=local');
+	await page.goto('./play?mode=local');
 	await page.getByRole('radio', { name: '3', exact: true }).click();
 	await page.getByLabel('Who plays seat 2').selectOption('heuristic');
 	await page.getByLabel('Who plays seat 3').selectOption('planner');

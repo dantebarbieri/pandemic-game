@@ -23,7 +23,7 @@ use pandemic_server::{AppStateInner, admin, bots, resume_games};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-const ISSUER: &str = "https://accounts.danteb.com";
+const ISSUER: &str = "https://games.danteb.com";
 
 struct Env {
     server: TestServer,
@@ -135,7 +135,7 @@ impl Env {
             .await
             .unwrap();
         assert_eq!(joined["player_index"], 1, "{joined}");
-        (bo, joined["session_token"].as_str().unwrap().to_string())
+        (bo, self.server.room_token(code, 1).await)
     }
 
     /// Connect without a room token and sign in with `Hello`.
@@ -232,11 +232,8 @@ async fn a_signed_in_player_gets_their_seat_back_and_can_list_their_rooms() {
         .await
         .unwrap();
     assert_eq!(mine[0]["room_code"], code);
-    assert_eq!(mine[0]["session_token"], first["session_token"]);
     assert_eq!(mine[0]["spectator"], false);
 
-    let bad = env.post_as("/rooms", Some("not-a-jwt"), json!({})).await;
-    assert_eq!(bad.status(), 401);
     let anonymous = env
         .server
         .http()
@@ -260,6 +257,163 @@ async fn a_signed_in_player_gets_their_seat_back_and_can_list_their_rooms() {
     assert_eq!(meta["accounts"]["rated_rooms"], false);
 }
 
+/// The status a WebSocket upgrade is refused with.
+async fn refused(url: &str) -> u16 {
+    use tokio_tungstenite::tungstenite::Error;
+    match tokio_tungstenite::connect_async(url).await {
+        Err(Error::Http(resp)) => resp.status().as_u16(),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn casual_rooms_need_only_a_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_on(dir.path(), true, Arc::default()).await;
+    let (code, host) = env.server.create_room("Ann").await;
+    let (bo, _) = env.server.join(&code, "Bo").await;
+    let (watcher, _) = env.server.spectate(&code, "Cy").await;
+    let mut ann = env.server.connect(&code, &host).await;
+    let mut bo = env.server.connect(&code, &bo).await;
+    env.server.connect(&code, &watcher).await;
+    ann.send(json!({ "type": "StartGame" })).await;
+    ann.recv_until("GameStarted").await;
+    bo.recv_until("GameStarted").await;
+
+    // Mixed with an account's seat it is the same.
+    let ada = token(&env.fake, Uuid::new_v4(), Uuid::new_v4(), false);
+    let created: Value = env
+        .post_as("/rooms", Some(&ada), json!({}))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let code = created["room_code"].as_str().unwrap();
+    let (di, slot) = env.server.join(code, "Di").await;
+    assert_eq!(slot, 1);
+    env.server
+        .connect(code, &di)
+        .await
+        .recv_until("RoomState")
+        .await;
+
+    // A name is still needed, and rated rooms need an account.
+    let nameless = env.post_as("/rooms", None, json!({})).await;
+    assert_eq!(nameless.status(), 400);
+    let rated: Value = env
+        .post_as("/rooms", Some(&ada), json!({ "rated": true }))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let path = format!("/rooms/{}/join", rated["room_code"].as_str().unwrap());
+    let anonymous = env
+        .post_as(&path, None, json!({ "player_name": "Di" }))
+        .await;
+    assert_eq!(anonymous.status(), 400);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_header_that_does_not_check_out_is_never_anonymous() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_on(dir.path(), false, Arc::default()).await;
+    let (code, _) = env.server.create_room("Ann").await;
+    let now = unix_now();
+    let claims = |aud: &str, exp| AccessClaims {
+        iss: ISSUER.into(),
+        sub: Uuid::new_v4(),
+        sid: Uuid::new_v4(),
+        aud: aud.into(),
+        kind: AccountKind::Full,
+        name: "Ada".into(),
+        flag: None,
+        iat: now - 7200,
+        exp,
+        kv: 1,
+    };
+    let expired = env.fake.issuer.issue(&claims("pandemic", now - 3600));
+    let other_game = env.fake.issuer.issue(&claims("skyjo", now + 600));
+    for path in [
+        "/rooms".to_string(),
+        format!("/rooms/{code}/join"),
+        format!("/rooms/{code}/spectate"),
+        format!("/party/{}", Uuid::new_v4()),
+    ] {
+        for header in [
+            "",
+            "Bearer",
+            "Bearer nope",
+            "Basic QTpC",
+            &format!("Bearer {expired}"),
+            &format!("Bearer {other_game}"),
+        ] {
+            let resp = env
+                .server
+                .http()
+                .post(env.server.url(&path))
+                .header("authorization", header)
+                .json(&json!({ "player_name": "Eve" }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), 401, "{path} with {header:?}");
+        }
+    }
+    assert_eq!(env.server.state.lobby.rooms.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_accounts_seat_opens_only_for_that_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = env_on(dir.path(), false, Arc::default()).await;
+    let (code, _) = env.server.create_room("Ann").await;
+    let ada = token(&env.fake, Uuid::new_v4(), Uuid::new_v4(), true);
+    for (path, slot) in [
+        (format!("/rooms/{code}/join"), 1),
+        (format!("/party/{}", Uuid::new_v4()), 0),
+    ] {
+        let seat: Value = env
+            .post_as(&path, Some(&ada), json!({}))
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(seat["player_index"], slot);
+        assert!(seat.get("session_token").is_none(), "{seat}");
+    }
+    let watching: Value = env
+        .post_as(
+            &format!("/rooms/{code}/spectate"),
+            Some(&token_named(
+                &env.fake,
+                Uuid::new_v4(),
+                Uuid::new_v4(),
+                false,
+                "Bo",
+            )),
+            json!({}),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(watching.get("session_token").is_none(), "{watching}");
+
+    let leaked = env.server.room_token(&code, 1).await;
+    assert_eq!(refused(&env.server.ws_url(&code, &leaked)).await, 401);
+    let taken = env
+        .post_as(
+            &format!("/rooms/{code}/join"),
+            None,
+            json!({ "player_name": "Guest-1" }),
+        )
+        .await;
+    assert_eq!(taken.status(), 400, "nobody takes a seat over by its name");
+    let (_, welcome) = env.hello(&code, &ada).await;
+    assert_eq!(welcome["type"], "Welcome");
+    assert_eq!(welcome["player_index"], 1);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_signed_in_player_opening_a_party_twice_keeps_one_seat() {
     let dir = tempfile::tempdir().unwrap();
@@ -281,7 +435,7 @@ async fn a_signed_in_player_opening_a_party_twice_keeps_one_seat() {
     assert_eq!(first["created"], true);
     assert_eq!(again["created"], false);
     assert_eq!(again["room_code"], first["room_code"]);
-    assert_eq!(again["session_token"], first["session_token"]);
+    assert_eq!(again["player_index"], first["player_index"]);
 
     let bad = env
         .post_as(&path, Some("nope"), json!({ "player_name": "Eve" }))
@@ -362,10 +516,10 @@ async fn a_rated_game_has_no_undo_and_reports_one_team_result() {
         .await
         .unwrap();
     let code = created["room_code"].as_str().unwrap().to_string();
-    let room_token = created["session_token"].as_str().unwrap().to_string();
+    let room_token = env.server.room_token(&code, 0).await;
 
     let (bo, bo_token) = env.join_bo(&code).await;
-    let mut client = env.server.connect(&code, &room_token).await;
+    let (mut client, _) = env.hello(&code, &host).await;
     client.send(json!({ "type": "StartGame" })).await;
     client.recv_until("GameStarted").await;
 
@@ -462,10 +616,7 @@ async fn a_rated_game_cannot_start_while_accounts_is_failing() {
         .await
         .unwrap();
     let code = created["room_code"].as_str().unwrap().to_string();
-    let mut client = env
-        .server
-        .connect(&code, created["session_token"].as_str().unwrap())
-        .await;
+    let (mut client, _) = env.hello(&code, &host).await;
     env.join_bo(&code).await;
 
     env.fake.fail_next(503);
@@ -491,10 +642,7 @@ async fn rated_rooms_refuse_role_choice_and_deal_random_roles() {
         .await
         .unwrap();
     let code = created["room_code"].as_str().unwrap().to_string();
-    let mut client = env
-        .server
-        .connect(&code, created["session_token"].as_str().unwrap())
-        .await;
+    let (mut client, _) = env.hello(&code, &host).await;
     env.join_bo(&code).await;
 
     client
@@ -528,10 +676,7 @@ async fn a_bot_teammate_makes_a_rated_room_casual() {
         .await
         .unwrap();
     let code = created["room_code"].as_str().unwrap().to_string();
-    let mut client = env
-        .server
-        .connect(&code, created["session_token"].as_str().unwrap())
-        .await;
+    let (mut client, _) = env.hello(&code, &host).await;
     assert_eq!(client.recv_until("RoomState").await["state"]["rated"], true);
 
     client
@@ -702,9 +847,9 @@ async fn a_rated_result_waits_out_an_outage_and_is_delivered_after_a_restart() {
         .await
         .unwrap();
     let code = created["room_code"].as_str().unwrap().to_string();
-    let room_token = created["session_token"].as_str().unwrap().to_string();
+    let room_token = env.server.room_token(&code, 0).await;
     let (_, bo_token) = env.join_bo(&code).await;
-    let mut client = env.server.connect(&code, &room_token).await;
+    let (mut client, _) = env.hello(&code, &host).await;
     // Accounts goes away right after the game opens.
     for _ in 0..100_000 {
         env.fake.fail_next(503);

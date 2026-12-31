@@ -65,7 +65,7 @@ describe('LocalHistoryQueue', () => {
 		});
 		queue.enqueue(submission('g1'));
 		await queue.flush();
-		expect(saved).toHaveBeenCalledWith('g1', '/replay/r');
+		expect(saved).toHaveBeenCalledWith('g1', '/pandemic/replay/r');
 		expect(queue.read()).toEqual([]);
 		const [, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
 		expect(JSON.parse(init.body as string)).toEqual(submission('g1'));
@@ -105,11 +105,11 @@ describe('LocalHistoryQueue', () => {
 	});
 
 	it('sends after a refreshed token works', async () => {
-		const { queue } = setup([json(401), json(200, { status: 'duplicate', replay_url: '/replay/x' })]);
+		const { queue } = setup([json(401), json(200, { status: 'duplicate', local_ref: 'x', replay_url: '/replay/x' })]);
 		queue.enqueue(submission('a'));
 		await queue.flush();
 		expect(queue.read()).toEqual([]);
-		expect(queue.saved.get('a')).toBe('/replay/x');
+		expect(queue.saved.get('a')).toBe('/pandemic/replay/x');
 	});
 
 	it('queues nothing without a full account and never sends another account’s games', async () => {

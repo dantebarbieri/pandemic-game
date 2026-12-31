@@ -1,5 +1,6 @@
 // Typed wrapper for the room WebSocket. Message unions mirror docs/protocol.md.
 
+import { SignInNeeded } from './session';
 import type {
 	Difficulty,
 	GameEvent,
@@ -48,6 +49,8 @@ export interface RoomLobbyState {
 	last_outcome: Outcome | null;
 	/** Reference for `GET /api/replays/{ref}` of the last finished game (servers with storage). */
 	replay_ref?: string | null;
+	/** That replay opens only for the players who had an account in the game. */
+	replay_accounts_only?: boolean;
 	/** Rated room: humans only. Seating a bot makes it casual for good. */
 	rated?: boolean;
 	/** Role-choice house rule (casual rooms only): roles are dealt from each player's marks. */
@@ -118,6 +121,10 @@ export interface WsClientOptions {
 	url: string;
 	onMessage: (msg: ServerMessage) => void;
 	onStatusChange?: (status: WsStatus, attempt: number) => void;
+	/** For an account's seat: a game token to open the socket with. `renew` asks for a fresh one. */
+	hello?: (renew: boolean) => Promise<string>;
+	/** The seat's account is not signed in; the client has stopped. */
+	onSignIn?: () => void;
 	/** Ms between `Ping` frames. Set to 0 to disable. */
 	heartbeatMs?: number;
 }
@@ -146,6 +153,8 @@ export function parseServerMessage(raw: string): ServerMessage | null {
 /** WebSocket with exponential-backoff reconnect and a heartbeat. */
 /** Close code for a deliberate Leave: frees a party-lobby seat at once (docs/protocol.md). */
 export const CLOSE_LEFT = 4000;
+/** Close code for a `Hello` that failed, or an account that signed out since. */
+const CLOSE_SIGN_IN = 4401;
 
 export class RoomWsClient {
 	#url: string;
@@ -156,18 +165,47 @@ export class RoomWsClient {
 	#heartbeat: ReturnType<typeof setInterval> | null = null;
 	#retry: ReturnType<typeof setTimeout> | null = null;
 	#attempt = 0;
+	#hello: ((renew: boolean) => Promise<string>) | undefined;
+	#onSignIn: (() => void) | undefined;
+	/** The last token was refused: ask for a fresh one, once. */
+	#renew = false;
+	#dialing = false;
 	#disposed = false;
 
 	constructor(opts: WsClientOptions) {
 		this.#url = opts.url;
 		this.#onMessage = opts.onMessage;
 		this.#onStatus = opts.onStatusChange;
+		this.#hello = opts.hello;
+		this.#onSignIn = opts.onSignIn;
 		this.#heartbeatMs = opts.heartbeatMs ?? 15_000;
 	}
 
 	connect() {
 		if (this.#disposed) return;
 		this.#onStatus?.('connecting', this.#attempt);
+		if (!this.#hello) return this.#open();
+		this.#dialing = true;
+		this.#hello(this.#renew)
+			.finally(() => (this.#dialing = false))
+			.then(
+				(token) => this.#open(token),
+				(e: unknown) => {
+					if (this.#disposed) return;
+					if (e instanceof SignInNeeded) return this.#signIn();
+					this.#onStatus?.('closed', this.#attempt);
+					this.#scheduleReconnect();
+				}
+			);
+	}
+
+	#signIn() {
+		this.dispose();
+		this.#onSignIn?.();
+	}
+
+	#open(token?: string) {
+		if (this.#disposed) return;
 		let sock: WebSocket;
 		try {
 			sock = new WebSocket(this.#url);
@@ -178,20 +216,35 @@ export class RoomWsClient {
 		}
 		this.#sock = sock;
 		let openedAt = 0;
-		sock.onopen = () => {
+		const ready = () => {
 			openedAt = Date.now();
 			this.#onStatus?.('open', 0);
 			this.#startHeartbeat();
 		};
+		sock.onopen = () => {
+			if (token === undefined) ready();
+			else sock.send(JSON.stringify({ type: 'Hello', token }));
+		};
 		sock.onmessage = (ev) => {
 			const msg = parseServerMessage(String(ev.data));
+			if (msg?.type === 'Welcome') {
+				this.#renew = false;
+				ready();
+			}
+			// A refused `Hello` is answered with an error and then CLOSE_SIGN_IN, handled below.
+			if (msg?.type === 'Error' && token !== undefined && openedAt === 0) return;
 			if (msg) this.#onMessage(msg);
 			else console.warn('[ws] ignoring malformed frame');
 		};
 		sock.onerror = () => this.#onStatus?.('error', this.#attempt);
-		sock.onclose = () => {
+		sock.onclose = (ev) => {
 			this.#stopHeartbeat();
 			if (this.#sock === sock) this.#sock = null;
+			if (this.#hello && ev.code === CLOSE_SIGN_IN && !this.#disposed) {
+				if (this.#renew) return this.#signIn();
+				this.#renew = true;
+				return this.connect();
+			}
 			// Only a connection that held for a while resets the backoff, so two tabs sharing one
 			// session (the server keeps only the newest socket) slow down instead of fighting.
 			if (openedAt > 0 && Date.now() - openedAt >= STABLE_MS) this.#attempt = 0;
@@ -211,7 +264,7 @@ export class RoomWsClient {
 
 	/** Skip the pending backoff and reconnect right now (e.g. the tab became visible). */
 	reconnectNow() {
-		if (this.#disposed || this.#sock) return;
+		if (this.#disposed || this.#sock || this.#dialing) return;
 		if (this.#retry) clearTimeout(this.#retry);
 		this.#retry = null;
 		this.connect();

@@ -51,7 +51,7 @@ test.describe('online room connection', () => {
 	});
 
 	test('the room entry screen explains being offline and keeps the local game available', async ({ page, context }) => {
-		await page.goto('/play');
+		await page.goto('./play');
 		await page.getByLabel('Your name').fill('Tester');
 		await context.setOffline(true);
 		await expect(page.getByTestId('entry-offline')).toBeVisible();

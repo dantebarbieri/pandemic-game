@@ -3,9 +3,9 @@ import { EVENT_SCENES, labRoot, openScene, replayScene, SCENES, STATIC_SCENES } 
 
 test.describe('lab scenes', () => {
 	test('the picker lists every scene', async ({ page }) => {
-		await page.goto('/lab');
-		await expect(page.locator('a[href^="/lab?scene="]').first()).toBeVisible();
-		const hrefs = await page.locator('a[href^="/lab?scene="]').evaluateAll((links) =>
+		await page.goto('./lab');
+		await expect(page.locator('a[href^="/pandemic/lab?scene="]').first()).toBeVisible();
+		const hrefs = await page.locator('a[href^="/pandemic/lab?scene="]').evaluateAll((links) =>
 			links.map((a) => new URL((a as HTMLAnchorElement).href).searchParams.get('scene'))
 		);
 		for (const scene of SCENES) expect(hrefs, scene).toContain(scene);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { awaitedSeat, awaitedSeats, defaultSeatName, seatName, waitingText } from '../seating';
+import { awaitedSeat, awaitedSeats, canWatchReplay, defaultSeatName, seatName, waitingText } from '../seating';
 import {
 	DEFAULT_LOCAL_SETUP,
 	cleanName,
@@ -148,7 +148,7 @@ describe('accounts on the REST client', () => {
 	});
 
 	it('lists the account rooms', async () => {
-		const calls = stubFetch([{ room_code: 'WXYZ', session_token: 's', phase: 'playing', spectator: false, rated: true }]);
+		const calls = stubFetch([{ room_code: 'WXYZ', phase: 'playing', spectator: false, rated: true }]);
 		const rooms = await myRooms('jwt', 'http://x');
 		expect(calls[0].url).toBe('http://x/api/me/rooms');
 		expect(calls[0].init.method).toBe('GET');
@@ -177,5 +177,15 @@ describe('websocket helpers', () => {
 			'wss://play.example/api/rooms/ABCD/ws?token=a%20b'
 		);
 		expect(wsUrl('http://localhost:8080', 'ABCD', 'x')).toBe('ws://localhost:8080/api/rooms/ABCD/ws?token=x');
+		expect(wsUrl('https://play.example/pandemic', 'ABCD')).toBe('wss://play.example/pandemic/api/rooms/ABCD/ws');
+	});
+
+	it('offers the replay only to players the server would show it to', () => {
+		expect(canWatchReplay({ replay_accounts_only: false }, {}, 'player')).toBe(true);
+		expect(canWatchReplay({}, {}, 'spectator')).toBe(true);
+		const kept = { replay_accounts_only: true };
+		expect(canWatchReplay(kept, { account: 'ada' }, 'player')).toBe(true);
+		expect(canWatchReplay(kept, { account: 'ada' }, 'spectator')).toBe(false);
+		expect(canWatchReplay(kept, {}, 'player')).toBe(false);
 	});
 });

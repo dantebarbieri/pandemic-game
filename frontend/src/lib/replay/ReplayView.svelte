@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
 	import AccountHeader from '#lib/components/AccountHeader.svelte';
@@ -114,10 +115,11 @@
 		unavailable = false;
 		try {
 			await accounts.init();
-			const bearer = await accounts.bearer();
+			// Many replays are open to anyone, so an account that cannot be confirmed is no reason to stop.
+			const bearer = await accounts.bearer().catch(() => undefined);
 			const res = await loadReplay(DEFAULT_SERVER_URL, ref, {
 				bearer,
-				canSignIn: accounts.client !== null
+				canSignIn: accounts.client !== null && !accounts.account
 			});
 			signinRef = res.kind === 'signin' ? ref : null;
 			if (res.kind === 'ok') show(res.bundle);
@@ -225,7 +227,7 @@
 			Replay file (.json)
 			<input type="file" accept="application/json,.json" onchange={importFile} data-testid="replay-file" />
 		</label>
-		<p class="small"><a href="/simulate">Simulate bot games</a></p>
+		<p class="small"><a href={resolve('/simulate')}>Simulate bot games</a></p>
 	</section>
 {:else if current}
 	{@const b = bundle}
@@ -238,7 +240,7 @@
 			</span>
 			{#if simulated}
 				<span class="muted small" data-testid="replay-sim-seed">
-					Simulated · seed <code class="seed">{simulated.seed}</code> · <a href="/simulate">Simulator</a>
+					Simulated · seed <code class="seed">{simulated.seed}</code> · <a href={resolve('/simulate')}>Simulator</a>
 				</span>
 			{/if}
 			<span class="grow"></span>

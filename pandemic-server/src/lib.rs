@@ -175,7 +175,7 @@ async fn get_replay(
 }
 
 /// The accounts of the people (not bots) seated in a game.
-fn seated_accounts(snapshot: &room::RoomSnapshot) -> Vec<String> {
+pub(crate) fn seated_accounts(snapshot: &room::RoomSnapshot) -> Vec<String> {
     snapshot
         .game_slots
         .iter()
@@ -210,7 +210,14 @@ pub(crate) fn caller(
         .map_err(|_| LobbyError::Unauthorized)
 }
 
-/// The display name and identity to use for a REST lobby call.
+/// The seat's room token, for an anonymous seat only: an account's seat is
+/// opened by signing in.
+fn seat_token(token: session::SessionToken, identity: Option<Identity>) -> Option<String> {
+    identity.is_none().then(|| token.to_string())
+}
+
+/// The display name and identity to use for a REST lobby call. Only a missing
+/// header is anonymous; one that does not check out is refused.
 fn who_is_calling(
     state: &AppState,
     headers: &HeaderMap,
@@ -248,7 +255,6 @@ async fn my_rooms(
             .into_iter()
             .map(|r| MyRoom {
                 room_code: r.code,
-                session_token: r.session_token,
                 phase: r.phase,
                 spectator: r.spectator,
                 rated: r.rated,
@@ -301,7 +307,7 @@ async fn create_room(
     schedule_initial_reap(&state, &room_code, state.lobby.timings.disconnect_grace);
     Ok(Json(CreateRoomResponse {
         room_code,
-        session_token: token.to_string(),
+        session_token: seat_token(token, identity),
         player_index,
     }))
 }
@@ -332,7 +338,7 @@ async fn join_room(
     let (token, player_index) = state.lobby.join_room_as(&code, &name, identity).await?;
     schedule_initial_reap(&state, &code, state.lobby.timings.disconnect_grace);
     Ok(Json(JoinRoomResponse {
-        session_token: token.to_string(),
+        session_token: seat_token(token, identity),
         player_index,
     }))
 }
@@ -356,7 +362,7 @@ async fn open_party(
             schedule_initial_reap(&state, &room_code, state.lobby.timings.party_grace);
             Ok(Json(PartyResponse {
                 room_code,
-                session_token: token.to_string(),
+                session_token: seat_token(token, identity),
                 player_index,
                 created,
             }))
@@ -383,7 +389,7 @@ async fn spectate_room(
     let (token, spectator_index) = state.lobby.spectate_room_as(&code, &name, identity).await?;
     schedule_initial_reap(&state, &code, state.lobby.timings.spectator_grace);
     Ok(Json(SpectateRoomResponse {
-        session_token: token.to_string(),
+        session_token: seat_token(token, identity),
         spectator_index,
     }))
 }
@@ -432,6 +438,9 @@ async fn ws_upgrade(
     };
     if session.code != lobby::normalize_code(&code) {
         return (StatusCode::FORBIDDEN, "Session belongs to a different room").into_response();
+    }
+    if room.lock().await.is_account_seat(&token) {
+        return (StatusCode::UNAUTHORIZED, "Sign in to open this seat").into_response();
     }
 
     match ws {

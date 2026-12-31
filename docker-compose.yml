@@ -1,7 +1,7 @@
 # Local / standalone deployment for pandemic-game.
 #
 #   docker compose up -d --build
-#   open http://localhost:${PANDEMIC_FRONTEND_PORT:-8080}
+#   open http://localhost:${PANDEMIC_FRONTEND_PORT:-8080}/pandemic/
 #
 # Production (homeserver): see docs/homeserver-handoff.md. The homeserver
 # monorepo's compose file wires these two services onto its shared proxy

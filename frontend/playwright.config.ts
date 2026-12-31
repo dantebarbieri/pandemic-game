@@ -6,7 +6,7 @@ import { DESKTOP, MOBILE } from './e2e/devices';
 const SPECIAL = /(capture|mobile|pwa)\.spec\.ts/;
 
 const PORT = 5183;
-const BASE_URL = `http://127.0.0.1:${PORT}`;
+const BASE_URL = `http://127.0.0.1:${PORT}/pandemic/`;
 
 // The suite runs against the Vite dev server, so no build is needed and the WASM bundle is
 // whatever is in src/lib/pkg (`pnpm wasm:ensure` builds it when it is missing). To test a

@@ -5,7 +5,10 @@ export type SessionRole = 'player' | 'spectator';
 
 export interface OnlineSession {
 	code: string;
+	/** The server's token for this seat; empty when it belongs to `account`. */
 	token: string;
+	/** The account that holds the seat: only signing in to it opens the seat again. */
+	account?: string;
 	role: SessionRole;
 	/** Lobby slot for players, spectator index for spectators. */
 	index: number;
@@ -14,6 +17,18 @@ export interface OnlineSession {
 	party?: string;
 	/** Taken over a party link and not yet confirmed by a room connection. */
 	unconfirmed?: boolean;
+}
+
+/** A seat is kept for an account that is not the one signed in here. */
+export class SignInNeeded extends Error {
+	constructor() {
+		super('Your seat is kept for your account. Sign in to get back to it.');
+	}
+}
+
+/** What opens a seat the server just gave out: its token, or the account that took it. */
+export function seatKey(token: string | undefined, account: string | undefined): Pick<OnlineSession, 'token' | 'account'> {
+	return token ? { token } : { token: '', account };
 }
 
 export interface LocalSave {
@@ -101,6 +116,7 @@ export function parseSession(raw: string | null): OnlineSession | null {
 		role: s.role,
 		index: s.index,
 		name: typeof s.name === 'string' ? s.name : '',
+		...(typeof s.account === 'string' ? { account: s.account } : {}),
 		...(typeof s.party === 'string' ? { party: s.party } : {}),
 		...(s.unconfirmed === true ? { unconfirmed: true } : {})
 	};

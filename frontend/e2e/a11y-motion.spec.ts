@@ -79,14 +79,14 @@ test.describe('motion on', () => {
 
 test.describe('reduced motion: the Animation control', () => {
 	test('the control is labeled and offers "off"', async ({ page }) => {
-		await page.goto('/');
+		await page.goto('./');
 		const select = page.getByLabel('Animation');
 		await expect(select).toBeVisible();
 		await expect(select.locator('option[value="reduced"]')).toHaveText(/off/i);
 	});
 
 	test('the choice is remembered across a reload', async ({ page }) => {
-		await page.goto('/');
+		await page.goto('./');
 		await setMotion(page, 'reduced');
 		await page.reload();
 		await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');
@@ -105,10 +105,10 @@ test.describe('reduced motion: the Animation control', () => {
 	}
 
 	test('the board and the landing page are calm with motion off', async ({ page }) => {
-		await page.goto('/lab?scene=board');
+		await page.goto('./lab?scene=board');
 		await setMotion(page, 'reduced');
 		await expectCalm(page, 'board');
-		await page.goto('/');
+		await page.goto('./');
 		await expectCalm(page, 'landing');
 	});
 });
@@ -116,7 +116,7 @@ test.describe('reduced motion: the Animation control', () => {
 test.describe('the other pages respect reduced motion too', () => {
 	test.use({ reducedMotion: 'reduce' });
 
-	for (const path of ['/', '/rules', '/play']) {
+	for (const path of ['./', './rules', './play']) {
 		test(`${path} is calm`, async ({ page }) => {
 			await page.goto(path);
 			await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');

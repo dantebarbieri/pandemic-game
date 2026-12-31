@@ -124,7 +124,6 @@ pub struct Lobby {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountRoom {
     pub code: String,
-    pub session_token: String,
     pub phase: &'static str,
     pub spectator: bool,
     pub rated: bool,
@@ -495,10 +494,9 @@ impl Lobby {
         let mut found = Vec::new();
         for room in rooms {
             let room = room.lock().await;
-            if let Some((who, token)) = room.token_of_account(account) {
+            if let Some((who, _)) = room.token_of_account(account) {
                 found.push(AccountRoom {
                     code: room.code.clone(),
-                    session_token: token,
                     phase: room.phase_label(),
                     spectator: matches!(who, Who::Spectator(_)),
                     rated: room.rated,

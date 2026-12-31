@@ -2,6 +2,9 @@
 // otherwise every call here is a no-op and online play works exactly as without accounts.
 import { AccountsClient, type AccountState } from '@danteb/accounts-client';
 import { meta, myRooms, type MyRoom } from './rest-client';
+import { SignInNeeded } from './session';
+
+const isSignedOut = (error: unknown) => (error as { code?: unknown } | null)?.code === 'signed_out';
 
 class Accounts {
 	client = $state.raw<AccountsClient | null>(null);
@@ -15,7 +18,7 @@ class Accounts {
 		this.#init ??= meta()
 			.then((m) => {
 				if (!m.accounts || typeof window === 'undefined') return;
-				const client = new AccountsClient({ origin: m.accounts.public_url });
+				const client = new AccountsClient({ game: 'pandemic' });
 				this.ratedRooms = m.accounts.rated_rooms;
 				this.client = client;
 				this.state = client.getState();
@@ -32,19 +35,50 @@ class Accounts {
 		return this.state?.account ?? null;
 	}
 
+	/** Accounts answered and nobody is signed in, unlike while connecting or unavailable. */
+	get signedOut(): boolean {
+		return this.state?.status === 'ready' && !this.account;
+	}
+
 	/** Rated rooms need a full (not guest) account. */
 	get canRate(): boolean {
 		return this.ratedRooms && this.account?.kind === 'full';
 	}
 
-	/** A game token for REST calls, or `undefined` when not signed in or accounts are down. */
+	/**
+	 * A game token for REST calls, or `undefined` to go by name: without a known account nothing is
+	 * lost by that. A known account that cannot be confirmed throws instead of losing its seat.
+	 */
 	async bearer(): Promise<string | undefined> {
-		if (!this.client || !this.account) return undefined;
+		await this.init();
+		const account = this.account;
+		if (!this.client || (!account && this.state?.status === 'unavailable')) return undefined;
 		try {
 			return await this.client.getToken('game');
-		} catch {
-			return undefined;
+		} catch (e) {
+			if (!account && !this.account) return undefined;
+			throw new Error(
+				isSignedOut(e)
+					? 'You are signed out. Sign in, or try again to play with just a name.'
+					: 'Your account could not be reached. Try again in a moment.'
+			);
 		}
+	}
+
+	/** A game token for exactly this account, to open a seat it holds. */
+	async tokenOf(account: string, force = false): Promise<string> {
+		await this.init();
+		if (!this.client) throw new Error('Your account could not be reached. Try again in a moment.');
+		const token = await this.client.getToken('game', force).catch((e: unknown) => {
+			throw isSignedOut(e) ? new SignInNeeded() : e;
+		});
+		if (this.account?.id !== account) throw new SignInNeeded();
+		return token;
+	}
+
+	/** Whether `account` still has a place in the room; it must be signed in. */
+	async holds(code: string, account: string): Promise<boolean> {
+		return (await myRooms(await this.tokenOf(account))).some((r) => r.room_code === code);
 	}
 
 	/** Resolves once the accounts service has answered, or cannot be reached. */
@@ -63,20 +97,19 @@ class Accounts {
 		});
 	}
 
-	/** The account and a game token, or whatever is known of them after `ms`. */
+	/** The account and a game token; without an answer from accounts after `ms`, neither. */
 	async identify(ms: number): Promise<{ account: AccountState['account']; token: string | undefined }> {
 		const late = new Promise<undefined>((resolve) => setTimeout(resolve, ms));
 		await Promise.race([this.#settled(), late]);
-		const token = await Promise.race([this.bearer(), late]);
+		const token = this.account ? await this.bearer() : undefined;
 		return { account: this.account, token };
 	}
 
 	/** Seats this account holds on the server, for resuming on another device. */
 	async rooms(): Promise<MyRoom[]> {
-		const token = await this.bearer();
-		if (!token) return [];
 		try {
-			return await myRooms(token);
+			const token = await this.bearer();
+			return token ? await myRooms(token) : [];
 		} catch {
 			return [];
 		}

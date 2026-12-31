@@ -36,11 +36,11 @@ test.describe('party links', () => {
 	test('the name in the link joins at once, and opening the link again keeps the seat', async ({ page, browserErrors }) => {
 		const room = await installFakeRoom(page);
 		const names = await installParty(page);
-		await page.goto(`/party/${PARTY}#name=Tester`);
+		await page.goto(`./party/${PARTY}#name=Tester`);
 		await board(page).waitFor();
-		expect(new URL(page.url()).pathname + new URL(page.url()).hash).toBe('/play/ABCD');
+		expect(new URL(page.url()).pathname + new URL(page.url()).hash).toBe('/pandemic/play/ABCD');
 
-		await page.goto(`/party/${PARTY}#name=Tester`);
+		await page.goto(`./party/${PARTY}#name=Tester`);
 		await board(page).waitFor();
 		expect(names).toEqual(['Tester']);
 		expect(room.connections).toBe(2);
@@ -51,10 +51,10 @@ test.describe('party links', () => {
 		await installFakeRoom(page);
 		const seat = { held: true };
 		const names = await installParty(page, seat);
-		await page.goto(`/party/${PARTY}#name=Tester`);
+		await page.goto(`./party/${PARTY}#name=Tester`);
 		await board(page).waitFor();
 		seat.held = false;
-		await page.goto(`/party/${PARTY}`);
+		await page.goto(`./party/${PARTY}`);
 		await board(page).waitFor();
 		expect(names).toEqual(['Tester', 'Tester']);
 		allowRefusals(browserErrors);
@@ -64,12 +64,10 @@ test.describe('party links', () => {
 		await installFakeRoom(page);
 		const names = await installParty(page);
 		await page.route('**/api/meta', (route) =>
-			route.fulfill({ json: { accounts: { public_url: 'https://accounts.test', rated_rooms: false } } })
+			route.fulfill({ json: { accounts: { rated_rooms: false } } })
 		);
-		await page.route('https://accounts.test/**', (route) =>
-			route.fulfill({ contentType: 'text/html', body: '<!doctype html>' })
-		);
-		await page.goto(`/party/${PARTY}`);
+		await page.route('**/accounts/v1/**', () => {});
+		await page.goto(`./party/${PARTY}`);
 		await page.getByLabel('Your name').fill('Tester', { timeout: 5000 });
 		expect(names).toEqual([]);
 		await page.getByRole('button', { name: 'Join', exact: true }).click();
@@ -85,16 +83,16 @@ test.describe('party links', () => {
 		await page.route('**/api/rooms/ABCD/spectate', (route) =>
 			route.fulfill({ json: { session_token: 'tok', spectator_index: 0 } })
 		);
-		await page.goto(`/party/${PARTY}#name=Tester`);
+		await page.goto(`./party/${PARTY}#name=Tester`);
 		await expect(page.getByRole('alert')).toHaveText('Game already started.');
 		await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
 		await expect(page.locator('main').getByRole('link', { name: 'All games' })).toHaveAttribute(
 			'href',
-			'https://accounts.danteb.com/'
+			'/'
 		);
 		await page.getByRole('button', { name: 'Watch' }).click();
 		await board(page).waitFor();
-		expect(new URL(page.url()).pathname).toBe('/play/ABCD');
+		expect(new URL(page.url()).pathname).toBe('/pandemic/play/ABCD');
 		allowRefusals(browserErrors);
 	});
 
@@ -105,7 +103,7 @@ test.describe('party links', () => {
 			// A released seat's socket is refused until the player has joined again.
 			const seat = { held: true, onjoin: () => (seat.held = room.up = true) };
 			const names = await installParty(page, seat);
-			await page.goto(`/party/${PARTY}#name=Tester`);
+			await page.goto(`./party/${PARTY}#name=Tester`);
 			await expect(page.getByRole('region', { name: 'Players' })).toBeVisible();
 			// Something else changed the last used name since; the seat's own name still wins.
 			await page.evaluate(() => localStorage.setItem('pandemic:player-name', 'Other'));
@@ -137,7 +135,7 @@ test.describe('party links', () => {
 		room.phase = 'lobby';
 		const seat = { held: true };
 		await installParty(page, seat);
-		await page.goto(`/party/${PARTY}#name=Tester`);
+		await page.goto(`./party/${PARTY}#name=Tester`);
 		await expect(page.getByRole('region', { name: 'Players' })).toBeVisible();
 		await page.route('**/api/party/*', (route) =>
 			route.fulfill({ status: 400, headers: { 'x-room-code': 'ABCD' }, body: 'Game already started' })
@@ -155,7 +153,7 @@ test.describe('party links', () => {
 		room.phase = 'lobby';
 		const seat = { held: true };
 		const names = await installParty(page, seat);
-		await page.goto(`/party/${PARTY}#name=Tester`);
+		await page.goto(`./party/${PARTY}#name=Tester`);
 		await expect(page.getByRole('region', { name: 'Players' })).toBeVisible();
 		seat.held = false;
 		room.up = false;
@@ -169,7 +167,7 @@ test.describe('party links', () => {
 
 	test('/rooms/<code> opens the room page', async ({ page }) => {
 		await installFakeRoom(page);
-		await page.goto('/rooms/ABCD');
+		await page.goto('./rooms/ABCD');
 		await expect(page).toHaveURL(/\/play\/ABCD$/);
 		await expect(page.getByLabel('Room code')).toHaveValue('ABCD');
 	});

@@ -1,6 +1,8 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { onDestroy, onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { ALL_GAMES_URL } from '#lib/paths.ts';
 	import { accounts } from '#lib/play/accounts.svelte.ts';
 	import {
 		heldPartySeat,
@@ -17,6 +19,7 @@
 		partySeats,
 		savePlayerName,
 		saveSession,
+		SignInNeeded,
 		type OnlineSession
 	} from '#lib/play/session.ts';
 	import Icon from '#lib/components/ui/Icon.svelte';
@@ -31,10 +34,23 @@
 	let error = $state<string | null>(null);
 	/** Room that has no seat left but can be watched. */
 	let watchCode = $state<string | null>(null);
+	/** A seat here is kept for an account that is not signed in. */
+	let kept = $state(false);
 	let left = false;
 
 	onMount(() => void open());
 	onDestroy(() => (left = true));
+
+	/** Another account's seat, or one the player chose to go without, is kept but not used. */
+	async function holds(code: string, account: string): Promise<boolean | null> {
+		if (kept) return null;
+		try {
+			return await accounts.holds(code, account);
+		} catch (e) {
+			if (e instanceof SignInNeeded && accounts.account) return null;
+			throw e;
+		}
+	}
 
 	async function open(watch: string | null = null) {
 		busy = true;
@@ -42,12 +58,12 @@
 		watchCode = null;
 		try {
 			const last = partySeats(party)[0];
-			const held = await heldPartySeat(party);
+			if (last && !name) name = last.name;
+			const held = await heldPartySeat(party, holds);
 			if (held) {
 				enter(held);
 				return;
 			}
-			if (last && !name) name = last.name;
 			// Lost before it ever connected: joining again by itself could go round in circles.
 			if (last?.unconfirmed) throw new Error('The room did not keep your seat. Try again.');
 			const { account, token } = await accounts.identify(ACCOUNT_WAIT_MS);
@@ -61,11 +77,12 @@
 				return;
 			}
 			const session = watch
-				? await watchParty(party, watch, name, token)
-				: await joinParty(party, name, token);
+				? await watchParty(party, watch, name, token, account?.id)
+				: await joinParty(party, name, token, account?.id);
 			savePlayerName(name);
 			enter(session);
 		} catch (e) {
+			kept = e instanceof SignInNeeded;
 			watchCode = await watchableRoom(e);
 			error = partyErrorText(e);
 			busy = false;
@@ -75,7 +92,7 @@
 	/** Hand the seat to the room page, which connects to this tab's stored session. */
 	function enter(session: OnlineSession) {
 		saveSession(session);
-		if (!left) void goto(`/play/${session.code}`, { replace: true });
+		if (!left) void goto(resolve(`play/${session.code}`), { replace: true });
 	}
 </script>
 
@@ -108,11 +125,12 @@
 				/>
 			</label>
 			<div class="row">
-				<button type="submit" class="btn primary">{error ? 'Try again' : 'Join'}</button>
+				<button type="submit" class="btn primary">{kept ? 'Join with this name instead' : error ? 'Try again' : 'Join'}</button>
+				{#if kept && accounts.client}<a class="btn" href={accounts.client.loginUrl()}>Sign in</a>{/if}
 				{#if watchCode}
 					<button type="button" class="btn" onclick={() => open(watchCode)}><Icon name="eye" size={16} /> Watch</button>
 				{/if}
-				{#if error}<a class="btn" href="https://accounts.danteb.com/">All games</a>{/if}
+				{#if error}<a class="btn" href={ALL_GAMES_URL}>All games</a>{/if}
 			</div>
 		</form>
 	</section>

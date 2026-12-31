@@ -43,19 +43,24 @@ viewer field differ by recipient).
 
 ## REST (all under `/api`, JSON)
 
+Paths here are what the server sees. In the browser they start with `/pandemic`, which the public
+proxy removes: `https://games.danteb.com/pandemic/api/...`.
+
 | Method / path | Request | Response |
 | --- | --- | --- |
-| `POST /rooms` | `{ "player_name": str, "rated"?: bool }` | `{ "room_code", "session_token", "player_index" }` (`player_index` = slot) |
+| `POST /rooms` | `{ "player_name": str, "rated"?: bool }` | `{ "room_code", "session_token"?, "player_index" }` (`player_index` = slot) |
 | `GET /rooms/{code}` | – | `{ "room_code", "players_joined", "max_players", "difficulty", "phase", "rated"? }` or 404 |
-| `POST /rooms/{code}/join` | `{ "player_name" }` | `{ "session_token", "player_index" }` (400 when full, started, or name empty) |
-| `POST /rooms/{code}/spectate` | `{ "player_name" }` | `{ "session_token", "spectator_index" }` |
-| `POST /party/{party_id}` | `{ "player_name" }` | `{ "room_code", "session_token", "player_index", "created": bool }` (see Party links) |
+| `POST /rooms/{code}/join` | `{ "player_name" }` | `{ "session_token"?, "player_index" }` (400 when full, started, or name empty) |
+| `POST /rooms/{code}/spectate` | `{ "player_name" }` | `{ "session_token"?, "spectator_index" }` |
+| `POST /party/{party_id}` | `{ "player_name" }` | `{ "room_code", "session_token"?, "player_index", "created": bool }` (see Party links) |
 | `GET /meta` | – | `{ "min_players": 2, "max_players": 6, "difficulties": [..], "bots": [ { "strategy", "version", "label", "account", "description", "default" } ], "accounts"?: { "public_url", "rated_rooms" } }` |
-| `GET /me/rooms` | `Authorization: Bearer` (accounts only) | `[ { "room_code", "session_token", "phase", "spectator", "rated" } ]`, the seats held by the signed-in account |
+| `GET /me/rooms` | `Authorization: Bearer` (accounts only) | `[ { "room_code", "phase", "spectator", "rated" } ]`, the seats held by the signed-in account |
 | `GET /replays/{ref}` | – | replay bundle JSON of a finished game (404 otherwise; see Replays) |
 | `GET /health` | – | `200 "ok"` |
 | `GET /rooms/{code}/ws?token=…` | WebSocket upgrade | see below (401 bad token, 403 wrong room, 404 no room) |
 | `GET /rooms/{code}/ws` | WebSocket upgrade, accounts only | the first frame must be `Hello` (see Accounts) |
+
+`session_token` is missing when the seat belongs to an account (see Accounts).
 
 Errors are plain text bodies with a 4xx status. Names are trimmed and capped at 24
 characters; a name already in the room is rejected, unless a bot has it in the lobby: then the
@@ -85,9 +90,11 @@ Without accounts configured, none of this exists: `meta` has no `accounts`, `/me
 
 - `POST /rooms`, `/join` and `/spectate` accept `Authorization: Bearer <game token>` from the
   shared accounts service (audience `pandemic`). The seat is then bound to that account: a
-  repeat join by the same account returns the same seat and a fresh token, and an empty
-  `player_name` uses the account's name. An invalid or expired token is 401 "Sign in again";
-  no header is the anonymous play of today.
+  repeat join by the same account returns the same seat, and an empty `player_name` uses the
+  account's name. An invalid or expired token is 401 "Sign in again", never an anonymous seat.
+  Without the header a name is enough to create, join, watch or use a party link.
+- Only the account opens its seat. The responses carry no `session_token` for it, and
+  `GET /rooms/{code}/ws?token=…` answers 401 "Sign in to open this seat"; connect with `Hello`.
 - `rated: true` needs `accounts.rated_rooms` and a full (not guest) account; otherwise 400.
   A rated room is a team-vs-game match of humans only: every seat shares one result.
   `AddBot` makes the room casual for good (`RoomState.state.rated` turns `false`, and
@@ -295,6 +302,7 @@ absent when the rule was off. Rated rooms refuse the rule and always deal random
   "idle_timeout_secs": null | 600,  // seconds until an idle lobby is dropped; null outside the lobby
   "last_outcome": null | { "Won": ... } as pandemic_core::Outcome,
   "replay_ref": null | "...",       // replay of the last finished game: GET /api/replays/{replay_ref}
+  "replay_accounts_only": bool,     // while finished: an account had a seat, so only those accounts get that replay
   "rated": false,                   // rated room (humans only); turns false for good when a bot is added
   "role_choice": false              // role-preference house rule; never true in a rated room
 }
@@ -358,7 +366,9 @@ replay directly.
 bot) had an account, it also needs `Authorization: Bearer <game token>` whose account held
 one of those seats; anyone else gets the same 404. Games with only anonymous people are
 open to anyone with the reference. The page gets the token from the accounts client
-(`getToken('game')`) and asks to sign in when it has none.
+(`getToken('game')`) and asks to sign in when it has none. In a finished room
+`replay_accounts_only` says that the replay needs such an account, so the page does not offer it
+to anyone else: signing in afterwards would not help them.
 
 ## Game history
 

@@ -1,6 +1,7 @@
 // Simulator statistics: pure helpers so they can be unit tested.
 
 import { DIFFICULTIES, type Difficulty } from '#lib/play/types.ts';
+import { BASE } from '#lib/paths.ts';
 import type { SimResult, SimSpec } from '#lib/wasm.ts';
 
 /** Strategy ids the simulator can seat. */
@@ -13,7 +14,7 @@ export function watchHref(spec: SimSpec): string {
 		difficulty: spec.difficulty,
 		lineup: spec.strategies.join(',')
 	});
-	return `/replay?${q}`;
+	return `${BASE}/replay?${q}`;
 }
 
 /** Reads a simulated game from `/replay` query parameters; `null` if none is given. */

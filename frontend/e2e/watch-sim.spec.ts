@@ -2,7 +2,7 @@ import { expect, test } from './fixtures';
 
 test.describe('watching simulated games', () => {
 	test('a simulated game opens in the replay viewer with the bots\' reasoning', async ({ page }) => {
-		await page.goto('/simulate');
+		await page.goto('./simulate');
 		await page.getByLabel('Games').fill('1');
 		await page.getByTestId('sim-run').click();
 		await expect(page.getByTestId('sim-stats')).toBeVisible({ timeout: 30_000 });
@@ -17,7 +17,7 @@ test.describe('watching simulated games', () => {
 	});
 
 	test('a game can be watched by entering its seed', async ({ page }) => {
-		await page.goto('/simulate');
+		await page.goto('./simulate');
 		await expect(page.getByTestId('sim-watch-go')).toBeDisabled();
 		await page.getByTestId('sim-watch-seed').fill('42');
 		await page.getByTestId('sim-watch-go').click();
@@ -26,7 +26,7 @@ test.describe('watching simulated games', () => {
 	});
 
 	test('a bad watch link explains itself', async ({ page }) => {
-		await page.goto('/replay?seed=1&lineup=heuristic,genius');
+		await page.goto('./replay?seed=1&lineup=heuristic,genius');
 		await expect(page.getByRole('alert')).toContainText('genius');
 	});
 });

@@ -158,7 +158,7 @@ for (const device of ['desktop', 'mobile'] as const) {
 		await setMotion(page, 'auto');
 
 		// Not a lab scene: the real landing page, which has no game to stage.
-		await page.goto('/');
+		await page.goto('./');
 		await expect(page.getByRole('link', { name: /local pass-and-play/i })).toBeVisible();
 		await stillSettle(page);
 		await shot('15', 'landing');

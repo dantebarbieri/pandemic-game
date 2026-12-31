@@ -4,6 +4,8 @@
 // does the page ask it to take over (`SKIP_WAITING`); the one reload happens on the resulting
 // `controllerchange`. The first install claims the page silently and never reloads it.
 
+import { BASE } from '../paths.ts';
+
 export interface WorkerLike {
 	state: string;
 	postMessage(message: unknown): void;
@@ -57,7 +59,7 @@ export class PwaUpdate {
 			}
 		});
 		try {
-			this.#registration = await container.register(opts.url ?? '/service-worker.js', { scope: '/' });
+			this.#registration = await container.register(opts.url ?? `${BASE}/service-worker.js`, { scope: `${BASE}/` });
 		} catch (e) {
 			console.warn('[pwa] service worker registration failed', e);
 			return;

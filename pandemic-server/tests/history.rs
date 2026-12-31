@@ -26,7 +26,7 @@ use pandemic_server::{AppStateInner, bots, resume_games};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-const ISSUER: &str = "https://accounts.danteb.com";
+const ISSUER: &str = "https://games.danteb.com";
 const BOT_ACCOUNT: u128 = 7;
 
 struct Env {
@@ -123,10 +123,9 @@ impl Env {
             req = req.bearer_auth(bearer);
         }
         let body: Value = req.send().await.unwrap().json().await.unwrap();
-        (
-            body["room_code"].as_str().unwrap().to_string(),
-            body["session_token"].as_str().unwrap().to_string(),
-        )
+        let code = body["room_code"].as_str().unwrap().to_string();
+        let token = self.server.room_token(&code, 0).await;
+        (code, token)
     }
 
     async fn join(&self, code: &str, name: &str, bearer: Option<&str>) -> String {
@@ -139,7 +138,8 @@ impl Env {
             req = req.bearer_auth(bearer);
         }
         let body: Value = req.send().await.unwrap().json().await.unwrap();
-        body["session_token"].as_str().unwrap().to_string()
+        let slot = body["player_index"].as_u64().unwrap() as usize;
+        self.server.room_token(code, slot).await
     }
 
     async fn start(&self, code: &str, host: &str) -> Uuid {
@@ -303,7 +303,10 @@ async fn a_casual_game_reports_the_team_result_for_every_kind_of_seat() {
     }
     assert_eq!(env.fake.history_count(), 1);
 
-    // Ada sees the replay; another account and logged-out callers get 404.
+    // Ada sees the replay; another account and logged-out callers get 404,
+    // and the room says so, so that nobody else is offered it.
+    let lobby = env.server.state.lobby.get_room(&code).unwrap();
+    assert!(lobby.lock().await.lobby_state().replay_accounts_only);
     assert_eq!(env.replay(id, Some(&bearer)).await, 200);
     assert_eq!(env.replay(id, None).await, 404);
     let other = token(&env.fake, Uuid::new_v4(), false);
@@ -361,6 +364,8 @@ async fn guest_and_anonymous_games_are_not_reported_and_stay_open() {
         200,
         "all-anonymous is open"
     );
+    let lobby = env.server.state.lobby.get_room(&code).unwrap();
+    assert!(!lobby.lock().await.lobby_state().replay_accounts_only);
 
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(env.fake.history_count(), 0);

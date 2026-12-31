@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import type { IconName } from '#lib/art/icons.ts';
 	import { NET_EDGES, NET_H, NET_NODES, NET_W } from '#lib/art/network.ts';
 	import Icon from '#lib/components/ui/Icon.svelte';
@@ -78,9 +79,9 @@
 			Play online with friends in a shared room, or pass one device around the table.
 		</p>
 		<div class="cta">
-			<a class="btn primary big" href="/play"><Icon name="globe" size={18} /> Play online</a>
-			<a class="btn big" href="/play?mode=local"><Icon name="cards" size={18} /> Local pass-and-play</a>
-			<a class="btn big ghost" href="/rules"><Icon name="info" size={18} /> Rules</a>
+			<a class="btn primary big" href={resolve('play')}><Icon name="globe" size={18} /> Play online</a>
+			<a class="btn big" href={resolve('play?mode=local')}><Icon name="cards" size={18} /> Local pass-and-play</a>
+			<a class="btn big ghost" href={resolve('/rules')}><Icon name="info" size={18} /> Rules</a>
 		</div>
 		<InstallCard />
 		<ul class="facts" aria-label="At a glance">

@@ -2,6 +2,7 @@
 // is queued in localStorage before it is sent to `POST /api/history/local`, so it survives a
 // closed tab or a lost connection. See "Browser-played games" in game-accounts `docs/history.md`.
 
+import { BASE } from '#lib/paths.ts';
 import { DEFAULT_SERVER_URL } from './rest-client';
 import type { StorageLike } from './session';
 
@@ -152,10 +153,12 @@ export class LocalHistoryQueue {
 		if (res === 'unauthorized' || res === 'retry') return 'retry';
 		if (res instanceof Response) {
 			if (res.ok) {
-				const body = (await res.json().catch(() => null)) as { status?: string; replay_url?: string } | null;
-				if ((body?.status === 'stored' || body?.status === 'duplicate') && body.replay_url) {
-					this.saved.set(entry.id, body.replay_url);
-					this.onsaved?.(entry.id, body.replay_url);
+				const body = (await res.json().catch(() => null)) as { status?: string; local_ref?: string } | null;
+				if ((body?.status === 'stored' || body?.status === 'duplicate') && body.local_ref) {
+					// `replay_url` in the answer leaves out the base path, which the server does not know.
+					const url = `${BASE}/replay/${encodeURIComponent(body.local_ref)}`;
+					this.saved.set(entry.id, url);
+					this.onsaved?.(entry.id, url);
 				}
 				return 'sent';
 			}

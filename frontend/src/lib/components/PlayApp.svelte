@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
 	import { stashReplay } from '#lib/replay/bundle.ts';
@@ -17,7 +18,7 @@
 	} from '#lib/play/rest-client.ts';
 	import { accounts } from '#lib/play/accounts.svelte.ts';
 	import { localHistory } from '#lib/play/local-history-service.ts';
-	import { seatName } from '#lib/play/seating.ts';
+	import { canWatchReplay, seatName } from '#lib/play/seating.ts';
 	import {
 		cleanName,
 		loadLocalSetup,
@@ -30,6 +31,7 @@
 		saveLocalSetup,
 		savePlayerName,
 		saveSession,
+		seatKey,
 		type LocalSetup as LocalSetupValues,
 		type OnlineSession
 	} from '#lib/play/session.ts';
@@ -85,6 +87,11 @@
 		void accounts.rooms().then((rooms) => {
 			if (accounts.account?.id === account.id) mine = rooms.filter((r) => r.phase !== 'finished');
 		});
+	});
+
+	// Signing in is what a seat kept for an account was waiting for.
+	$effect(() => {
+		if (online?.signIn && accounts.account?.id === online.session.account) online.signedIn();
 	});
 
 	/** Replay links of local games saved to the account's history, by game id. */
@@ -154,11 +161,11 @@
 	function enter(session: OnlineSession, updateUrl = true) {
 		online?.disconnect();
 		const ctrl = new OnlineController(session);
-		ctrl.onseatgone = (party) => void goto(`/party/${encodeURIComponent(party)}`, { replace: true });
+		ctrl.onseatgone = (party) => void goto(resolve('/party/[id]', { id: party }), { replace: true });
 		online = ctrl;
 		screen = 'online';
 		ctrl.connect();
-		if (updateUrl) setUrl(`/play/${session.code}`);
+		if (updateUrl) setUrl(resolve(`play/${session.code}`));
 	}
 
 	function fail(e: unknown) {
@@ -183,14 +190,15 @@
 		if (!n || busy) return;
 		busy = true;
 		try {
+			const auth = await accounts.bearer();
 			const res = await createRoom(
 				{ player_name: n, ...(rated && accounts.canRate ? { rated: true } : {}) },
 				undefined,
-				await accounts.bearer()
+				auth
 			);
 			const session: OnlineSession = {
 				code: res.room_code,
-				token: res.session_token,
+				...seatKey(res.session_token, accounts.account?.id),
 				role: 'player',
 				index: res.player_index,
 				name: n
@@ -216,12 +224,25 @@
 		busy = true;
 		try {
 			let session: OnlineSession;
+			const auth = await accounts.bearer();
 			if (spectate) {
-				const res = await spectateRoom(c, { player_name: n }, undefined, await accounts.bearer());
-				session = { code: c, token: res.session_token, role: 'spectator', index: res.spectator_index, name: n };
+				const res = await spectateRoom(c, { player_name: n }, undefined, auth);
+				session = {
+					code: c,
+					...seatKey(res.session_token, accounts.account?.id),
+					role: 'spectator',
+					index: res.spectator_index,
+					name: n
+				};
 			} else {
-				const res = await joinRoom(c, { player_name: n }, undefined, await accounts.bearer());
-				session = { code: c, token: res.session_token, role: 'player', index: res.player_index, name: n };
+				const res = await joinRoom(c, { player_name: n }, undefined, auth);
+				session = {
+					code: c,
+					...seatKey(res.session_token, accounts.account?.id),
+					role: 'player',
+					index: res.player_index,
+					name: n
+				};
 			}
 			saveSession(session);
 			enter(session);
@@ -250,7 +271,7 @@
 		screen = 'entry';
 		formError = null;
 		confirm = null;
-		setUrl('/play');
+		setUrl(resolve('play'));
 	}
 
 	async function resume() {
@@ -282,7 +303,7 @@
 	function resumeMine(room: MyRoom) {
 		const session: OnlineSession = {
 			code: room.room_code,
-			token: room.session_token,
+			...seatKey(undefined, accounts.account?.id),
 			role: room.spectator ? 'spectator' : 'player',
 			index: 0,
 			name: accounts.account?.name ?? name
@@ -307,7 +328,7 @@
 		ctrl.onfinish = (submission) => localHistory.enqueue(submission);
 		local = ctrl;
 		screen = 'local';
-		setUrl('/play?mode=local');
+		setUrl(resolve('play?mode=local'));
 		await ctrl.init();
 		if (ctrl.restored) toasts.info('Continuing the game you had in progress.');
 	}
@@ -317,7 +338,7 @@
 		local = null;
 		screen = 'entry';
 		confirm = null;
-		setUrl('/play');
+		setUrl(resolve('play'));
 	}
 
 	/** Open the replay viewer on the local game so far. */
@@ -326,7 +347,7 @@
 			const bundle = ctrl.replayBundle();
 			if (!bundle) return;
 			stashReplay(bundle);
-			void goto('/replay?from=local');
+			void goto(resolve('/replay?from=local'));
 		} catch (e) {
 			toasts.error(e instanceof Error ? e.message : String(e));
 		}
@@ -338,7 +359,7 @@
 	}
 
 	async function copyLink(code: string) {
-		const link = `${window.location.origin}/play/${code}`;
+		const link = `${window.location.origin}${resolve(`play/${code}`)}`;
 		try {
 			await navigator.clipboard.writeText(link);
 			toasts.info('Join link copied.');
@@ -375,6 +396,10 @@
 	<title>Play · Pandemic</title>
 </svelte:head>
 
+{#snippet signInLink()}
+	{#if accounts.client}<a href={accounts.client.loginUrl()}>Sign in</a>{/if}
+{/snippet}
+
 {#if screen === 'entry'}
 	<div class="entry">
 		<section class="panel main-panel" aria-labelledby="entry-title">
@@ -389,6 +414,11 @@
 				Make a room and send the code to your team, or join one that already exists. A reload keeps your seat, and this device remembers it so you can rejoin
 				from a new tab or a later visit.
 			</p>
+			{#if accounts.signedOut}
+				<p class="muted" data-testid="signed-out">
+					A name is all you need. {@render signInLink()} to keep your games in your history.
+				</p>
+			{/if}
 
 			{#if accounts.client}
 				{#if mine.length > 0}
@@ -420,6 +450,7 @@
 					<span>
 						This device has your {resumable.role === 'spectator' ? 'spectator seat' : 'seat'} in room
 						<strong>{resumable.code}</strong> as {resumable.name}.
+						{#if resumable.account && accounts.signedOut}It is kept for your account. {@render signInLink()} to get back to it.{/if}
 					</span>
 					<span class="resume-actions">
 						<button type="button" class="btn primary" disabled={busy || !connectivity.online} onclick={resume}
@@ -540,6 +571,13 @@
 			<p>{ctrl.ended}</p>
 			<button type="button" class="btn primary" onclick={() => back(false)}>Back to play</button>
 		</section>
+	{:else if ctrl.signIn}
+		<section class="panel ended" role="alert" data-testid="seat-sign-in">
+			<span class="badge alt"><Icon name="warn" size={20} /></span>
+			<h1>Sign in to get back to your seat</h1>
+			<p>Your seat in room {ctrl.code} is kept for your account. {@render signInLink()} to keep playing.</p>
+			<button type="button" class="btn" onclick={() => back(false)}>Back to play</button>
+		</section>
 	{:else if ctrl.replaced}
 		<section class="panel ended" role="alert" data-testid="seat-replaced">
 			<span class="badge alt"><Icon name="warn" size={20} /></span>
@@ -630,8 +668,8 @@
 			>
 		{/snippet}
 		{#snippet over()}
-			{#if lobby.replay_ref}
-				<a class="btn" href={`/replay?ref=${encodeURIComponent(lobby.replay_ref)}`}>Watch the replay</a>
+			{#if lobby.replay_ref && canWatchReplay(lobby, ctrl.session, ctrl.me.role)}
+				<a class="btn" href={resolve(`/replay?ref=${encodeURIComponent(lobby.replay_ref)}`)}>Watch the replay</a>
 			{/if}
 			{#if ctrl.isHost}
 				<button type="button" class="btn primary" disabled={!ctrl.connected} onclick={() => ctrl.playAgain()}>Play again</button>

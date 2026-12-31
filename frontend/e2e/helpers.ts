@@ -38,7 +38,7 @@ export function labUrl(scene: SceneName, { autoplay = false, clean = false }: Sc
 	const query = new URLSearchParams({ scene });
 	if (autoplay) query.set('autoplay', '1');
 	if (clean) query.set('clean', '1');
-	return `/lab?${query}`;
+	return `./lab?${query}`;
 }
 
 export function labRoot(page: Page, scene: SceneName): Locator {
@@ -114,7 +114,7 @@ export async function startLocalGame(page: Page, options: LocalGameOptions = {})
 	const { players = 2, difficulty = 'Introductory', seed, beat = 0 } = options;
 	const pause = () => (beat ? page.waitForTimeout(beat) : Promise.resolve());
 	if (seed !== undefined) await useFixedSeed(page, seed);
-	await page.goto('/');
+	await page.goto('./');
 	await pause();
 	await page.getByRole('link', { name: /local pass-and-play/i }).click();
 	await expect(page.getByRole('radiogroup', { name: /number of players/i })).toBeVisible();

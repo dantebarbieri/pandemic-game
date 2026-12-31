@@ -2,11 +2,20 @@ import adapter from '@sveltejs/adapter-static';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
+import { BASE } from './src/lib/paths.ts';
 
 // The dev server proxies `/api` (REST and the room WebSocket) to the Rust
-// server so the browser only ever talks to one origin, exactly like nginx does
-// in production.
+// server so the browser only ever talks to one origin. The server never sees the
+// base path: the public proxy removes it in production.
 const API_TARGET = process.env.PANDEMIC_API_URL ?? 'http://localhost:8080';
+const proxy = {
+	[`${BASE}/api`]: {
+		target: API_TARGET,
+		changeOrigin: true,
+		ws: true,
+		rewrite: (path: string) => path.slice(BASE.length)
+	}
+};
 
 export default defineConfig({
 	plugins: [
@@ -15,6 +24,7 @@ export default defineConfig({
 		// client router can take over.
 		sveltekit({
 			preprocess: vitePreprocess(),
+			paths: { base: BASE },
 			adapter: adapter({
 				pages: 'build',
 				assets: 'build',
@@ -33,21 +43,7 @@ export default defineConfig({
 			// The wasm-pack output lives in src/lib/pkg; allow the workspace root too.
 			allow: ['..']
 		},
-		proxy: {
-			'/api': {
-				target: API_TARGET,
-				changeOrigin: true,
-				ws: true
-			}
-		}
+		proxy
 	},
-	preview: {
-		proxy: {
-			'/api': {
-				target: API_TARGET,
-				changeOrigin: true,
-				ws: true
-			}
-		}
-	}
+	preview: { proxy }
 });

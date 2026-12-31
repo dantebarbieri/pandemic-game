@@ -27,7 +27,7 @@ test.describe('remembered online seat', () => {
 		// The room moves on while the player is away.
 		room.bumpSilently();
 		const tab = await context.newPage();
-		await tab.goto('/play/ABCD');
+		await tab.goto('./play/ABCD');
 		const card = tab.getByTestId('remembered-seat');
 		await expect(card).toContainText('ABCD');
 		await expect(card.getByRole('button', { name: 'Rejoin as Tester' })).toBeVisible();
@@ -62,7 +62,7 @@ test.describe('remembered online seat', () => {
 		const room = await installFakeRoom(context);
 		await enterFakeRoom(page);
 		const second = await context.newPage();
-		await second.goto('/play/ABCD');
+		await second.goto('./play/ABCD');
 		await second.getByRole('button', { name: 'Rejoin as Tester' }).click();
 		await board(second).waitFor();
 
@@ -96,7 +96,7 @@ test.describe('remembered online seat', () => {
 
 		room.gone = true;
 		const tab = await context.newPage();
-		await tab.goto('/play/ABCD');
+		await tab.goto('./play/ABCD');
 		await tab.getByRole('button', { name: 'Rejoin as Tester' }).click();
 		await expect(tab.getByTestId('resume-error')).toContainText(/ABCD no longer exists/);
 		await expect(tab.getByTestId('remembered-seat')).toHaveCount(0);
@@ -121,7 +121,7 @@ test.describe('remembered online seat', () => {
 		await installFakeRoom(context);
 		await enterFakeRoom(page);
 		const tab = await context.newPage();
-		await tab.goto('/play');
+		await tab.goto('./play');
 		await tab.getByTestId('remembered-seat').getByRole('button', { name: 'Forget' }).click();
 		await expect(tab.getByTestId('remembered-seat')).toHaveCount(0);
 		expect(await stored(tab, 'localStorage', REMEMBERED)).toBeNull();

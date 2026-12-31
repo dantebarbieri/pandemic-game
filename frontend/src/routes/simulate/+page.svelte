@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { onDestroy } from 'svelte';
 	import { randomSeed } from '#lib/play/session.ts';
 	import { DIFFICULTIES, type Difficulty } from '#lib/play/types.ts';
@@ -204,7 +205,7 @@
 			</table></div>
 		</details>
 	{/if}
-	<p class="small"><a href="/replay">Replays</a></p>
+	<p class="small"><a href={resolve('/replay')}>Replays</a></p>
 </section>
 
 <style>
@@ -250,6 +251,10 @@
 
 	.watch input {
 		width: 100%;
+	}
+
+	details {
+		min-width: 0;
 	}
 
 	.games {

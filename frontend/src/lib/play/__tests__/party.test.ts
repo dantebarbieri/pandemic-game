@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { heldPartySeat, joinParty, nameFromHash, partyErrorText, watchableRoom, watchParty } from '../party';
 import { ApiError } from '../rest-client';
-import { loadSession, partySeats, rememberSeat, rememberedSeat, saveSession, type OnlineSession } from '../session';
+import { loadSession, partySeats, rememberSeat, rememberedSeat, saveSession, SignInNeeded, type OnlineSession } from '../session';
 
 const PARTY = '6f9619ff-8b86-4d01-b42d-00cf4fc964ff';
 const seat: OnlineSession = { code: 'BCDF', token: 't0k', role: 'player', index: 1, name: 'Mom', party: PARTY };
@@ -15,6 +15,7 @@ function memoryStore() {
 	};
 }
 
+const holds = vi.fn<(code: string, account: string) => Promise<boolean | null>>();
 let calls: { url: string; init?: RequestInit }[];
 function answer(...responses: Response[]) {
 	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
@@ -27,6 +28,7 @@ function answer(...responses: Response[]) {
 
 beforeEach(() => {
 	calls = [];
+	holds.mockReset();
 	vi.stubGlobal('sessionStorage', memoryStore());
 	vi.stubGlobal('localStorage', memoryStore());
 });
@@ -52,7 +54,7 @@ describe('party links', () => {
 	it('returns to a held seat instead of joining again', async () => {
 		rememberSeat(seat);
 		answer(new Response('', { status: 400 }));
-		expect(await heldPartySeat(PARTY)).toEqual(seat);
+		expect(await heldPartySeat(PARTY, holds)).toEqual(seat);
 		expect(calls[0].url).toMatch(/^http.*\/api\/rooms\/BCDF\/ws\?token=t0k$/);
 	});
 
@@ -60,15 +62,40 @@ describe('party links', () => {
 		saveSession(seat);
 		rememberSeat(seat);
 		answer();
-		await expect(heldPartySeat(PARTY)).rejects.toThrow('Could not reach');
+		await expect(heldPartySeat(PARTY, holds)).rejects.toThrow('Could not reach');
 		answer(new Response('', { status: 502 }));
-		await expect(heldPartySeat(PARTY)).rejects.toThrow();
+		await expect(heldPartySeat(PARTY, holds)).rejects.toThrow();
 		expect(rememberedSeat('BCDF')).toEqual(seat);
 
 		answer(new Response('', { status: 401 }), new Response('', { status: 401 }));
-		expect(await heldPartySeat(PARTY)).toBeNull();
+		expect(await heldPartySeat(PARTY, holds)).toBeNull();
 		expect(rememberedSeat('BCDF')).toBeNull();
 		expect(loadSession()).toBeNull();
+	});
+
+	it('asks accounts about a seat an account holds, and keeps one it passes over', async () => {
+		const kept: OnlineSession = { ...seat, token: '', account: 'ada' };
+		rememberSeat(kept);
+		answer();
+		holds.mockResolvedValueOnce(true);
+		expect(await heldPartySeat(PARTY, holds)).toEqual(kept);
+		expect(holds).toHaveBeenCalledWith('BCDF', 'ada');
+
+		holds.mockRejectedValueOnce(new SignInNeeded());
+		await expect(heldPartySeat(PARTY, holds)).rejects.toThrow('Sign in');
+		holds.mockResolvedValueOnce(null);
+		expect(await heldPartySeat(PARTY, holds)).toBeNull();
+		expect(rememberedSeat('BCDF')).toEqual(kept);
+
+		holds.mockResolvedValueOnce(false);
+		expect(await heldPartySeat(PARTY, holds)).toBeNull();
+		expect(rememberedSeat('BCDF')).toBeNull();
+		expect(calls).toEqual([]);
+	});
+
+	it('remembers the account, not a token, for an account\'s seat', async () => {
+		answer(Response.json({ room_code: 'BCDF', player_index: 1, created: false }));
+		expect(await joinParty(PARTY, 'Mom', 'jwt', 'ada')).toEqual({ ...seat, token: '', account: 'ada', unconfirmed: true });
 	});
 
 	it('joins and watches as the normal flow does', async () => {

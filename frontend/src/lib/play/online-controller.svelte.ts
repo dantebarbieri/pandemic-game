@@ -1,3 +1,4 @@
+import { accounts } from './accounts.svelte.ts';
 import { appendBatch, type LogBatch } from '#lib/game/log.ts';
 import { loadMap, loadWasm } from '#lib/wasm.ts';
 import type { SeatBot } from './bot-info.svelte.ts';
@@ -34,6 +35,8 @@ export class OnlineController implements GameSource {
 	ended = $state<string | null>(null);
 	/** The same seat was opened in another tab or window, which now holds the connection. */
 	replaced = $state(false);
+	/** The seat belongs to an account that is not signed in; it is kept until it is. */
+	signIn = $state(false);
 	/** The server said it is restarting for an update; cleared once reconnected. */
 	restarting = $state(false);
 	session: OnlineSession;
@@ -45,6 +48,8 @@ export class OnlineController implements GameSource {
 	#ws: RoomWsClient | null = null;
 	#batchId = 0;
 	#startAfterLobby = false;
+	/** Where a signed-in socket was seated, until the lobby state gives the name of that seat. */
+	#welcome: { player_index?: number; spectator_index?: number } | null = null;
 	/** The last message sent, resent once the server lifts a brief update pause. */
 	#lastSent: ClientMessage | null = null;
 	#pauseRetry: ReturnType<typeof setTimeout> | null = null;
@@ -128,8 +133,16 @@ export class OnlineController implements GameSource {
 		this.#ws?.dispose();
 		// Late callbacks from a client that was already disposed (e.g. its socket closing after a
 		// `Replaced`) must not touch the state of the connection that took over.
+		const account = this.session.account;
 		const ws: RoomWsClient = new RoomWsClient({
 			url: wsUrl(this.#baseUrl, this.session.code, this.session.token),
+			hello: account ? (renew) => accounts.tokenOf(account, renew) : undefined,
+			onSignIn: () => {
+				if (this.#ws !== ws) return;
+				this.signIn = true;
+				this.status = 'reconnecting';
+				this.disconnect();
+			},
 			onMessage: (msg) => {
 				if (this.#ws === ws) this.#onMessage(msg);
 			},
@@ -201,11 +214,12 @@ export class OnlineController implements GameSource {
 	}
 
 	async #checkPartySeat() {
-		const { party, code, token } = this.session;
+		const { party, code, token, account } = this.session;
 		if (!party || this.#checkingSeat) return;
 		this.#checkingSeat = true;
 		try {
-			if ((await seatExists(code, token, this.#baseUrl)) || !this.#ws) return;
+			const held = account ? await accounts.holds(code, account) : await seatExists(code, token, this.#baseUrl);
+			if (held || !this.#ws) return;
 			this.disconnect();
 			this.onseatgone?.(party);
 		} catch {
@@ -242,6 +256,15 @@ export class OnlineController implements GameSource {
 		switch (msg.type) {
 			case 'RoomState': {
 				this.lobby = msg.state;
+				if (this.#welcome) {
+					const { player_index, spectator_index } = this.#welcome;
+					const mine =
+						msg.state.players.find((p) => p.slot === player_index) ??
+						msg.state.spectators.find((s) => s.idx === spectator_index);
+					// An account can come back under another name than it typed here.
+					if (mine) this.session = { ...this.session, name: mine.name, unconfirmed: true };
+					this.#welcome = null;
+				}
 				const me = this.me;
 				if (me.role !== this.session.role || me.index !== this.session.index || this.session.unconfirmed) {
 					this.session = { ...this.session, role: me.role, index: me.index, unconfirmed: undefined };
@@ -260,6 +283,9 @@ export class OnlineController implements GameSource {
 				}
 				break;
 			}
+			case 'Welcome':
+				this.#welcome = msg;
+				break;
 			case 'GameState':
 				this.view = msg.state;
 				this.#rev = msg.rev;
@@ -392,6 +418,14 @@ export class OnlineController implements GameSource {
 	returnToLobby() {
 		this.#startAfterLobby = false;
 		this.#send({ type: 'ReturnToLobby' });
+	}
+
+	/** The account that holds the seat is signed in again. */
+	signedIn() {
+		if (!this.signIn) return;
+		this.signIn = false;
+		this.status = 'connecting';
+		this.connect();
 	}
 
 	/** Take the seat back from the other tab or window (which is then told it was replaced). */
