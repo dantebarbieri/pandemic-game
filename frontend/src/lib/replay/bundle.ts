@@ -229,6 +229,39 @@ export async function loadReplay(
 	}
 }
 
+/** The public copy of a game: a bundle in which only the sharer and the bots keep their names. */
+export type SharedReplay = ReplayBundle & { shared_by: number };
+
+/** What opening a shared link came to; `data` is whether the server still has the game as JSON. */
+export type SharedLoad =
+	| { kind: 'ok'; replay: SharedReplay; by: string }
+	| { kind: 'stopped' }
+	| { kind: 'unplayable'; data: boolean }
+	| { kind: 'error'; message: string };
+
+export const sharedDataUrl = (server: string, token: string) => `${server}/api/shared/${encodeURIComponent(token)}`;
+
+/** Fetch `GET {server}/api/shared/{token}`, which needs no account. */
+export async function loadShared(server: string, token: string, send: typeof fetch = fetch): Promise<SharedLoad> {
+	let raw: string;
+	try {
+		const res = await patientFetch(sharedDataUrl(server, token), { credentials: 'omit' }, send);
+		if (res.status === 404) return { kind: 'stopped' };
+		if (res.status === 422) return { kind: 'unplayable', data: false };
+		if (res.status === 429) return { kind: 'error', message: 'Too many tries. Please wait a few minutes.' };
+		if (!res.ok) return { kind: 'error', message: `The server answered ${res.status}. Try again in a moment.` };
+		raw = await res.text();
+	} catch {
+		return { kind: 'error', message: 'Could not reach the game server. Check your connection and try again.' };
+	}
+	try {
+		const replay = parseBundle(raw) as SharedReplay;
+		return { kind: 'ok', replay, by: seatName(replay, replay.shared_by) };
+	} catch {
+		return { kind: 'unplayable', data: true };
+	}
+}
+
 // Hand-off from the game screen to the replay viewer. Kept in memory (client-side navigation keeps
 // modules alive): a bundle holds a full view per step and can be too big for sessionStorage.
 let stashed: ReplayBundle | null = null;

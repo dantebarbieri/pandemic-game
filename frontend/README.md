@@ -181,6 +181,8 @@ never see it) and is remembered per browser.
   the next server view replaces the stale one after reconnect.
 - **Testing.** `pnpm e2e` includes the `phones` project (`e2e/mobile.spec.ts`: 360x740, 390x844, 412x915 and
   844x390 with touch: no sideways scroll, 40px+ targets, dialogs fit) and `e2e/online-disconnect.spec.ts`.
+  `pnpm e2e:share` builds and runs `e2e/share.spec.ts` in Chromium and WebKit against a real game server
+  with made-up accounts (`pandemic-server/examples/share-server.rs`, ports 5185 and 3185).
   `pnpm e2e:pwa` builds, serves `build/` with `scripts/serve-build.mjs` on port 5184 and runs
   `e2e/pwa.spec.ts` (manifest and icons, control, offline reload, offline local game, no `/api` caching,
   update prompt). Not covered: real iOS/Android installs.

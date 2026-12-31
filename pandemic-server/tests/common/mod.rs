@@ -7,7 +7,7 @@ use std::time::Duration;
 use futures::{SinkExt, StreamExt};
 use pandemic_server::lobby::Lobby;
 use pandemic_server::room::{Timings, Who};
-use pandemic_server::{AppState, AppStateInner, build_app};
+use pandemic_server::{AppState, AppStateInner, build_app, with_client_address};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -41,7 +41,9 @@ impl TestServer {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
+            axum::serve(listener, with_client_address(app))
+                .await
+                .unwrap();
         });
         Self {
             addr,

@@ -60,6 +60,16 @@
 	--warn: #f2b04a;
 	--focus: #f6c454;
 
+	/* the shared "Share replay" dialog */
+	--share-surface: var(--panel);
+	--share-text: var(--fg);
+	--share-muted: var(--muted);
+	--share-line: var(--border-strong);
+	--share-accent: var(--accent-text);
+	--share-on-accent: var(--accent-ink);
+	--share-error: var(--bad);
+	--share-font: var(--font);
+
 	/* map surfaces (consumed by the board; keep stable) */
 	--sea: #0b131d;
 	--land-line: #1f2e42;
@@ -143,6 +153,7 @@
 	--bad: #c2332a;
 	--warn: #a86b00;
 	--focus: #0b5cc2;
+	--share-on-accent: #fffaf0;
 	--sea: #e3ead8;
 	--land-line: #cdd6bd;
 	--edge: #8c8a78;

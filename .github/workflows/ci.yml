@@ -64,8 +64,13 @@ jobs:
         working-directory: frontend
       - name: Phone-size layout checks (no sideways scroll, touch targets)
         run: |
-          pnpm exec playwright install --with-deps chromium
+          pnpm exec playwright install --with-deps chromium webkit
           pnpm exec playwright test --project=phones
+        working-directory: frontend
+      - name: Shared replays (the built site and a real game server)
+        run: |
+          cargo build -p pandemic-server --example share-server
+          pnpm exec playwright test --config=playwright.share.config.ts
         working-directory: frontend
 
   docker:

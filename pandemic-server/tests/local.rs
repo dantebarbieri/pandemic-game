@@ -209,6 +209,14 @@ async fn a_finished_game_is_stored_once_and_reported_with_its_bot() {
     let other = token(&env.fake, Uuid::new_v4(), false);
     assert_eq!(env.replay(&id.to_string(), Some(&other)).await, 404);
 
+    // It was played on one device only, so nobody can share it.
+    let link = env.server.url(&format!("/replays/{id}/share"));
+    for method in [reqwest::Method::GET, reqwest::Method::POST] {
+        let req = env.server.http().request(method, &link);
+        let status = req.bearer_auth(&bearer).send().await.unwrap().status();
+        assert_eq!(status, 404);
+    }
+
     let (status, reply) = env.submit(Some(&bearer), &body).await;
     assert_eq!(status, 200);
     assert_eq!(reply["status"], "duplicate");

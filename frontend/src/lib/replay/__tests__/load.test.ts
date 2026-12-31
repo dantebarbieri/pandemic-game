@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { UNSUPPORTED_REPLAY_MESSAGE, UnsupportedReplayError, loadReplay, parseBundle } from '../bundle';
+import { UNSUPPORTED_REPLAY_MESSAGE, UnsupportedReplayError, loadReplay, loadShared, parseBundle } from '../bundle';
 
 const bundle = (over: Record<string, unknown> = {}) =>
 	JSON.stringify({
@@ -107,5 +107,27 @@ describe('/replay/[id] route', () => {
 		const path = fileURLToPath(new URL('../../../routes/replay/[id]/+page.svelte', import.meta.url));
 		expect(existsSync(path)).toBe(true);
 		expect(readFileSync(path, 'utf8')).toContain('<ReplayView id={page.params.id} />');
+	});
+});
+
+describe('loadShared', () => {
+	const seats = [
+		{ seat: 0, display_name: 'Player 1' },
+		{ seat: 1, display_name: 'Ada' }
+	];
+
+	it('opens the public copy without a token and says who shared it', async () => {
+		const { f, seen } = server(200, bundle({ shared_by: 1, header: { seats, config: {}, outcome: 'Won' } }));
+		expect(await loadShared('https://x', 'abc', f)).toMatchObject({ kind: 'ok', by: 'Ada' });
+		expect(seen).toEqual([{ url: 'https://x/api/shared/abc', auth: null }]);
+	});
+
+	it('tells a dead link, another version and a failing server apart', async () => {
+		expect(await loadShared('', 't', server(404).f)).toEqual({ kind: 'stopped' });
+		expect(await loadShared('', 't', server(422).f)).toEqual({ kind: 'unplayable', data: false });
+		expect(await loadShared('', 't', server(200, bundle({ rules_rev: 99 })).f)).toEqual({ kind: 'unplayable', data: true });
+		for (const status of [429, 500]) expect((await loadShared('', 't', server(status).f)).kind).toBe('error');
+		const down = (() => Promise.reject(new TypeError('down'))) as unknown as typeof fetch;
+		expect((await loadShared('', 't', down)).kind).toBe('error');
 	});
 });

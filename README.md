@@ -8,6 +8,7 @@ A web version of the cooperative board game Pandemic (base game, 2013 rules): a 
 - Online play with room codes, spectators, host controls, reconnect after a refresh, and per-player filtered state (hands are always public; deck order, the seed and Forecast cards stay hidden).
 - Local pass-and-play in the browser with no server. Any seat, local or online, can be played by a bot (Heuristic, Rollout or Planner); bots get friendly names such as Mia or Leo. In local games bots think in a web worker, so the page stays responsive.
 - Replays: every finished game can be watched step by step at `/replay` (bot moves show the options they weighed), and `/simulate` runs bot-only games in the browser for statistics. Any simulated game can be watched again in the replay viewer (`/replay?seed=…&difficulty=…&lineup=heuristic,rollout`): bots are seeded from the game seed, so the same seed and lineup replay the same game.
+- Anyone who played a finished online game with an account can share its replay as a link, `/pandemic/shared/<token>`. It shows every card but only the sharer's and the bots' names, and works until they stop sharing it (see [docs/protocol.md](docs/protocol.md#shared-replays)).
 - Games in progress survive a server restart when `STATE_DIR` is set (every action is logged to SQLite and replayed on start).
 - Original map drawing and wording. No official art, card text or rulebook text is used.
 

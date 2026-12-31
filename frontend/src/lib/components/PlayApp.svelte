@@ -42,6 +42,7 @@
 	import Lobby from '#lib/components/Lobby.svelte';
 	import LocalSetup from '#lib/components/LocalSetup.svelte';
 	import Modal from '#lib/components/Modal.svelte';
+	import ShareReplay from '#lib/components/ShareReplay.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 
 	interface Props {
@@ -666,6 +667,9 @@
 		{#snippet over()}
 			{#if lobby.replay_ref && canWatchReplay(lobby, ctrl.session, ctrl.me.role)}
 				<a class="btn" href={resolve(`/replay?ref=${encodeURIComponent(lobby.replay_ref)}`)}>Watch the replay</a>
+				{#if ctrl.session.account && ctrl.me.role === 'player'}
+					<ShareReplay localRef={lobby.replay_ref} />
+				{/if}
 			{/if}
 			{#if ctrl.isHost}
 				<button type="button" class="btn primary" disabled={!ctrl.connected} onclick={() => ctrl.playAgain()}>Play again</button>

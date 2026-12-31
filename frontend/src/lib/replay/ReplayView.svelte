@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
-	import { onMount } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
 	import AccountHeader from '#lib/components/AccountHeader.svelte';
 	import GameScreen from '#lib/components/GameScreen.svelte';
+	import ShareReplay from '#lib/components/ShareReplay.svelte';
 	import BotBadge from '#lib/components/ui/BotBadge.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
 	import { accounts } from '#lib/play/accounts.svelte.ts';
@@ -27,8 +28,15 @@
 	import { specFromParams } from '#lib/replay/sim.ts';
 	import { loadMap, loadWasm, type SimSpec } from '#lib/wasm.ts';
 
-	/** A server replay reference from the `/replay/{id}` deep link. */
-	let { id = null }: { id?: string | null } = $props();
+	interface Props {
+		/** A server replay reference from the `/replay/{id}` deep link. */
+		id?: string | null;
+		/** A bundle to show at once, on a page of its own with its own title and `intro`. */
+		given?: ReplayBundle | null;
+		intro?: Snippet;
+	}
+
+	let { id = null, given = null, intro }: Props = $props();
 
 	let cities = $state.raw<MapCity[]>([]);
 	/** The ref waiting for the person to sign in. */
@@ -37,6 +45,8 @@
 	/** A replay this build cannot show: its JSON, offered for download. */
 	let unsupported = $state.raw<{ raw: string; message: string } | null>(null);
 	let bundle = $state.raw<ReplayBundle | null>(null);
+	/** The server's reference to the bundle on screen, if it came from there. */
+	let shownRef = $state<string | null>(null);
 	let step = $state(0);
 	let error = $state<string | null>(null);
 	let loading = $state(false);
@@ -60,7 +70,9 @@
 			.then((w) => (cities = loadMap(w)))
 			.catch((e: unknown) => (error = `Could not load the map: ${e instanceof Error ? e.message : String(e)}`));
 		const ref = id ?? page.url.searchParams.get('ref');
-		if (page.url.searchParams.get('from') === 'local') {
+		if (given) {
+			show(given);
+		} else if (page.url.searchParams.get('from') === 'local') {
 			const b = takeStashedReplay();
 			if (b) show(b);
 			else error = 'The local game is no longer in memory. Open its replay again from the game.';
@@ -83,6 +95,7 @@
 	function show(b: ReplayBundle) {
 		stop();
 		bundle = b;
+		shownRef = null;
 		step = 0;
 		error = null;
 		unsupported = null;
@@ -122,8 +135,10 @@
 				canSignIn: accounts.client !== null && !accounts.account
 			});
 			signinRef = res.kind === 'signin' ? ref : null;
-			if (res.kind === 'ok') show(res.bundle);
-			else if (res.kind === 'unsupported') unsupported = { raw: res.raw, message: res.message };
+			if (res.kind === 'ok') {
+				show(res.bundle);
+				shownRef = ref;
+			} else if (res.kind === 'unsupported') unsupported = { raw: res.raw, message: res.message };
 			else if (res.kind === 'unavailable') unavailable = true;
 			else if (res.kind === 'error') error = res.message;
 		} finally {
@@ -177,7 +192,8 @@
 	}
 
 	function onkey(e: KeyboardEvent) {
-		if (!bundle || (e.target as HTMLElement | null)?.closest('input, select, textarea')) return;
+		// The composed path also looks inside the share dialog.
+		if (!bundle || (e.composedPath()[0] as Element | null)?.closest?.('input, select, textarea, dialog')) return;
 		if (e.key === 'ArrowRight') go(step + 1);
 		else if (e.key === 'ArrowLeft') go(step - 1);
 		else if (e.key === 'Home') go(0);
@@ -193,7 +209,7 @@
 </script>
 
 <svelte:head>
-	<title>Replay · Pandemic</title>
+	{#if !given}<title>Replay · Pandemic</title>{/if}
 </svelte:head>
 <svelte:window onkeydown={onkey} />
 
@@ -231,6 +247,7 @@
 	</section>
 {:else if current}
 	{@const b = bundle}
+	{@render intro?.()}
 	<section class="panel controls" aria-label="Replay controls">
 		<div class="top">
 			<strong data-testid="replay-outcome">{outcomeText(b.header.outcome)}</strong>
@@ -244,8 +261,9 @@
 				</span>
 			{/if}
 			<span class="grow"></span>
+			{#if shownRef}<ShareReplay localRef={shownRef} small />{/if}
 			<button type="button" class="btn small ghost" onclick={() => downloadBundle(b)}>Export</button>
-			<button type="button" class="btn small ghost" onclick={close}>Close</button>
+			{#if !given}<button type="button" class="btn small ghost" onclick={close}>Close</button>{/if}
 		</div>
 		<div class="bar">
 			<button type="button" class="btn small" aria-label="First step" onclick={() => go(0)}>⏮</button>
@@ -365,6 +383,7 @@
 
 	.controls {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0.5rem;
 		padding: 0.8rem 1rem;
 		margin-bottom: 0.6rem;
@@ -389,6 +408,12 @@
 
 	.bar input[type='range'] {
 		flex: 1 1 10rem;
+		min-width: 0;
+	}
+
+	.bar label,
+	.bar select {
+		max-width: 100%;
 	}
 
 	.btn.on {
@@ -397,6 +422,7 @@
 
 	.step {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0.3rem;
 	}
 

@@ -56,6 +56,9 @@ proxy removes: `https://games.danteb.com/pandemic/api/...`.
 | `GET /meta` | – | `{ "min_players": 2, "max_players": 6, "difficulties": [..], "bots": [ { "strategy", "version", "label", "account", "description", "default" } ], "accounts"?: { "public_url", "rated_rooms" } }` |
 | `GET /me/rooms` | `Authorization: Bearer` (accounts only) | `[ { "room_code", "phase", "spectator", "rated" } ]`, the seats held by the signed-in account |
 | `GET /replays/{ref}` | – | replay bundle JSON of a finished game (404 otherwise; see Replays) |
+| `GET`, `POST`, `DELETE /replays/{ref}/share` | – | `{ "url": "/shared/<token>" | null }`: this player's public link (see Shared replays) |
+| `GET /shares` | – | `{ "shares": { "<ref>": "/shared/<token>" } }`: all of the account's links |
+| `GET /shared/{token}` | – | the public copy of a shared replay, for anyone |
 | `GET /health` | – | `200 "ok"` |
 | `GET /rooms/{code}/ws?token=…` | WebSocket upgrade | see below (401 bad token, 403 wrong room, 404 no room) |
 | `GET /rooms/{code}/ws` | WebSocket upgrade, accounts only | the first frame must be `Hello` (see Accounts) |
@@ -372,6 +375,29 @@ open to anyone with the reference. The page gets the token from the accounts cli
 (`getToken('game')`) and asks to sign in when it has none. In a finished room
 `replay_accounts_only` says that the replay needs such an account, so the page does not offer it
 to anyone else: signing in afterwards would not help them.
+
+### Shared replays
+
+A person who played a finished online game with an account (guests too) can turn it into a link
+anyone can open, `/pandemic/shared/<token>`. The rules, answers and headers are the contract in
+[`replay-links.md`](https://github.com/dantebarbieri/game-accounts/blob/main/docs/replay-links.md)
+of `game-accounts`. The links are in the `replay_shares` table of `game.db`, which
+`game_accounts::Store::connect` creates and older versions ignore.
+
+Only games played to a win or a loss in an online room can be shared. A game ended early has no
+decks to reveal, and one played on a single device (code `LOCAL`) belongs to that device, so both
+answer 404 like a missing game.
+
+`pandemic-server/src/shared.rs` builds the public copy each time the link is opened. It has the
+shape of a replay bundle plus `shared_by`, the seat of whoever made the link. The stored bundle is
+read into types and taken apart field by field, so a new field does not compile there until
+someone decides whether to publish it. Who sat where comes from the stored room, not from the
+bundle. The sharer and the bots keep their names, everyone else is "Player 2" and so on (also when
+a bot stood in for them), and the seats' `account_id` is dropped. The rest of a bundle never holds
+a name: the engine knows seats by number and role.
+
+`POST` and `DELETE` are limited to 120 and the public `GET` to 300 per client address in ten
+minutes, and answer 429. The address is the last public one in `X-Forwarded-For`.
 
 ## Game history
 

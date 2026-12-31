@@ -8,7 +8,7 @@ use pandemic_server::accounts::Accounts;
 use pandemic_server::lobby::Lobby;
 use pandemic_server::room::Services;
 use pandemic_server::store::Store;
-use pandemic_server::{AppStateInner, admin, build_app, resume_games};
+use pandemic_server::{AppStateInner, admin, build_app, resume_games, with_client_address};
 use tracing_subscriber::EnvFilter;
 
 const MAX_ROOMS: usize = 100;
@@ -151,7 +151,7 @@ async fn main() {
         // Let every socket send its close frame. Actions are already on disk.
         tokio::time::sleep(Duration::from_millis(500)).await;
     };
-    if let Err(e) = axum::serve(listener, app)
+    if let Err(e) = axum::serve(listener, with_client_address(app))
         .with_graceful_shutdown(shutdown)
         .await
     {
