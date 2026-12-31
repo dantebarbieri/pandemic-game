@@ -33,7 +33,7 @@ struct Table {
 
 #[derive(Deserialize)]
 struct Asked {
-    /// Stop after a few moves, the way a host returns to the lobby.
+    /// Return to the lobby after the first moves, before anyone can lose.
     #[serde(default)]
     early: bool,
 }
@@ -76,7 +76,7 @@ async fn finished_game(State(table): State<Arc<Table>>, Query(asked): Query<Aske
         if game.state().outcome.is_some() {
             break;
         }
-        if asked.early && game.revision() > 12 {
+        if asked.early && game.revision() > 0 {
             room.return_to_lobby(host.as_str()).unwrap();
             break;
         }
