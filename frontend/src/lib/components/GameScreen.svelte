@@ -13,6 +13,7 @@
 	import { highlightCities, type LogBatch, type LogContext } from '#lib/game/log.ts';
 	import { commitLockCleared, planControls, type CommitLock } from '#lib/game/plan.ts';
 	import { fx } from '#lib/fx/player.svelte.ts';
+	import type { SeatBot } from '#lib/play/bot-info.svelte.ts';
 	import { seatName } from '#lib/play/seating.ts';
 	import type {
 		CityId,
@@ -35,6 +36,7 @@
 	import MoveDialog from './MoveDialog.svelte';
 	import PlayersPanel from './PlayersPanel.svelte';
 	import StatusPanel from './StatusPanel.svelte';
+	import BotBadge from './ui/BotBadge.svelte';
 	import Icon from './ui/Icon.svelte';
 	import RoleBadge from './ui/RoleBadge.svelte';
 
@@ -42,8 +44,8 @@
 		view: PlayerView;
 		cities: MapCity[];
 		names: readonly string[];
-		/** The kind of bot in each seat, `null` for a human. */
-		botTypes?: readonly (string | null)[];
+		/** The bot in each seat, `null` for a human. */
+		bots?: readonly (SeatBot | null)[];
 		batches: readonly LogBatch[];
 		lastEvents: readonly GameEvent[];
 		onaction: (action: PlayerAction) => void;
@@ -55,7 +57,7 @@
 		stale?: boolean;
 	}
 
-	let { view: liveView, cities, names, botTypes = [], batches, lastEvents, onaction, toolbar, gameOver, stale = false }: Props = $props();
+	let { view: liveView, cities, names, bots = [], batches, lastEvents, onaction, toolbar, gameOver, stale = false }: Props = $props();
 
 	// While stale, no action is legal, so every control that derives from `legal` disables itself.
 	const view = $derived<PlayerView>(stale ? { ...liveView, legal: [], event_offers: [] } : liveView);
@@ -223,7 +225,14 @@
 			<span class="over-mark" aria-hidden="true"><Icon name="end" size={20} /></span>
 		{/if}
 		<div class="who">
-			<span class="chip turn-n">Turn {view.turn_number}</span>
+			<span class="turn-line">
+				<span class="chip turn-n">Turn {view.turn_number}</span>
+				{#if view.waiting.type !== 'Finished'}
+					{#key view.turn}
+						{#if bots[view.turn]}<BotBadge name={seatName(names, view.turn)} bot={bots[view.turn]!} />{/if}
+					{/key}
+				{/if}
+			</span>
 			<strong>
 				{view.waiting.type === 'Finished'
 					? 'Game over'
@@ -268,6 +277,7 @@
 				{#each pawns as p (p)}
 					<button type="button" class="btn small" aria-pressed={p === pawn} onclick={() => (chosenPawn = p)}>
 						{seatName(names, p)}{p === view.viewer ? ' (you)' : ''}
+						{#if bots[p]}<BotBadge name={seatName(names, p)} bot={bots[p]} plain />{/if}
 					</button>
 				{/each}
 			</div>
@@ -300,7 +310,7 @@
 	</div>
 
 	<div class="players">
-		<PlayersPanel {view} {cities} {names} {botTypes} onhover={(c) => (hovered = c)} />
+		<PlayersPanel {view} {cities} {names} {bots} onhover={(c) => (hovered = c)} />
 	</div>
 	</div>
 
@@ -355,6 +365,7 @@
 			{options}
 			{cities}
 			{names}
+			{bots}
 			{view}
 			target={pawn}
 			city={activeDialog.kind === 'moveTo' ? activeDialog.city : null}
@@ -396,6 +407,7 @@
 			{view}
 			{cities}
 			{names}
+			{bots}
 			onsubmit={(play) => submit({ type: 'PlayEvent', play, source: offer.source })}
 			onclose={() => (dialog = null)}
 		/>
@@ -459,6 +471,12 @@
 		font-size: 1.12rem;
 		font-weight: 650;
 		line-height: 1.15;
+	}
+
+	.turn-line {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
 	}
 
 	.turn-n {

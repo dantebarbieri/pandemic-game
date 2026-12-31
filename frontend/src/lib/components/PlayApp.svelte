@@ -645,7 +645,7 @@
 			{view}
 			cities={ctrl.cities}
 			names={ctrl.names}
-			botTypes={ctrl.botTypes}
+			bots={ctrl.seatBots}
 			batches={ctrl.batches}
 			lastEvents={ctrl.lastEvents}
 			onaction={(a) => ctrl.submit(a)}
@@ -683,7 +683,7 @@
 					>
 						{#each view.players as p, i (i)}
 							<option value={i} disabled={ctrl.bots[i] !== null}
-								>{seatName(ctrl.names, i)} ({roleName(p.role)}){ctrl.botTypes[i] ? ` · ${ctrl.botTypes[i]}` : ''}</option
+								>{seatName(ctrl.names, i)} ({roleName(p.role)}){ctrl.bots[i] ? ' · Bot' : ''}</option
 							>
 						{/each}
 					</select>
@@ -721,7 +721,7 @@
 			{view}
 			cities={ctrl.cities}
 			names={ctrl.names}
-			botTypes={ctrl.botTypes}
+			bots={ctrl.seatBots}
 			batches={ctrl.batches}
 			lastEvents={ctrl.lastEvents}
 			onaction={(a) => ctrl.submit(a)}

@@ -2,9 +2,11 @@
 	import { EVENT_INFO, ROLE_INFO } from '#lib/game/info.ts';
 	import { sortHand } from '#lib/game/actions.ts';
 	import { marksText, missedPreference } from '#lib/game/role-choice.ts';
+	import type { SeatBot } from '#lib/play/bot-info.svelte.ts';
 	import { awaitedSeats, seatName } from '#lib/play/seating.ts';
 	import type { CityId, MapCity, PlayerView } from '#lib/play/types.ts';
 	import CardChip from './CardChip.svelte';
+	import BotBadge from './ui/BotBadge.svelte';
 	import Icon from './ui/Icon.svelte';
 	import RoleBadge from './ui/RoleBadge.svelte';
 
@@ -12,12 +14,12 @@
 		view: PlayerView;
 		cities: readonly MapCity[];
 		names: readonly string[];
-		/** The kind of bot in each seat, `null` for a human. */
-		botTypes?: readonly (string | null)[];
+		/** The bot in each seat, `null` for a human. */
+		bots?: readonly (SeatBot | null)[];
 		onhover?: (city: CityId | null) => void;
 	}
 
-	let { view, cities, names, botTypes = [], onhover }: Props = $props();
+	let { view, cities, names, bots = [], onhover }: Props = $props();
 
 	const awaited = $derived(awaitedSeats(view.waiting));
 
@@ -31,12 +33,16 @@
 	<ul>
 		{#each view.players as p, seat (seat)}
 			{@const role = ROLE_INFO[p.role]}
+			{@const bot = bots[seat]}
 			<li class:turn={seat === view.turn && view.waiting.type !== 'Finished'} class:me={seat === view.viewer} style:--role={role.fill}>
 				<div class="head">
 					<RoleBadge role={p.role} size={38} seat={seat + 1} />
 					<div class="who">
-						<strong>{seatName(names, seat)}</strong>
-						<span class="role">{role.name}{#if botTypes[seat]}<span data-testid="bot-type">{` · ${botTypes[seat]}`}</span>{/if}</span>
+						<span class="nm">
+							<strong>{seatName(names, seat)}</strong>
+							{#if bot}<BotBadge name={seatName(names, seat)} {bot} />{/if}
+						</span>
+						<span class="role">{role.name}</span>
 					</div>
 					<span class="flags">
 						{#if seat === view.viewer}<span class="chip">You</span>{/if}
@@ -126,6 +132,7 @@
 
 	.head {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.6rem;
 	}
@@ -135,7 +142,17 @@
 		flex-direction: column;
 		line-height: 1.15;
 		min-width: 0;
-		flex: 1;
+		/* The flags go below when a name would get less than this. */
+		flex: 1 1 6.5rem;
+	}
+
+	.nm {
+		/* The card clips at its top edge, so the badge's touch target reaches further down. */
+		--hit-shift: -0.25rem;
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		min-width: 0;
 	}
 
 	.who strong {
@@ -156,6 +173,7 @@
 		gap: 0.25rem;
 		flex-wrap: wrap;
 		justify-content: flex-end;
+		margin-left: auto;
 	}
 
 	.turn-chip {

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { EVENT_INFO } from '#lib/game/info.ts';
+	import type { SeatBot } from '#lib/play/bot-info.svelte.ts';
 	import { seatLabel } from '#lib/play/seating.ts';
 	import { MAX_STATIONS } from '#lib/play/types.ts';
 	import type { CityId, EventOffer, EventPlay, MapCity, PlayerView } from '#lib/play/types.ts';
@@ -12,11 +13,13 @@
 		view: PlayerView;
 		cities: readonly MapCity[];
 		names: readonly string[];
+		/** The bot in each seat, `null` for a human. */
+		bots?: readonly (SeatBot | null)[];
 		onsubmit: (play: EventPlay) => void;
 		onclose: () => void;
 	}
 
-	let { offer, view, cities, names, onsubmit, onclose }: Props = $props();
+	let { offer, view, cities, names, bots = [], onsubmit, onclose }: Props = $props();
 
 	const info = $derived(EVENT_INFO[offer.event]);
 	const byName = $derived(
@@ -69,7 +72,7 @@
 			>
 				{#each view.players as _p, seat (seat)}
 					<option value={seat}>
-						{seatLabel(names, seat, view)}, in {cities[view.players[seat].location].name}
+						{seatLabel(names, seat, view)}{bots[seat] ? ' · Bot' : ''}, in {cities[view.players[seat].location].name}
 					</option>
 				{/each}
 			</select>

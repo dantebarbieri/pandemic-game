@@ -14,9 +14,31 @@ const BOT_LABELS: Record<string, string> = {
 /** Bots that can be seated in a local game, as `[strategy id, label]`. */
 export const LOCAL_BOTS = Object.entries(BOT_LABELS);
 
-/** What kind of bot plays a seat, e.g. "Planner bot". */
-export function botLabel(strategy: string): string {
-	return BOT_LABELS[strategy] ?? `${strategy} bot`;
+/** What the rules engine or the server says about a bot. */
+export interface BotText {
+	strategy: string;
+	label: string;
+	description?: string;
+}
+
+export interface BotInfoText {
+	/** "Planner" */
+	label: string;
+	/** "Planner bot" */
+	title: string;
+	/** One sentence on how it plays, or empty. */
+	how: string;
+}
+
+/** What to show about a strategy, with or without the engine's or server's word on it. */
+export function describeBot(strategy: string, bot?: BotText): BotInfoText {
+	const title = bot ? `${bot.label} bot` : (BOT_LABELS[strategy] ?? `${strategy} bot`);
+	const text = bot?.description ?? '';
+	return {
+		label: title.replace(/ bot$/, ''),
+		title,
+		how: /^.*?[.!?](?=\s|$)/s.exec(text)?.[0] ?? text
+	};
 }
 
 /** The first name not in `taken` (lower case); numbered ("Mia 2") once all are used. */

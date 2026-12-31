@@ -1,6 +1,7 @@
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { activeAnimations, setMotion, startLocalGame } from './helpers';
+import { enterFakeRoom, installFakeRoom } from './fake-room';
+import { activeAnimations, setMotion, startLocalGame, useFixedSeed } from './helpers';
 
 // Phone-sized guards: no sideways scrolling, finger-sized targets, nothing covering the main
 // actions. Runs in the `phones` project with touch emulation at several real phone sizes.
@@ -57,6 +58,49 @@ async function isTappable(locator: Locator): Promise<boolean> {
 		const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
 		return !!hit && (el === hit || el.contains(hit));
 	});
+}
+
+/** Every badge is a full touch target, and a tap opens its bubble inside the screen. */
+async function badgesWork(page: Page, count: number, scope: Page | Locator = page) {
+	const badges = scope.getByTestId('bot-badge');
+	const bubble = page.getByTestId('bot-bubble');
+	await expect(badges).toHaveCount(count);
+	const layout = () => page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]);
+	// A new board is still settling; a tap needs the badge to stay put.
+	let last = '';
+	await expect
+		.poll(async () => last === (last = String(await layout())), { intervals: [400] })
+		.toBe(true);
+	const { width, height } = page.viewportSize()!;
+	for (const badge of await badges.all()) {
+		await badge.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+		// 44 px each way, not covered or clipped at the corners, and not on top of another control.
+		const missed = await badge.evaluate((el) => {
+			const r = el.getBoundingClientRect();
+			const inside = [r.top + 2, r.bottom - 2].flatMap((y) =>
+				[r.left + 2, r.right - 2].map((x) => el.contains(document.elementFromPoint(x, y)))
+			);
+			const others = [...document.querySelectorAll('main :is(button, a[href], select, summary, input, label)')].filter((o) => {
+				const b = o.getBoundingClientRect();
+				return o !== el && b.left < r.right - 0.5 && b.right > r.left + 0.5 && b.top < r.bottom - 0.5 && b.bottom > r.top + 0.5;
+			});
+			if (others.length) return `overlaps ${others.map((o) => o.getAttribute('aria-label') ?? o.textContent?.trim())}`;
+			return r.width < 44 || r.height < 44 || inside.includes(false) ? `${r.width}x${r.height} ${inside}` : '';
+		});
+		expect(`${await badge.getAttribute('aria-label')}: ${missed}`).toMatch(/: $/);
+		const before = await layout();
+		await badge.tap();
+		await expect(badge).toHaveAttribute('aria-expanded', 'true');
+		await expect(bubble).toHaveCount(1);
+		const box = (await bubble.boundingBox())!;
+		expect(box.x).toBeGreaterThanOrEqual(0);
+		expect(box.y).toBeGreaterThanOrEqual(0);
+		expect(box.x + box.width).toBeLessThanOrEqual(width);
+		expect(box.y + box.height).toBeLessThanOrEqual(height);
+		expect(await layout()).toEqual(before);
+		await badge.tap();
+		await expect(bubble).toHaveCount(0);
+	}
 }
 
 for (const size of SIZES) {
@@ -130,19 +174,46 @@ for (const size of SIZES) {
 			expect(await isTappable(deal)).toBe(true);
 		});
 
-		test('bots show their name and type in setup and during play', async ({ page }) => {
+		test('bots show their name and badge in setup and during play', async ({ page }) => {
+			await useFixedSeed(page, 31);
 			await page.goto('/');
 			await page.getByRole('link', { name: /local pass-and-play/i }).click();
 			await page.getByRole('radio', { name: '4', exact: true }).click();
 			await page.getByLabel('Name for seat 1').fill('leo');
 			for (const seat of [2, 3, 4]) await page.getByLabel(`Who plays seat ${seat}`).selectOption('heuristic');
 			await expect(page.getByLabel('Name for seat 3')).toHaveAttribute('placeholder', 'Zoe');
+			await page.getByTestId('role-choice-toggle').check();
 			await noSidewaysScroll(page);
+			await badgesWork(page, 6);
+			await page.getByTestId('role-choice-toggle').uncheck();
 			await page.getByRole('button', { name: /deal the cards/i }).click();
 			const seats = page.getByRole('region', { name: 'Players' }).getByRole('listitem');
 			await expect(seats.locator('.who strong')).toHaveText(['leo', 'Mia', 'Zoe', 'Max']);
-			await expect(seats.getByTestId('bot-type')).toHaveText(Array(3).fill('· Heuristic bot'));
+			// This seed starts with the person, so no bot moves the board meanwhile.
+			await expect(seats.first().getByText('Turn', { exact: true })).toBeVisible();
+			await expect(seats.getByTestId('bot-badge')).toHaveText(Array(3).fill('Bot'));
+			await expect(seats.getByText('Heuristic')).toHaveCount(0);
 			await noSidewaysScroll(page);
+			await badgesWork(page, 3, seats);
+		});
+
+		test('a bot in the lobby and a bot standing in for a player explain themselves', async ({ page }) => {
+			await page.goto('/lab?scene=lobby');
+			await badgesWork(page, 1);
+			const room = await installFakeRoom(page);
+			room.standIn = true;
+			await enterFakeRoom(page);
+			const seats = page.getByRole('region', { name: 'Players' });
+			await badgesWork(page, 1, seats);
+			const badge = seats.getByRole('button', { name: 'Friend is away, a bot is playing: Planner' });
+			await badge.tap();
+			await expect(page.getByTestId('bot-bubble')).toContainText('Playing for Friend while they are away.');
+		});
+
+		test('the bot badge in a replay opens on the screen', async ({ page }) => {
+			await page.goto('/replay?seed=7&difficulty=Introductory&lineup=heuristic,heuristic');
+			await page.getByTestId('replay-next').tap();
+			await badgesWork(page, 4);
 		});
 
 		test('the board, its map controls and the action bar work by touch', async ({ page }) => {

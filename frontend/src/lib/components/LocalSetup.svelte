@@ -5,6 +5,7 @@
 	import { DIFFICULTIES, type Difficulty, type Role } from '#lib/play/types.ts';
 	import RolePicker from './RolePicker.svelte';
 	import Avatar from './ui/Avatar.svelte';
+	import BotBadge from './ui/BotBadge.svelte';
 	import Icon from './ui/Icon.svelte';
 
 	interface Props {
@@ -89,7 +90,10 @@
 		<div class="names">
 			{#each Array.from({ length: players }, (_, i) => i) as i (i)}
 				<div class="seat">
-					<Avatar name={names[i].trim() || (bots[i] ? seatNames[i] : String(i + 1))} seat={i} size={38} />
+					<div class="face">
+						{#if bots[i]}<BotBadge name={seatNames[i]} bot={{ strategy: bots[i] }} />{/if}
+						<Avatar name={names[i].trim() || (bots[i] ? seatNames[i] : String(i + 1))} seat={i} size={38} />
+					</div>
 					<label class="field">
 						Name for seat {i + 1}
 						<input
@@ -146,7 +150,10 @@
 				{#each Array.from({ length: players }, (_, i) => i) as i (i)}
 					{@const who = seatNames[i]}
 					<div class="seat-marks">
-						<p class="small"><strong>{who}</strong></p>
+						<p class="small who-marks">
+							<strong>{who}</strong>
+							{#if bots[i]}<BotBadge name={who} bot={{ strategy: bots[i] }} />{/if}
+						</p>
 						<RolePicker
 							selected={marks[i]}
 							label={`Roles ${who} would play`}
@@ -349,7 +356,11 @@
 		gap: 0.6rem;
 	}
 
-	.seat :global(.avatar) {
+	.face {
+		display: grid;
+		justify-items: center;
+		gap: 0.3rem;
+		width: 38px;
 		margin-bottom: 0.3rem;
 	}
 
@@ -460,7 +471,14 @@
 
 	.marks {
 		display: grid;
-		gap: 0.8rem;
+		gap: 1.3rem;
+	}
+
+	.who-marks {
+		--hit-shift: 0.45rem;
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
 	}
 
 	.seat-marks p {
