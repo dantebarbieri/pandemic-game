@@ -306,6 +306,11 @@
 				{/each}
 			{/if}
 		</div>
+		{#if b.header.outcome && b.revealed}
+			{#key b}
+				<ReviewPanel source={() => b} historyRef={given ? null : shownRef} jump={go} />
+			{/key}
+		{/if}
 		<div class="step">
 			<p>
 				<strong>{seatName(b, current.actor_seat)}</strong>
@@ -335,11 +340,6 @@
 			{/if}
 		</div>
 	</section>
-	{#if b.header.outcome && b.revealed}
-		{#key b}
-			<ReviewPanel source={() => b} historyRef={given ? null : shownRef} jump={go} />
-		{/key}
-	{/if}
 	{#if cities.length}
 		<GameScreen
 			view={current.view_after}
