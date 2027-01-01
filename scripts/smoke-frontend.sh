@@ -57,6 +57,20 @@ expect "$base/service-worker.js" 200 application/javascript
 location=$(curl -sS -o /dev/null -w '%{http_code} ' -D - "$host$base" | tr -d '\r' | sed -n 's/^[Ll]ocation: //p')
 [ "$location" = "$base/" ] || fail "$base redirects to '$location'"
 
+# A shared replay is not cached, indexed or named to other sites, and says where its data is.
+token=0123456789abcdef0123456789abcdef01234567
+for prefix in '' "$base"; do
+  headers=$(curl -sSI "$host$prefix/shared/$token?x" | tr -d '\r')
+  for line in 'HTTP/1.1 200 OK' 'Content-Type: text/html' 'Cache-Control: no-store' 'Referrer-Policy: no-referrer' \
+    'X-Content-Type-Options: nosniff' 'X-Robots-Tag: noindex, nofollow, noarchive' \
+    "Link: <$base/api/shared/$token>; rel=\"alternate\"; type=\"application/json\""; do
+    grep -qxF "$line" <<<"$headers" || fail "$prefix/shared/ has no header '$line'"
+  done
+  if curl -sSI "$host$prefix/shared/${token}0%0d%0aX-Bad:1" | grep -qiE '^(link|x-bad):'; then
+    fail "a bad token gets into the Link header"
+  fi
+done
+
 headers=$(curl -sSI "$host/service-worker.js")
 if grep -qi '^service-worker-allowed:' <<<"$headers"; then fail "the worker may control more than $base/"; fi
 echo "smoke test: ok"

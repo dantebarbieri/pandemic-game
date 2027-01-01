@@ -443,10 +443,12 @@
 		background: transparent;
 	}
 
+	/* The cures, counters and piles take fewer columns when large text would not fit. */
+
 	/* cure tray */
 	.cures {
 		display: grid;
-		grid-template-columns: repeat(4, 1fr);
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, max(3.6rem, 20%)), 1fr));
 		gap: 0.35rem;
 	}
 
@@ -550,7 +552,7 @@
 	/* deck counters */
 	.decks {
 		display: grid;
-		grid-template-columns: 1fr 1fr;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, max(7rem, 34%)), 1fr));
 		gap: 0.4rem;
 	}
 
@@ -591,7 +593,7 @@
 
 	.piles {
 		display: grid;
-		grid-template-columns: repeat(3, 1fr);
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, max(4.8rem, 26%)), 1fr));
 		gap: 0.4rem;
 	}
 </style>

@@ -12,6 +12,7 @@ use tokio::sync::{Mutex, watch};
 use uuid::Uuid;
 
 use crate::history;
+use crate::limits::{self, Limiter};
 use crate::room::{
     self, Identity, Room, RoomPhase, RoomSnapshot, Services, SharedRoom, Timings, Who,
     validate_name,
@@ -131,6 +132,9 @@ pub struct Lobby {
     pub services: Services,
     /// Browser-played game submissions per account (`POST /api/history/local`).
     pub local_limits: crate::local::RateLimiter,
+    /// Replay links changed, and shared replays opened, per client address.
+    pub share_limit: Limiter,
+    pub shared_view_limit: Limiter,
 }
 
 /// A room a signed-in account holds a place in.
@@ -158,6 +162,8 @@ impl Lobby {
             shutdown: watch::channel(false).0,
             services: Services::default(),
             local_limits: Default::default(),
+            share_limit: Limiter::new(limits::MAX_SHARES),
+            shared_view_limit: Limiter::new(limits::MAX_SHARED_VIEWS),
         }
     }
 

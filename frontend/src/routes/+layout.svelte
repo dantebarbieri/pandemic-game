@@ -78,8 +78,9 @@
 
 	const route = $derived(page.route.id ?? '');
 	const inPlay = $derived(route.startsWith('/play'));
+	const shared = $derived(route.startsWith('/shared'));
 	// A replay shows the same board as a live game, so it gets the same full-width layout.
-	const wide = $derived(inPlay || route.startsWith('/replay'));
+	const wide = $derived(inPlay || route.startsWith('/replay') || shared);
 </script>
 
 <div class="app">
@@ -124,7 +125,8 @@
 				{/each}
 			</select>
 		</span>
-		<div class="acct"><AccountHeader /></div>
+		<!-- A shared replay is for anyone, so that page neither asks for an account nor looks one up. -->
+		<div class="acct">{#if !shared}<AccountHeader />{/if}</div>
 	</header>
 	<OfflineBanner />
 

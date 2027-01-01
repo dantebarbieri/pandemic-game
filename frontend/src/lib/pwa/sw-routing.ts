@@ -27,8 +27,9 @@ export function staleCaches(keys: readonly string[], current: string): string[] 
 }
 
 /**
- * - `network`: never touched by the worker (API, WebSocket upgrades, writes, other origins,
- *   the rest of the host, anything not precached). Room state must always be live, never a cached copy.
+ * - `network`: never touched by the worker (API, shared replays, WebSocket upgrades, writes, other
+ *   origins, the rest of the host, anything not precached). Room state must always be live, never a
+ *   cached copy, and a shared link must stop working at once.
  * - `navigate`: a page load; network first, the cached shell when the network is unavailable.
  * - `asset`: a precached file; cache first.
  */
@@ -53,6 +54,7 @@ export function routeFor(req: RequestFacts, origin: string, precached: ReadonlyS
 	if (url.origin !== origin) return 'network';
 	if (!url.pathname.startsWith(`${BASE}/`)) return 'network';
 	if (url.pathname === `${BASE}/api` || url.pathname.startsWith(`${BASE}/api/`)) return 'network';
+	if (url.pathname.startsWith(`${BASE}/shared/`)) return 'network';
 	if (req.mode === 'navigate') return 'navigate';
 	return precached.has(url.pathname) ? 'asset' : 'network';
 }

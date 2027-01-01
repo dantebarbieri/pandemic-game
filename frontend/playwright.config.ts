@@ -1,9 +1,10 @@
 import { defineConfig } from '@playwright/test';
 import { DESKTOP, MOBILE } from './e2e/devices';
 
-// Specs with their own project or config: captures, the phone-size guards, and the PWA flow
-// (which needs a production build; see playwright.pwa.config.ts).
-const SPECIAL = /(capture|mobile|pwa)\.spec\.ts/;
+// Specs with their own project or config: captures, the phone-size guards, the PWA flow (which
+// needs a production build; see playwright.pwa.config.ts) and shared replays (which need a game
+// server; see playwright.share.config.ts).
+const SPECIAL = /(capture|mobile|pwa|share)\.spec\.ts/;
 
 const PORT = 5183;
 const BASE_URL = `http://127.0.0.1:${PORT}/pandemic/`;

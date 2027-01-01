@@ -38,6 +38,12 @@ describe('routeFor', () => {
 		expect(routeFor(req(`${SITE}/api`), ORIGIN, PRE)).toBe('network');
 	});
 
+	it('never answers or keeps a shared replay', () => {
+		for (const p of [`/shared/${'0'.repeat(40)}`, `/api/shared/${'0'.repeat(40)}`]) {
+			for (const mode of ['navigate', 'cors']) expect(routeFor(req(SITE + p, { mode }), ORIGIN, PRE)).toBe('network');
+		}
+	});
+
 	it('leaves the rest of the host alone', () => {
 		for (const p of ['/', '/skyjo/', '/accounts/login', '/pandemic', '/pandemics/x', '/play', '/_app/immutable/a.js', '/index.html']) {
 			for (const mode of ['navigate', 'no-cors']) expect(routeFor(req(ORIGIN + p, { mode }), ORIGIN, PRE), p).toBe('network');

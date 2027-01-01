@@ -1,4 +1,4 @@
 # The accounts client is not on npm; it always comes from the vendored tarball
 # (see scripts/vendor-accounts.mjs).
 overrides:
-  '@danteb/accounts-client': file:vendor/danteb-accounts-client-0.3.1.tgz
+  '@danteb/accounts-client': file:vendor/danteb-accounts-client-0.5.1.tgz

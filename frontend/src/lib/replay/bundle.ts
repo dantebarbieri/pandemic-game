@@ -55,8 +55,11 @@ export interface ReplayBundle {
 	game: string;
 	rules_rev: number;
 	engine_build: string;
-	/** Decimal string (a u64 does not fit a JS number). */
-	seed: string;
+	/**
+	 * Decimal string (a u64 does not fit a JS number). Missing from the public copy of a game that
+	 * ended early: it would give away the draw piles.
+	 */
+	seed?: string;
 	/** Whether deck orders are included (only once the game is over). */
 	revealed: boolean;
 	header: { seats: ReplaySeat[]; config: GameConfig; outcome: Outcome | null };
@@ -226,6 +229,39 @@ export async function loadReplay(
 			kind: 'error',
 			message: e instanceof Error ? e.message : String(e)
 		};
+	}
+}
+
+/** The public copy of a game: a bundle in which only the sharer and the bots keep their names. */
+export type SharedReplay = ReplayBundle & { shared_by: number };
+
+/** What opening a shared link came to; `data` is whether the server still has the game as JSON. */
+export type SharedLoad =
+	| { kind: 'ok'; replay: SharedReplay; by: string }
+	| { kind: 'stopped' }
+	| { kind: 'unplayable'; data: boolean }
+	| { kind: 'error'; message: string };
+
+export const sharedDataUrl = (server: string, token: string) => `${server}/api/shared/${encodeURIComponent(token)}`;
+
+/** Fetch `GET {server}/api/shared/{token}`, which needs no account. */
+export async function loadShared(server: string, token: string, send: typeof fetch = fetch): Promise<SharedLoad> {
+	let raw: string;
+	try {
+		const res = await patientFetch(sharedDataUrl(server, token), { credentials: 'omit' }, send);
+		if (res.status === 404) return { kind: 'stopped' };
+		if (res.status === 422) return { kind: 'unplayable', data: false };
+		if (res.status === 429) return { kind: 'error', message: 'Too many tries. Please wait a few minutes.' };
+		if (!res.ok) return { kind: 'error', message: `The server answered ${res.status}. Try again in a moment.` };
+		raw = await res.text();
+	} catch {
+		return { kind: 'error', message: 'Could not reach the game server. Check your connection and try again.' };
+	}
+	try {
+		const replay = parseBundle(raw) as SharedReplay;
+		return { kind: 'ok', replay, by: seatName(replay, replay.shared_by) };
+	} catch {
+		return { kind: 'unplayable', data: true };
 	}
 }
 

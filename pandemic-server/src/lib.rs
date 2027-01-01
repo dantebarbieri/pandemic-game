@@ -7,24 +7,30 @@ pub mod bot_names;
 pub mod bots;
 pub mod compat;
 pub mod history;
+pub mod limits;
 pub mod lobby;
 pub mod local;
 pub mod messages;
 pub mod quiesce;
 pub mod room;
 pub mod session;
+pub mod shared;
 pub mod store;
 pub mod ws;
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::extract::connect_info::IntoMakeServiceWithConnectInfo;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
-use axum::extract::{DefaultBodyLimit, Path, Query, State, WebSocketUpgrade};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State, WebSocketUpgrade};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use game_accounts::client::unix_now;
+use game_accounts::share::{ReplayShare, SHARED_HEADERS, ShareList, ShareState};
 use pandemic_core::Difficulty;
 use pandemic_core::bot::Strategy;
 use serde::Deserialize;
@@ -62,6 +68,12 @@ pub fn build_app(state: AppState, cors_origin: Option<HeaderValue>) -> Router {
         .route("/party/{party_id}", post(open_party))
         .route("/replays/{local_ref}", get(get_replay))
         .route(
+            "/replays/{local_ref}/share",
+            get(share_state).post(start_sharing).delete(stop_sharing),
+        )
+        .route("/shares", get(my_shares))
+        .route("/shared/{token}", get(shared_replay))
+        .route(
             "/history/local",
             post(local::submit).layer(DefaultBodyLimit::max(local::MAX_BODY_BYTES)),
         )
@@ -85,6 +97,11 @@ pub fn build_app(state: AppState, cors_origin: Option<HeaderValue>) -> Router {
         );
     }
     app
+}
+
+/// Serve `app` with each client's address, which the replay links are limited by.
+pub fn with_client_address(app: Router) -> IntoMakeServiceWithConnectInfo<Router, SocketAddr> {
+    app.into_make_service_with_connect_info()
 }
 
 async fn health() -> &'static str {
@@ -113,11 +130,7 @@ async fn get_replay(
 ) -> Response {
     let not_found = || match caller(&state, &headers) {
         Err(e @ LobbyError::Unchecked) => e.into_response(),
-        _ => (
-            StatusCode::NOT_FOUND,
-            "No finished game with that reference",
-        )
-            .into_response(),
+        _ => no_replay(),
     };
     // The seated people's accounts come from the room, never from the
     // bundle: `None` (unknown seats) is never served.
@@ -174,6 +187,227 @@ async fn get_replay(
         }
     }
     ([(header::CONTENT_TYPE, "application/json")], body).into_response()
+}
+
+fn no_replay() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        "No finished game with that reference",
+    )
+        .into_response()
+}
+
+fn too_many() -> Response {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        "Too many tries. Please wait a few minutes.",
+    )
+        .into_response()
+}
+
+fn share_failed(e: impl std::fmt::Display) -> Response {
+    tracing::error!("replay link failed: {e}");
+    StatusCode::INTERNAL_SERVER_ERROR.into_response()
+}
+
+/// A game that is over, as it is stored.
+struct EndedGame {
+    bundle: Vec<u8>,
+    room: room::RoomSnapshot,
+    on_device: bool,
+}
+
+async fn ended_game(state: &AppState, id: Uuid) -> Result<Option<EndedGame>, Response> {
+    let Some(store) = state.lobby.store.clone() else {
+        return Ok(None);
+    };
+    let found = tokio::task::spawn_blocking(move || store.ended_replay(id))
+        .await
+        .map_err(share_failed)?
+        .map_err(share_failed)?;
+    Ok(found.and_then(|((bundle, room), on_device)| {
+        let room = serde_json::from_str(&room?).ok()?;
+        Some(EndedGame {
+            bundle,
+            room,
+            on_device,
+        })
+    }))
+}
+
+/// The public copy, or `None` if this version cannot make one.
+async fn public_copy(
+    game: EndedGame,
+    sharer: Uuid,
+) -> Result<Option<shared::PublicReplay>, Response> {
+    tokio::task::spawn_blocking(move || {
+        shared::build(&game.bundle, &game.room, game.on_device, sharer)
+    })
+    .await
+    .map_err(share_failed)
+}
+
+/// Someone who played in a game that is over with an account, and may
+/// share it.
+struct Participant {
+    accounts: Arc<accounts::Accounts>,
+    game: EndedGame,
+    local_ref: Uuid,
+    account: Uuid,
+}
+
+/// Everyone else gets the 404 of a game that does not exist, or a 503 while
+/// tokens cannot be checked.
+async fn participant(
+    state: &AppState,
+    local_ref: &str,
+    headers: &HeaderMap,
+) -> Result<Participant, Response> {
+    let account = match caller(state, headers) {
+        Ok(Some(player)) => player.id,
+        Err(e @ LobbyError::Unchecked) => return Err(e.into_response()),
+        _ => return Err(no_replay()),
+    };
+    let accounts = state.lobby.services.accounts.clone();
+    let accounts = accounts.ok_or_else(no_replay)?;
+    let local_ref = Uuid::try_parse(local_ref).map_err(|_| no_replay())?;
+    let game = ended_game(state, local_ref).await?;
+    let game = game
+        .filter(|g| seated_accounts(&g.room).contains(&account.to_string()))
+        .ok_or_else(no_replay)?;
+    Ok(Participant {
+        accounts,
+        game,
+        local_ref,
+        account,
+    })
+}
+
+const PRIVATE: [(HeaderName, &str); 1] = [(header::CACHE_CONTROL, "private, no-store")];
+
+type ShareAnswer = Result<Option<ReplayShare>, Response>;
+
+fn share_answer(answer: ShareAnswer) -> Response {
+    let body = answer.map(|share| Json(ShareState::from(share)));
+    (PRIVATE, body).into_response()
+}
+
+async fn share_state(
+    State(state): State<AppState>,
+    Path(local_ref): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let answer = async {
+        let p = participant(&state, &local_ref, &headers).await?;
+        let store = p.accounts.client.store();
+        let share = store.replay_share(p.local_ref, p.account).await;
+        let share = share.map_err(share_failed)?;
+        // A link that is on can always be turned off.
+        if share.is_none() && public_copy(p.game, p.account).await?.is_none() {
+            return Err(no_replay());
+        }
+        Ok(share)
+    };
+    share_answer(answer.await)
+}
+
+async fn start_sharing(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path(local_ref): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let answer = async {
+        let ip = limits::client_ip(&headers, peer);
+        if !state.lobby.share_limit.allow(ip) {
+            return Err(too_many());
+        }
+        let p = participant(&state, &local_ref, &headers).await?;
+        if public_copy(p.game, p.account).await?.is_none() {
+            return Err(no_replay());
+        }
+        let store = p.accounts.client.store();
+        let share = store.share_replay(p.local_ref, p.account, unix_now()).await;
+        share.map(Some).map_err(share_failed)
+    };
+    share_answer(answer.await)
+}
+
+async fn stop_sharing(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path(local_ref): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let answer = async {
+        let ip = limits::client_ip(&headers, peer);
+        if !state.lobby.share_limit.allow(ip) {
+            return Err(too_many());
+        }
+        let p = participant(&state, &local_ref, &headers).await?;
+        let store = p.accounts.client.store();
+        let stopped = store.stop_sharing_replay(p.local_ref, p.account).await;
+        stopped.map(|()| None).map_err(share_failed)
+    };
+    share_answer(answer.await)
+}
+
+/// The caller's links. Without accounts, replays cannot be shared at all.
+async fn my_shares(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let answer = async {
+        let Some(accounts) = &state.lobby.services.accounts else {
+            return Err(StatusCode::NOT_FOUND.into_response());
+        };
+        let player = caller(&state, &headers)
+            .and_then(|p| p.ok_or(LobbyError::Unauthorized))
+            .map_err(IntoResponse::into_response)?;
+        let shares = accounts.client.store().replay_shares(player.id).await;
+        shares
+            .map(|s| Json(ShareList::from(s)))
+            .map_err(share_failed)
+    };
+    (PRIVATE, answer.await).into_response()
+}
+
+/// A replay someone made public, for anyone.
+async fn shared_replay(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path(token): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let ip = limits::client_ip(&headers, peer);
+    let mut response = if state.lobby.shared_view_limit.allow(ip) {
+        find_shared(&state, &token).await.into_response()
+    } else {
+        too_many()
+    };
+    for (name, value) in SHARED_HEADERS {
+        response
+            .headers_mut()
+            .insert(name, HeaderValue::from_static(value));
+    }
+    response
+}
+
+async fn find_shared(
+    state: &AppState,
+    token: &str,
+) -> Result<Json<shared::PublicReplay>, Response> {
+    let stopped = || (StatusCode::NOT_FOUND, "This replay is not shared").into_response();
+    let accounts = state.lobby.services.accounts.as_ref();
+    let accounts = accounts.ok_or_else(stopped)?;
+    let share = accounts.client.shared_replay(token).await;
+    let share = share.map_err(share_failed)?.ok_or_else(stopped)?;
+    let game = ended_game(state, share.local_ref).await?;
+    let copy = public_copy(game.ok_or_else(stopped)?, share.account_id).await?;
+    copy.map(Json).ok_or_else(|| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "This replay was recorded by another version of the game",
+        )
+            .into_response()
+    })
 }
 
 /// The accounts of the people (not bots) seated in a game.

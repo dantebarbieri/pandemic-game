@@ -697,6 +697,22 @@ impl Store {
         Ok(Some((body, snapshot)))
     }
 
+    /// A game that is over, with its replay and whether it was played on a
+    /// single device. `None` if it is in play, missing or has no replay.
+    pub fn ended_replay(&self, id: MatchRef) -> Result<Option<(StoredReplay, bool)>, StoreError> {
+        let room = self.run(move |store| async move {
+            let mut tx = store.begin().await?;
+            let room = load_room(&mut tx, id).await?;
+            tx.commit().await?;
+            Ok(room)
+        })?;
+        let Some(room) = room.filter(|r| r.status != status::LIVE) else {
+            return Ok(None);
+        };
+        let replay = self.replay_with_room(&id.to_string())?;
+        Ok(replay.map(|r| (r, room.room_code == LOCAL_ROOM_CODE)))
+    }
+
     /// The replay bundle JSON for `local_ref`, decompressed.
     pub fn replay(&self, local_ref: &str) -> Result<Option<Vec<u8>>, StoreError> {
         let Ok(local_ref) = parse_ref(local_ref) else {

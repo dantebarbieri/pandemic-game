@@ -202,3 +202,19 @@ for (const size of [
 		await expect(toast).toBeVisible();
 	});
 }
+
+test('a shared replay comes only from the network', async ({ page, context }) => {
+	await installed(page);
+	const link = `./shared/${'0'.repeat(40)}`;
+	await page.goto(link);
+	await expect(page.getByRole('heading', { name: 'Shared replay' })).toBeVisible();
+	const kept = await page.evaluate(async () => {
+		const out: string[] = [];
+		for (const name of await caches.keys()) for (const r of await (await caches.open(name)).keys()) out.push(r.url);
+		return out;
+	});
+	expect(kept.length).toBeGreaterThan(0);
+	expect(kept.filter((url) => url.includes('/shared/'))).toEqual([]);
+	await context.setOffline(true);
+	await expect(page.goto(link)).rejects.toThrow();
+});
