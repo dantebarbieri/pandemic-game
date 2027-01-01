@@ -38,7 +38,7 @@ test('a player shares a replay, someone signed out watches it, and the player st
 	await signIn(page, game);
 	await page.goto(`./replay/${game.id}`);
 	await shareButton(page).click();
-	await expect(dialog(page)).toContainText('see every hand');
+	await expect(dialog(page)).toContainText('see every card');
 	await expect(linkField(page)).toBeHidden();
 	await dialog(page).getByRole('button', { name: 'Make a link' }).click();
 	await expect(linkField(page)).toHaveValue(new RegExp(`^${baseURL}shared/[0-9a-f]{40}$`));
@@ -219,7 +219,7 @@ test('it all fits a 320 px phone with large text, light and dark', async ({ page
 	};
 	await page.goto(`./replay/${game.id}`);
 	await expect(shareButton(page)).toBeVisible();
-	const large = (percent = 200) => page.addStyleTag({ content: `html { font-size: ${percent}% !important }` });
+	const large = () => page.addStyleTag({ content: 'html { font-size: 200% !important }' });
 	await fits();
 	await shareButton(page).click();
 	await expect(dialog(page).getByRole('button', { name: 'Make a link' })).toBeVisible();
@@ -228,8 +228,7 @@ test('it all fits a 320 px phone with large text, light and dark', async ({ page
 	await expect(linkField(page)).toBeVisible();
 	await fits();
 	const url = await linkField(page).inputValue();
-	// At 200% the shared dialog's own heading no longer fits beside its close button.
-	await large(150);
+	await large();
 	await fits();
 	await page.goto(url);
 	await expect(heading(page, 'A game shared by Robin')).toBeVisible();

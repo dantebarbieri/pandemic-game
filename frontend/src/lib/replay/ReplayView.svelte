@@ -194,8 +194,7 @@
 	}
 
 	function onkey(e: KeyboardEvent) {
-		// The composed path also looks inside the share dialog.
-		if (!bundle || (e.composedPath()[0] as Element | null)?.closest?.('input, select, textarea, dialog')) return;
+		if (!bundle || (e.target as HTMLElement | null)?.closest('input, select, textarea')) return;
 		if (e.key === 'ArrowRight') go(step + 1);
 		else if (e.key === 'ArrowLeft') go(step - 1);
 		else if (e.key === 'Home') go(0);

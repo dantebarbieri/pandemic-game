@@ -5,8 +5,8 @@ resolver = "3"
 # The one pin of the shared accounts project. After moving it, run
 # `node scripts/vendor-accounts.mjs` and `pnpm install` in frontend/ for the browser client.
 [workspace.dependencies]
-game-accounts = { git = "https://github.com/dantebarbieri/game-accounts", rev = "088d23a2988a6d18aec16a9cf3ed69b741932c20" }
-game-ratings = { git = "https://github.com/dantebarbieri/game-accounts", rev = "088d23a2988a6d18aec16a9cf3ed69b741932c20" }
+game-accounts = { git = "https://github.com/dantebarbieri/game-accounts", rev = "e8ba7832c4a09e2c5201f80f1104cdd361155c1b" }
+game-ratings = { git = "https://github.com/dantebarbieri/game-accounts", rev = "e8ba7832c4a09e2c5201f80f1104cdd361155c1b" }
 
 [profile.release]
 opt-level = "s"
