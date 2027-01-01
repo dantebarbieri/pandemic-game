@@ -15,6 +15,7 @@ import { batchesUpTo, epidemicSteps, parseBundle, turnStarts } from '../bundle';
 import { specFromParams, summarize, watchHref, wilson } from '../sim';
 import { parseBots } from '#lib/play/session.ts';
 import { decideBotMove } from '#lib/play/bot-thinker.ts';
+import { reviewHistory, type Review } from '../review.ts';
 
 let wasm: WasmApi;
 
@@ -70,6 +71,13 @@ describe('bots', () => {
 		expect(bundle.steps[0].action).toBeUndefined();
 		expect(bundle.steps.slice(1).every((s) => s.action !== undefined)).toBe(true);
 		expect(bundle.steps.some((s) => s.annotation !== undefined)).toBe(true);
+		const history = reviewHistory(bundle);
+		expect(history).toBe(game.history());
+		const result: Review = JSON.parse(wasm.review(history));
+		expect(result.moves.length).toBeGreaterThan(0);
+		expect(result.moves.every(m => bundle.steps[m.step].actor_seat === m.seat && Number.isFinite(m.gap))).toBe(true);
+		expect(result.draws).toBeGreaterThan(0);
+		expect(() => reviewHistory({ ...bundle, revealed: false })).toThrow();
 
 		const turns = turnStarts(bundle);
 		expect(turns[0].step).toBe(0);

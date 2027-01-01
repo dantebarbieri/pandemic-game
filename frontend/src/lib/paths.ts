@@ -6,3 +6,6 @@ export const BASE = '/pandemic';
 
 /** The portal that lists every game, at the root of the shared host. */
 export const ALL_GAMES_URL = '/';
+
+/** Relative to the separate accounts client's API base. */
+export const REVIEW_API = '/v1/me/reviews/pandemic/';

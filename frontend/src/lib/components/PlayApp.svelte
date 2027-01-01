@@ -3,6 +3,7 @@
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { goto, replaceState } from '$app/navigation';
 	import { stashReplay } from '#lib/replay/bundle.ts';
+	import ReviewPanel from '#lib/replay/ReviewPanel.svelte';
 	import { roleName } from '#lib/game/info.ts';
 	import { LocalController } from '#lib/play/local-controller.svelte.ts';
 	import { OnlineController } from '#lib/play/online-controller.svelte.ts';
@@ -666,6 +667,9 @@
 		{/snippet}
 		{#snippet over()}
 			{#if lobby.replay_ref && canWatchReplay(lobby, ctrl.session, ctrl.me.role)}
+				{#key lobby.replay_ref}
+					<ReviewPanel historyRef={lobby.replay_ref} />
+				{/key}
 				<a class="btn" href={resolve(`/replay?ref=${encodeURIComponent(lobby.replay_ref)}`)}>Watch the replay</a>
 				{#if ctrl.session.account && ctrl.me.role === 'player'}
 					<ShareReplay localRef={lobby.replay_ref} />
@@ -749,6 +753,9 @@
 			<button type="button" class="btn primary" onclick={() => ctrl.newGame()}>New game, same settings</button>
 			<button type="button" class="btn" onclick={() => openLocalReplay(ctrl)}>Watch the replay</button>
 			<button type="button" class="btn" onclick={() => ctrl.quit()}>Change settings</button>
+			{#key ctrl.clientGameId}
+				<ReviewPanel source={() => ctrl.replayBundle()} historyRef={savedReplays[ctrl.clientGameId]?.split(/\//).at(-1)} />
+			{/key}
 			{#if savedReplays[ctrl.clientGameId]}
 				<a class="muted saved" href={savedReplays[ctrl.clientGameId]} data-testid="saved-to-history"
 					>Saved to your history</a

@@ -4,6 +4,7 @@
 	import { onMount, type Snippet } from 'svelte';
 	import AccountHeader from '#lib/components/AccountHeader.svelte';
 	import GameScreen from '#lib/components/GameScreen.svelte';
+	import ReviewPanel from './ReviewPanel.svelte';
 	import ShareReplay from '#lib/components/ShareReplay.svelte';
 	import BotBadge from '#lib/components/ui/BotBadge.svelte';
 	import Icon from '#lib/components/ui/Icon.svelte';
@@ -334,6 +335,11 @@
 			{/if}
 		</div>
 	</section>
+	{#if b.header.outcome && b.revealed}
+		{#key b}
+			<ReviewPanel source={() => b} historyRef={given ? null : shownRef} jump={go} />
+		{/key}
+	{/if}
 	{#if cities.length}
 		<GameScreen
 			view={current.view_after}

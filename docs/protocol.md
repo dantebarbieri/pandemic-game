@@ -376,6 +376,21 @@ open to anyone with the reference. The page gets the token from the accounts cli
 `replay_accounts_only` says that the replay needs such an account, so the page does not offer it
 to anyone else: signing in afterwards would not help them.
 
+### Postgame review
+
+The result screen and replay viewer run reviews on demand in a Web Worker. Current
+rules, house policy, a win or loss, and up to 5,000 accepted actions are required.
+The worker receives only the config and action history. The seed reconstructs the
+game; comparisons use a fresh fixed sampling stream and unordered card contents.
+The result, deck order, bot annotations and identities never enter the decision score.
+
+For private server games with a history UUID, the browser may best-effort PUT
+`{seat, version: "planner-seat-v1", decisions, rating, lower, upper}` (integer
+seat, count and Elo values) to the accounts client's `/v1/me/reviews/pandemic/{ref}`.
+Only the signed-in account's seat qualifies. The client skips known stand-ins,
+unavailable estimates, file imports, shared links and anonymous games. Local saves
+must first round-trip through the attributed private history. No rating is updated.
+
 ### Shared replays
 
 A person who played a game with an account (guests too) can turn it into a link

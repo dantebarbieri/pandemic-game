@@ -160,7 +160,7 @@ pub(crate) fn decide(
 /// Apply `action` for `seat`, then settle anything it triggers that a bot team
 /// would settle at once: a partner approves a request, and a player over the
 /// hand limit discards the card the evaluation misses least.
-fn step(
+pub(super) fn step(
     s: &GameState,
     seat: PlayerId,
     action: &PlayerAction,

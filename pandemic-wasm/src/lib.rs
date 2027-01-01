@@ -27,6 +27,11 @@ pub mod api {
         adjacent: Vec<pandemic_core::CityId>,
     }
 
+    pub fn review_json(history: &str) -> Result<String, String> {
+        let history = serde_json::from_str(history).map_err(|e| format!("Invalid history: {e}"))?;
+        serde_json::to_string(&bot::review::analyze(&history)?).map_err(|e| e.to_string())
+    }
+
     /// Static map data: every city with its color, coordinates and neighbors.
     pub fn map_json() -> String {
         let cities: Vec<CityDto> = CITIES
@@ -780,6 +785,11 @@ mod bindings {
     #[wasm_bindgen]
     pub fn simulate(spec_json: &str) -> Result<String, JsError> {
         api::simulate_json(spec_json).map_err(|e| JsError::new(&e))
+    }
+
+    #[wasm_bindgen]
+    pub fn review(history: &str) -> Result<String, JsError> {
+        api::review_json(history).map_err(|e| JsError::new(&e))
     }
 
     /// The same game as `simulate`, as an annotated replay bundle.
