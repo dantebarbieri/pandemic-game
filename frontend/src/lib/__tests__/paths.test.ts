@@ -55,8 +55,8 @@ describe('base path', () => {
 	it('is in every link, request and address the app builds', () => {
 		expect(sources.length).toBeGreaterThan(80);
 		const found = sources.flatMap((file) => rootAbsolute(read(file)).map((path) => `${file}: ${path}`));
-		// The base itself, and the one link that leaves the game.
-		expect(found).toEqual(['lib/paths.ts: /pandemic', 'lib/paths.ts: /']);
+		// The game base, portal and accounts client endpoint.
+		expect(found).toEqual(['lib/paths.ts: /pandemic', 'lib/paths.ts: /', 'lib/paths.ts: /v1/me/reviews/pandemic/']);
 	});
 
 	it('is in every address of the manifest', () => {

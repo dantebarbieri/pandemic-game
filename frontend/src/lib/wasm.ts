@@ -35,6 +35,7 @@ export interface WasmApi {
 	bot_decide: (historyJson: string, seat: number, strategy: string, botSeatsJson: string) => string;
 	simulate: (specJson: string) => string;
 	simulate_replay: (specJson: string) => string;
+	review: (history: string) => string;
 	WasmGame: {
 		new (configJson: string): RawWasmGame;
 		from_history(historyJson: string): RawWasmGame;
