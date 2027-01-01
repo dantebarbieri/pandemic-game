@@ -115,6 +115,9 @@ for (const size of SIZES) {
 				await expect(page.locator('main')).toBeVisible();
 				await noSidewaysScroll(page);
 				expect(await smallTargets(page), `small targets on ${path}`).toEqual([]);
+				// The sticky header stays at two rows, not three, so it doesn't eat the screen.
+				const header = (await page.locator('header.nav').boundingBox())!;
+				expect(header.height, `header height on ${path}`).toBeLessThan(150);
 			}
 		});
 
@@ -182,6 +185,11 @@ for (const size of SIZES) {
 			await page.getByLabel('Name for seat 1').fill('leo');
 			for (const seat of [2, 3, 4]) await page.getByLabel(`Who plays seat ${seat}`).selectOption('heuristic');
 			await expect(page.getByLabel('Name for seat 3')).toHaveAttribute('placeholder', 'Zoe');
+			// The name field keeps room to read and type a name beside the player select.
+			const nameWidths = await page
+				.locator('.seat input[type="text"]')
+				.evaluateAll((inputs) => inputs.map((el) => el.getBoundingClientRect().width));
+			expect(Math.min(...nameWidths)).toBeGreaterThanOrEqual(110);
 			await page.getByTestId('role-choice-toggle').check();
 			await noSidewaysScroll(page);
 			await badgesWork(page, 6);

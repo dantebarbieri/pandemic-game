@@ -267,7 +267,7 @@
 			<button type="button" class="btn small ghost" onclick={() => downloadBundle(b)}>Export</button>
 			{#if !given}<button type="button" class="btn small ghost" onclick={close}>Close</button>{/if}
 		</div>
-		<div class="bar">
+		<div class="bar transport">
 			<button type="button" class="btn small" aria-label="First step" onclick={() => go(0)}>⏮</button>
 			<button type="button" class="btn small" aria-label="Previous step" onclick={() => go(step - 1)}>◀</button>
 			<button type="button" class="btn small primary" onclick={togglePlay} data-testid="replay-play">
@@ -416,6 +416,19 @@
 	.bar input[type='range'] {
 		flex: 1 1 10rem;
 		min-width: 0;
+	}
+
+	/* On a phone the slider takes its own row, so the step buttons stay together on one. */
+	@media (max-width: 479px) {
+		.bar input[type='range'] {
+			flex-basis: 100%;
+		}
+
+		.transport .btn {
+			flex: 1 1 0;
+			min-width: 0;
+			padding-inline: 0.3rem;
+		}
 	}
 
 	.bar label,
