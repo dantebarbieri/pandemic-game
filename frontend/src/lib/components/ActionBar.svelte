@@ -358,10 +358,10 @@
 			{#if confirmReset && !plan.resetReason}
 				<div class="confirm" role="group" aria-label="Confirm reset">
 					<span class="q">Reset turn?</span>
-					<button type="button" class="btn danger" bind:this={confirmBtn} onclick={doReset}>Confirm</button>
 					<button type="button" class="btn" bind:this={keepBtn} onclick={() => (confirmReset = false)}>
 						Keep plan
 					</button>
+					<button type="button" class="btn danger" bind:this={confirmBtn} onclick={doReset}>Confirm</button>
 				</div>
 			{/if}
 			{#if plan.undoReason || plan.resetReason}
