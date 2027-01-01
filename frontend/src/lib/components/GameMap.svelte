@@ -756,7 +756,9 @@
 
 	.seg {
 		display: inline-flex;
-		flex-wrap: wrap;
+		max-width: 100%;
+		overflow-x: auto;
+		scrollbar-width: none;
 		padding: 2px;
 		gap: 2px;
 		border-radius: 999px;
@@ -775,6 +777,8 @@
 		background: transparent;
 		color: var(--muted);
 		cursor: pointer;
+		white-space: nowrap;
+		flex: none;
 		transition:
 			background 0.15s,
 			color 0.15s;
@@ -785,6 +789,12 @@
 			min-height: 2.5rem;
 			padding-inline: 0.85rem;
 			font-size: 0.85rem;
+		}
+	}
+
+	@media (pointer: coarse) and (max-width: 379px) {
+		.seg-btn {
+			padding-inline: 0.55rem;
 		}
 	}
 

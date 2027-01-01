@@ -347,7 +347,7 @@
 	.names {
 		display: grid;
 		gap: 0.6rem 0.9rem;
-		grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
 	}
 
 	.seat {
@@ -371,7 +371,20 @@
 
 	.seat .field.who {
 		flex: none;
-		width: 8.5rem;
+		min-width: 8.5rem;
+	}
+
+	/* Too narrow for the name and the player select side by side: the select drops below the
+	   name, lined up with it. */
+	@media (max-width: 379px) {
+		.seat {
+			flex-wrap: wrap;
+		}
+
+		.seat .field.who {
+			flex: 1 1 100%;
+			margin-left: calc(38px + 0.6rem);
+		}
 	}
 
 	.levels {

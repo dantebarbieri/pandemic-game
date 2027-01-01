@@ -289,15 +289,21 @@
 			padding-inline: calc(0.7rem + env(safe-area-inset-left, 0px)) calc(0.7rem + env(safe-area-inset-right, 0px));
 		}
 
-		/* Five links and the motion menu don't fit one row on a small phone: wrap rather than
-		   widen the page. */
+		/* Five links and the motion menu don't fit one row on a small phone. Wrapping made the
+		   sticky header three rows tall, so the links scroll sideways instead. */
 		nav {
-			flex-wrap: wrap;
 			min-width: 0;
 			gap: 0;
+			/* Room for the focus ring, which the scroller would otherwise clip. */
+			padding-block: 3px;
+			overflow-x: auto;
+			scrollbar-width: none;
+			mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
 		}
 
 		nav a {
+			flex: none;
+			white-space: nowrap;
 			padding-inline: 0.6rem !important;
 		}
 
