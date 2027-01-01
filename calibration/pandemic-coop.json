@@ -2,7 +2,7 @@
   "format_version": 1,
   "algo_version": "skillratings-0.29.3/adapter-1",
   "pool": "pandemic:coop",
-  "engine_build": "pandemic-core-src:857762cd17d2a4e145657e1ebd885dda300cad33",
+  "engine_build": "pandemic-core-src:25bb9896d37a63f36eaa30a3379bee1e5f8767e2",
   "rules_version": "2",
   "fitting_games": 200000,
   "held_out_games": 2000,
@@ -527,9 +527,9 @@
     "probe": {
       "parameter_id": "planner",
       "games": 400,
-      "final_display": 1595.4717953138017,
+      "final_display": 1595.4717953139645,
       "fitted_display": 1566.3633607254499,
-      "final_rd": 60.15805500037493
+      "final_rd": 60.15805500002658
     },
     "synthetic_recovery": [
       {
