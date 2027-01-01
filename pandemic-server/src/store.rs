@@ -31,7 +31,9 @@ use pandemic_core::{GameConfig, PlayerAction, PlayerId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::Row;
+use tokio::runtime::{Handle, RuntimeFlavor};
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::block_in_place;
 use uuid::Uuid;
 
 use crate::quiesce::Quiesce;
@@ -220,6 +222,20 @@ fn parse_ref(game_id: &str) -> Result<MatchRef, StoreError> {
     Uuid::parse_str(game_id).map_err(|_| StoreError(format!("bad game id {game_id:?}")))
 }
 
+/// Runs `wait` on this thread after handing the runtime's other tasks to
+/// another one. The accounts client writes to the same file from the main
+/// runtime, in transactions that need a worker between their statements: if
+/// every worker waited for the database, they could never finish.
+///
+/// There is no `await` here, so a room stays locked while it saves. A
+/// current-thread runtime, which only tests use, has no thread to hand over to.
+fn blocking<T>(wait: impl FnOnce() -> T) -> T {
+    match Handle::try_current().map(|h| h.runtime_flavor()) {
+        Ok(RuntimeFlavor::MultiThread) => block_in_place(wait),
+        _ => wait(),
+    }
+}
+
 impl Store {
     /// Open (creating if needed) `dir/game.db`, migrating a log written by an
     /// older build of this server.
@@ -310,8 +326,7 @@ impl Store {
         self.jobs
             .send(job)
             .map_err(|_| StoreError("the database thread stopped".into()))?;
-        rx.recv()
-            .map_err(|_| StoreError("the database thread stopped".into()))?
+        blocking(|| rx.recv()).map_err(|_| StoreError("the database thread stopped".into()))?
     }
 
     /// Resolves once every write queued before it has committed.

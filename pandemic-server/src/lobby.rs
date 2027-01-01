@@ -541,8 +541,14 @@ impl Lobby {
     pub fn cleanup_stale_rooms(&self, finished_timeout: Duration, disconnect_timeout: Duration) {
         let mut to_remove = Vec::new();
 
-        for entry in self.rooms.iter() {
-            let Ok(mut room) = entry.value().try_lock() else {
+        // Closing a room saves, so the list of rooms must not stay locked.
+        let rooms: Vec<(String, SharedRoom)> = self
+            .rooms
+            .iter()
+            .map(|e| (e.key().clone(), e.value().clone()))
+            .collect();
+        for (code, room) in rooms {
+            let Ok(mut room) = room.try_lock() else {
                 continue;
             };
             for token in room.reap() {
@@ -553,7 +559,7 @@ impl Lobby {
                 for token in room.tokens() {
                     self.sessions.remove(&token);
                 }
-                to_remove.push(entry.key().clone());
+                to_remove.push(code);
             }
         }
 
