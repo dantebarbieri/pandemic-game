@@ -308,7 +308,7 @@
 		</div>
 		{#if b.header.outcome && b.revealed}
 			{#key b}
-				<ReviewPanel source={() => b} historyRef={given ? null : shownRef} jump={go} />
+				<ReviewPanel source={() => b} historyRef={given ? null : shownRef} position={step} jump={to => { stop(); go(to); }} />
 			{/key}
 		{/if}
 		<div class="step">
