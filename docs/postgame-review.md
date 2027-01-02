@@ -19,6 +19,13 @@ the first move is historical. Plans may miss event timing, longer strategies
 and teammate intentions. Event plays, responses, mandatory commits, discarded
 plans and forced discards are ungraded. Early voluntary stops are graded.
 
+Outside the 20-point Close band, a projected lead earns Best or Great from
+60 points. Brilliant requires a setup: its first action trails another by over
+20 points, yet its projected continuation leads by at least 150 before draws.
+Shortfalls earn Inaccuracy, Mistake from 60 or Blunder from 150. These labels
+leave the seat estimate unchanged. Navigation visits the step immediately
+before each matching decision for the selected seat.
+
 ## Single-game seat Elo · planner-seat-v1
 
 Run `cargo run -j2 --release -p pandemic-core --example review_calibration`.

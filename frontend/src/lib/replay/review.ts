@@ -1,6 +1,11 @@
 import type { ReplayBundle } from './bundle.ts';
 
+export const marks = { Brilliant: '◆', Great: '★', Best: '✓', Close: '≈', Inaccuracy: '?!', Mistake: '?', Blunder: '??' };
+export type Grade = keyof typeof marks;
+export const grades = Object.keys(marks) as Grade[];
+
 export interface Choice {
+	grade: Grade;
 	step: number;
 	turn: number;
 	seat: number;

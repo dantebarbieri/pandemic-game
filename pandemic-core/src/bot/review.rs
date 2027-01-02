@@ -21,6 +21,7 @@ pub struct Review {
 
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Choice {
+    pub grade: &'static str,
     pub step: usize,
     pub turn: u32,
     pub seat: usize,
@@ -84,6 +85,24 @@ fn best(mut lines: Vec<Line>, seat: usize) -> Option<Line> {
     best
 }
 
+fn grade(gap: f64, setup: bool) -> &'static str {
+    if gap.abs() <= 20. {
+        "Close"
+    } else if gap <= -150. && setup {
+        "Brilliant"
+    } else if gap <= -60. {
+        "Great"
+    } else if gap < 0. {
+        "Best"
+    } else if gap < 60. {
+        "Inaccuracy"
+    } else if gap < 150. {
+        "Mistake"
+    } else {
+        "Blunder"
+    }
+}
+
 fn compare(s: &GameState, seat: usize, a: &PlayerAction, step: usize) -> Option<Choice> {
     if !matches!(s.waiting_for(),Waiting::Actions{player} if player==seat)
         || s.victory_pending()
@@ -108,12 +127,16 @@ fn compare(s: &GameState, seat: usize, a: &PlayerAction, step: usize) -> Option<
         score: 0.,
         path: vec![],
     };
-    let played = best(vec![root.extend(seat, a.clone())?], seat)?;
-    let alternatives = heuristic::action_candidates(&root.state, seat, &|_| true)
+    let first = root.extend(seat, a.clone())?;
+    let alternatives: Vec<_> = heuristic::action_candidates(&root.state, seat, &|_| true)
         .into_iter()
         .filter(|other| other != a)
         .filter_map(|other| root.extend(seat, other))
         .collect();
+    let setup = alternatives
+        .iter()
+        .any(|line| line.score > first.score + 20.);
+    let played = best(vec![first], seat)?;
     let alt = best(alternatives, seat)?;
     let summary = |line: &Line| {
         if line.path[0] == PlayerAction::EndActions {
@@ -125,6 +148,7 @@ fn compare(s: &GameState, seat: usize, a: &PlayerAction, step: usize) -> Option<
     let gap = alt.score - played.score;
     let reason = explain(&played.state, &alt.state);
     Some(Choice {
+        grade: grade(gap, setup),
         step,
         turn: s.turn_number,
         seat,
@@ -266,6 +290,19 @@ pub fn analyze(h: &GameHistory) -> Result<Review, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grades_reward_setups_only_for_large_projected_gains() {
+        assert_eq!(grade(-150., true), "Brilliant");
+        assert_eq!(grade(-150., false), "Great");
+        assert_eq!(grade(-60., true), "Great");
+        assert_eq!(grade(-21., false), "Best");
+        assert_eq!(grade(-20., true), "Close");
+        assert_eq!(grade(20., false), "Close");
+        assert_eq!(grade(21., false), "Inaccuracy");
+        assert_eq!(grade(60., false), "Mistake");
+        assert_eq!(grade(150., false), "Blunder");
+    }
 
     #[test]
     fn cure_beats_stopping_and_luck_uses_conditional_odds() {
